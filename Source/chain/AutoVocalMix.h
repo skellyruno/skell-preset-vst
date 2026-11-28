@@ -276,17 +276,17 @@ inline Optimization optimizeAutoMix(const Audio& a,const Profile& dry,MixStyle s
                 if(canceled())return {};
                 auto c=incumbent;c.selectiveDeess=amount;c.deess=false;
                 ++o.tested;++o.renderedCandidates;if(progress)progress->store(o.tested,std::memory_order_relaxed);
-                Audio rendered;rendered.rate=a.rate;
-                const auto cp=measure(a,train,&c,cancel,true,&rendered.stereo);
-                const auto ev=polishMeasure(baseTrain,{0,baseTrain.frames()},{},cancel,&rendered);
+                Audio candidateTrain;candidateTrain.rate=a.rate;
+                const auto cp=measure(a,train,&c,cancel,true,&candidateTrain.stereo);
+                const auto ev=polishMeasure(baseTrain,{0,baseTrain.frames()},{},cancel,&candidateTrain);
                 const float t=styleLoss(cp,d1,t1,c,guide),improvement=bt.sibBurst-ev.sibBurst-.20f*amount;
                 if(guarded(bt,ev)&&t<=o.final+.18f&&t+.025f<o.dryScore&&improvement>best){chosen=c;best=improvement;score=t;}
             }
         }
         if(chosen.selectiveDeess!=incumbent.selectiveDeess){
-            Audio rendered;rendered.rate=a.rate;
-            const auto cp=measure(a,hold,&chosen,cancel,true,&rendered.stereo);
-            const auto ev=polishMeasure(baseHold,{0,baseHold.frames()},{},cancel,&rendered);
+            Audio candidateHold;candidateHold.rate=a.rate;
+            const auto cp=measure(a,hold,&chosen,cancel,true,&candidateHold.stereo);
+            const auto ev=polishMeasure(baseHold,{0,baseHold.frames()},{},cancel,&candidateHold);
             const float h=styleLoss(cp,d2,t2,chosen,guide);
             if(guarded(bv,ev)&&h<=o.holdoutFinal+.18f&&h+.025f<o.dryHoldout&&fullRenderSafe(a,chosen,cancel)){
                 o.recipe=chosen;o.final=score;o.holdoutFinal=h;++o.accepted;
