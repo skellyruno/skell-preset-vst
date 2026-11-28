@@ -14,6 +14,38 @@
         "url": "https://ugc.production.linktr.ee/147a6f4f-9441-4c59-9f66-ef5eb6467217_e887d1c63f22995516dd1da59f733f4a.jpeg?io=true&size=avatar-v3_0",
         "verifiedVia": "https://linktr.ee/skellyruno"
       }
+    ],
+    "luh_pray": [
+      {
+        "kind": "artist-profile",
+        "profile": "https://open.spotify.com/artist/20kisNDdeFaWa0kbnV7jWy",
+        "url": "https://i.scdn.co/image/ab6761610000e5ebc2f521fd51556b6680f63b50",
+        "verifiedVia": "https://www.royalties-calculator.com/artist/pray/20kisNDdeFaWa0kbnV7jWy"
+      }
+    ],
+    "adynify": [
+      {
+        "kind": "artist-profile",
+        "profile": "https://open.spotify.com/artist/5F60KEOnbDgy4kcTSaB7GS",
+        "url": "https://i.scdn.co/image/ab6761610000e5eb43649408c2d2ec40398c14ef",
+        "verifiedVia": "https://www.royalties-calculator.com/artist/adynify/5F60KEOnbDgy4kcTSaB7GS"
+      }
+    ],
+    "young_thug": [
+      {
+        "kind": "artist-profile",
+        "profile": "https://open.spotify.com/artist/50co4Is1HCEo8bhOyUWKpn",
+        "url": "https://i.scdn.co/image/ab6761610000e5eb9f2fb33940aac624dc5d100d",
+        "verifiedVia": "https://www.royalties-calculator.com/artist/young-thug/50co4Is1HCEo8bhOyUWKpn"
+      }
+    ],
+    "babystaydown": [
+      {
+        "kind": "profile-artwork",
+        "profile": "https://open.spotify.com/artist/5PCKnKcX0xLD95yqtKjuYH",
+        "url": "https://i.scdn.co/image/ab67616d0000b273b7fb2de0ee674f96a2685286",
+        "verifiedVia": "https://app.artist.tools/artist/5PCKnKcX0xLD95yqtKjuYH"
+      }
     ]
   }
 }

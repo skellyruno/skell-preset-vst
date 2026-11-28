@@ -13,7 +13,7 @@ import artist_artwork as a
 from PIL import Image
 
 
-def test_image():
+def fixture_image():
     im = Image.new('RGB', (128, 96), (22, 140, 220))
     b = io.BytesIO()
     im.save(b, format='PNG')
@@ -34,7 +34,7 @@ class ArtistArtwork(unittest.TestCase):
             with self.assertRaises(ValueError):
                 a.prepare_artwork(self.root, self.catalog, self.cache, offline=True, required=True)
     def test_artist_cached_once(self):
-        normalized = a.normalize(test_image())
+        normalized = a.normalize(fixture_image())
         with patch.object(a, 'fetch', return_value=normalized) as fetch:
             first = a.prepare_artwork(self.root, self.catalog, self.cache, required=True)
             self.assertEqual(fetch.call_count, 1)
@@ -47,7 +47,7 @@ class ArtistArtwork(unittest.TestCase):
         with Image.open(io.BytesIO(raw)) as im:
             self.assertEqual(im.size, (512, 512))
     def test_owner_override_and_integrity(self):
-        raw = test_image()
+        raw = fixture_image()
         h = a.sha(raw)
         self.catalog['artists']['skellyruno']['cover_sha'] = h
         p = self.root/'artwork'/f'{h}.png'
@@ -64,8 +64,20 @@ class ArtistArtwork(unittest.TestCase):
         self.assertFalse(a.allowed('https://evil.example@i.scdn.co/image/abc'))
         with self.assertRaises((ValueError, OSError)):
             a.normalize(b'not image')
+    def test_artist_mains_use_curated_sources(self):
+        from artist_main_registry import registry
+        import json
+        sources = json.loads(Path(a.__file__).with_name("artist_artwork_sources.json").read_text(encoding="utf-8"))["artists"]
+        for row in registry():
+            entry = sources[row["artist_id"]][0]
+            self.assertEqual(entry["profile"], row["profiles"][0])
+            self.assertEqual(entry["url"], row["artwork_candidate"])
+            self.assertEqual(entry["kind"], row["artwork_kind"])
+            self.assertTrue(a.allowed(entry["url"]))
+            self.assertTrue(entry["profile"].startswith("https://open.spotify.com/artist/"))
+        self.assertEqual(len(sources["skellyruno"]), 2)
     def test_fallback_source(self):
-        normalized = a.normalize(test_image())
+        normalized = a.normalize(fixture_image())
         with patch.object(a, 'fetch', side_effect=[OSError('first source unavailable'), normalized]) as fetch:
             result = a.prepare_artwork(self.root, self.catalog, self.cache, required=True)
         self.assertEqual(fetch.call_count, 2)
