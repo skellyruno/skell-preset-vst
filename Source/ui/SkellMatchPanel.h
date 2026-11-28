@@ -18,6 +18,7 @@ public:
         upload.setButtonText("DRY FILE");upload.setTooltip("Choose an isolated dry vocal file");
         close.onClick=[this]{if(onClose)onClose();};retry.onClick=[this]{if(onRetry)onRetry();};listen.onClick=[this]{if(onListen)onListen();};reference.onClick=[this]{if(onReference)onReference();};upload.onClick=[this]{if(onUpload)onUpload();};
         for(size_t i=0;i<styleButtons.size();++i){auto& b=styleButtons[i];addAndMakeVisible(b);b.setComponentID("header-control");b.setButtonText(skellpreset::liveMatch::styleGuides[i].name);b.onClick=[this,i]{chooseStyle((int)i);};}
+        addAndMakeVisible(polish);polish.setComponentID("header-control");polish.setButtonText("POLISH MIX");polish.setTooltip("Listen to a finished vocal at the end of your DAW chain and make small corrections");polish.onClick=[this]{if(onPolish)onPolish();};
         addAndMakeVisible(start);start.setComponentID("header-control");start.setButtonText("START LISTENING");start.onClick=[this]{if(onStart)onStart();};
         for(auto* b:{&beat,&refine,&submit,&back}){addAndMakeVisible(*b);b->setComponentID("header-control");}
         beat.setButtonText("BEAT FILE");beat.setTooltip("Optional instrumental context, never processed or uploaded");beat.onClick=[this]{if(onBeat)onBeat();};
@@ -30,8 +31,9 @@ public:
         setMouseCursor(juce::MouseCursor::NormalCursor);
     }
     ~SkellMatchPanel()override{stopTimer();}
-    std::function<void()> onClose,onRetry,onListen,onReference,onUpload,onStart,onBeat,onRefine,onBack;
+    std::function<void()> onClose,onRetry,onListen,onReference,onUpload,onStart,onBeat,onRefine,onBack,onPolish;
     std::function<void(juce::String)> onSubmit;
+    void setPolishing(bool value){polishing=value;initialised=false;}
     void setBeatReady(bool ready){beatReady=ready;beat.setButtonText(ready?"BEAT LOADED":"BEAT FILE");repaint();}
     void setRefinementAvailable(bool ready){refinementAvailable=ready;initialised=false;}
     bool editingPrompt() const noexcept {return phase==RefineText&&prompt.hasKeyboardFocus(true);}
@@ -39,6 +41,7 @@ public:
     skellpreset::liveMatch::MixStyle selectedStyle() const noexcept {return static_cast<skellpreset::liveMatch::MixStyle>(styleIndex);}
     bool testChooseStyle(){if(phase!=ChooseStyle||!start.isVisible())return false;chooseStyle(1);const bool ok=styleButtons[1].getToggleState()&&selectedStyle()==skellpreset::liveMatch::MixStyle::Underground;chooseStyle(0);return ok;}
     void testStart(){if(start.isVisible()&&start.onClick)start.onClick();}
+    bool testPolish(){if(!polish.isVisible()||!polish.onClick)return false;polish.onClick();return polishing;}
     bool hasOriginalArtwork()const noexcept{return radar.usesOriginalArt();}
     void setThemeSource(const juce::AudioProcessorValueTreeState& s) noexcept {themeSource=&s;}
     void resetPosition() noexcept {moved=false;dragging=false;}
@@ -102,8 +105,8 @@ public:
             submit.setVisible(next==RefineText);back.setVisible(next==RefineText);prompt.setVisible(next==RefineText);
             if(next==RefineText){prompt.clear();prompt.setColour(juce::TextEditor::backgroundColourId,Theme::bg);prompt.setColour(juce::TextEditor::textColourId,Theme::white);prompt.setColour(juce::TextEditor::outlineColourId,Theme::stroke);prompt.setColour(juce::TextEditor::focusedOutlineColourId,Theme::green);}
             for(auto& b:styleButtons)b.setVisible(next==ChooseStyle);
-            start.setVisible(next==ChooseStyle);
-            listen.setVisible(next==Done);reference.setVisible(haveDry&&(next==Done||next==Problem));upload.setVisible(next!=Reading&&next!=Refining&&next!=RefineText);
+            start.setVisible(next==ChooseStyle);polish.setVisible(next==ChooseStyle);
+            listen.setVisible(next==Done);reference.setVisible(!polishing&&haveDry&&(next==Done||next==Problem));upload.setVisible(!polishing&&next!=Reading&&next!=Refining&&next!=RefineText);
             listen.setToggleState(next==Done,juce::dontSendNotification);
             resized();syncAnimation();
         }
@@ -111,7 +114,7 @@ public:
     }
     void resized()override{
         close.setBounds(scaled({562,8,28,28}));
-        if(phase==ChooseStyle){for(size_t i=0;i<styleButtons.size();++i)styleButtons[i].setBounds(scaled({263+(int)(i%2)*160,113+(int)(i/2)*27,153,24}));start.setBounds(scaled({263,230,101,30}));upload.setBounds(scaled({369,230,101,30}));beat.setBounds(scaled({475,230,101,30}));return;}
+        if(phase==ChooseStyle){for(size_t i=0;i<styleButtons.size();++i)styleButtons[i].setBounds(scaled({263+(int)(i%2)*160,113+(int)(i/2)*27,153,24}));start.setBounds(scaled({263,230,153,27}));polish.setBounds(scaled({423,230,153,27}));upload.setBounds(scaled({263,260,153,25}));beat.setBounds(scaled({423,260,153,25}));return;}
         if(phase==RefineText){prompt.setBounds(scaled({263,148,313,32}));submit.setBounds(scaled({263,230,153,30}));back.setBounds(scaled({423,230,153,30}));return;}
         if(phase==Done&&refinementAvailable){refine.setBounds(scaled({263,222,101,29}));listen.setBounds(scaled({369,222,101,29}));retry.setBounds(scaled({475,222,101,29}));reference.setBounds(scaled({263,256,153,29}));upload.setBounds(scaled({423,256,153,29}));return;}
         std::array<SkellActionButton*,4> buttons{{&retry,&listen,&reference,&upload}};
@@ -155,9 +158,9 @@ public:
         }
         if(phase==ChooseStyle){
             Theme::fittedText(g,"AUTO MIX / LOCAL",{14,267,222,22},11.f,tint,true,juce::Justification::centred);
-            Theme::fittedText(g,"Choose your vocal style",{263,53,313,29},19.f,Theme::white,true);
-            Theme::fittedText(g,message.startsWith("Beat not usable")?message:beatReady?"Instrumental context loaded. Choose your style.":"No reference needed. Match listens to your voice.",{263,84,313,23},12.f,Theme::muted,false);
-            Theme::fittedText(g,beatReady?"BEAT CONTEXT LOADED  /  LOCAL ONLY":"REFERENCE OPTIONAL  /  NOTHING UPLOADED",{263,270,313,17},9.5f,Theme::muted,true,juce::Justification::centred);return;
+            Theme::fittedText(g,"Auto Mix or Polish",{263,53,313,29},19.f,Theme::white,true);
+            Theme::fittedText(g,message.startsWith("Beat not usable")?message:beatReady?"Instrumental context loaded. Choose your style.":"Style optional. Polish keeps your existing mix.",{263,84,313,23},12.f,Theme::muted,false);
+            return;
         }
         if(phase==RefineText){
             Theme::fittedText(g,"REFINE / LOCAL",{14,267,222,22},11.f,tint,true,juce::Justification::centred);
@@ -167,7 +170,7 @@ public:
             Theme::fittedText(g,"YOUR CURRENT RACK STAYS UNTIL VALIDATION",{263,270,313,17},9.5f,Theme::muted,true,juce::Justification::centred);return;
         }
         Theme::fittedText(g,active?"ANALYZING SIGNAL":phase==Done?"MATCH COMPLETE":"INPUT REQUIRED",{14,267,222,22},11.f,tint,true,juce::Justification::centred);
-        const char* title=phase==Done?"Your preset is ready":phase==Problem?"More information needed":phase==Refining?"Refining your preset":phase==Reading?"Analyzing vocal file":phase==More?"Keep playing your vocals":"Listening to your dry vocals";
+        const char* title=phase==Done?(polishing?"Polish complete":"Your preset is ready"):phase==Problem?"More information needed":phase==Refining?"Refining your preset":phase==Reading?"Analyzing vocal file":phase==More?"Keep playing your vocals":polishing?"Listening to your mix":"Listening to your dry vocals";
         g.setColour(Theme::white);g.setFont(Theme::font(20.f,true));g.drawFittedText(title,{263,50,313,46},juce::Justification::centredLeft,2,.84f);
         g.setColour(Theme::white);g.setFont(Theme::font(13.5f));g.drawFittedText(message,{263,102,313,54},juce::Justification::topLeft,4,.84f);
         Theme::fittedText(g,phase==Done?"COMPLETE":phase==Problem?"CHECK INPUT":phase==Refining?"VALIDATING":phase==Reading?"READING FILE":"CAPTURING",{263,162,158,18},10.5f,tint,true);
@@ -175,7 +178,7 @@ public:
         const auto bar=juce::Rectangle<float>(263.f,184.f,313.f,5.f);
         g.setColour(Theme::stroke);g.fillRoundedRectangle(bar,2.5f);g.setColour(tint);if(fraction>0.f)g.fillRoundedRectangle(bar.withWidth(bar.getWidth()*fraction),2.5f);
         if(phase==Listening||phase==More){
-            Theme::fittedText(g,"DRY INPUT",{263,195,77,18},10.5f,Theme::muted,true);
+            Theme::fittedText(g,polishing?"MIX INPUT":"DRY INPUT",{263,195,77,18},10.5f,Theme::muted,true);
             const juce::Rectangle<float> meter(342.f,202.f,89.f,4.f);g.setColour(Theme::stroke);g.fillRect(meter);
             g.setColour(tint);g.fillRect(meter.withWidth(meter.getWidth()*energy));
             Theme::fittedText(g,"VOCALS ONLY",{464,195,112,18},10.f,Theme::muted,true,juce::Justification::centredRight);
@@ -220,7 +223,8 @@ private:
     SkellActionButton beat,refine,submit,back;
     int styleIndex=0;
     std::array<SkellActionButton,8> styleButtons;
-    SkellActionButton start;
+    SkellActionButton start,polish;
+    bool polishing=false;
     Phase phase=Listening;juce::String message;float fraction=0,energy=0,rotation=0,smoothedEnergy=0;
     bool initialised=false,dryAvailable=false,moved=false,dragging=false;
     double lastTime=0.;juce::Point<int> dragOrigin,dragStart;juce::Rectangle<int> limits;

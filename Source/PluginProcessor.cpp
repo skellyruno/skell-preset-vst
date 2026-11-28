@@ -97,6 +97,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         r.extension10=state.getRawParameterValue(prefix+"fxExt10");
         r.extension11=state.getRawParameterValue(prefix+"fxExt11");
         r.extension12=state.getRawParameterValue(prefix+"fxExt12");
+        r.extension13=state.getRawParameterValue(prefix+"fxExt13");
         r.on=state.getRawParameterValue(prefix+"on");
         r.wet=state.getRawParameterValue(prefix+"wet");
         r.duckOn=state.getRawParameterValue(prefix+"duckOn");
@@ -415,12 +416,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
     }
     for(int slot=1;slot<=slotCount;++slot)for(int band=1;band<=8;++band)
         fl("s"+juce::String(slot)+"_studioEqExtraShape"+juce::String(band),"Slot "+juce::String(slot)+" EQ band "+juce::String(band)+" extra shape",0.f,2.f,0.f,1.f);
+    for(int slot=1;slot<=slotCount;++slot)
+        bl("s"+juce::String(slot)+"_fxExt13","Slot "+juce::String(slot)+" Match Polish",false);
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
     phaseRotation.prepare(sampleRate);
     peak.prepare(sampleRate);highpass.prepare(sampleRate);comp.prepare(sampleRate);gate.prepare(sampleRate);
-    deesser.prepare(sampleRate);
+    deesser.prepare(sampleRate);polish.prepare(sampleRate);
     radio.prepare(sampleRate);crusher.prepare(sampleRate);tremolo.prepare(sampleRate);
     width.prepare(sampleRate);threeBand.prepare(sampleRate);
     voxRoom.prepare(sampleRate);voxComp.prepare(sampleRate);
@@ -608,6 +611,7 @@ int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
     const int vocalFeel=raw.extension10?juce::jlimit(0,1,(int)raw.extension10->load()):0;
     const int vocalSuite=raw.extension11?juce::jlimit(0,1,(int)raw.extension11->load()):0;
     if(oldType!=Empty)return oldType;
+    if(raw.extension13 && raw.extension13->load()>.5f)return MatchPolishFX;
     if(raw.extension12 && raw.extension12->load()>.5f)return PhaseRotationFX;
     if(vocalSuite>0)return VocalFeelSuiteFX;
     if(vocalFeel>0)return VocalFeelOptoFX;
@@ -633,6 +637,7 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     const bool newMic=chosen==MicModelFX && slotType(slot)!=MicModelFX;
     const bool newDizer=chosen==SkelldizerFX && slotType(slot)!=SkelldizerFX;
     const bool newStudio=chosen>SkelldizerFX && slotType(slot)!=chosen;
+    if(chosen!=MatchPolishFX)setReal(id+"fxExt13",0.f);
     if(chosen!=PhaseRotationFX)setReal(id+"fxExt12",0.f);
     if(chosen!=VocalFeelSuiteFX)setReal(id+"fxExt11",0.f);
     if(chosen!=VocalFeelOptoFX)setReal(id+"fxExt10",0.f);
@@ -640,7 +645,11 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(chosen<=StudioFastDistFX)setReal(id+"fxExt8",0.f);
     if(chosen<=SkelldizerFX)setReal(id+"fxExt7",0.f);
     if(chosen<=MicModelFX)setReal(id+"fxExt6",0.f);
-    if(chosen==PhaseRotationFX) {
+    if(chosen==MatchPolishFX) {
+        setReal(id+"type",(float)Empty);
+        for(const auto* choice:{"fxExt","fxExt2","fxExt3","fxExt4","fxExt5","fxExt6","fxExt7","fxExt8","fxExt9","fxExt10","fxExt11","fxExt12"})setReal(id+choice,0.f);
+        setReal(id+"fxExt13",1.f);
+    } else if(chosen==PhaseRotationFX) {
         setReal(id+"type",(float)Empty);
         for(const auto* choice:{"fxExt","fxExt2","fxExt3","fxExt4","fxExt5","fxExt6","fxExt7","fxExt8","fxExt9","fxExt10","fxExt11"})
             setReal(id+choice,0.f);
@@ -732,6 +741,10 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(newStudio) {
         // First selection only; imported preset parameters restore afterward.
         for(int k=0;k<16;++k)setSlotParam(slot,k,.5f);
+        if(chosen==MatchPolishFX) {
+            const auto neutral=skellpreset::liveMatch::PolishSettings{};
+            for(int k=0;k<4;++k)setSlotParam(slot,k,neutral.p[(size_t)k]);
+        }
         if(chosen==PhaseRotationFX) {
             setSlotParam(slot,0,.5495f); // approximately 1 kHz
             setSlotParam(slot,1,.300f);  // approximately 0.707 Q
@@ -1003,6 +1016,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         auto& e=engines[(size_t)s];
         if(previousType!=c.type) {
             if(c.type==PhaseRotationFX || previousType==PhaseRotationFX)e.phaseRotation.reset();
+            if(c.type==MatchPolishFX)e.polish.prepare(rate);
             if(supportsEffectSidechain(previousType) || supportsEffectSidechain(c.type))e.voiceDuck.prepare(rate);
             slotInputScope[(size_t)s].reset();slotOutputScope[(size_t)s].reset();
             if(s==visualSlot)slotVisual.invalidate();
@@ -1027,6 +1041,9 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 e.gate.release=40.f+c.p[1]*600.f;
                 e.gate.holdMs=c.p[2]*120.f;
                 e.gate.hysteresisDb=c.p[3]*8.f;
+                break;
+            case MatchPolishFX:
+                e.polish.set({{c.p[0],c.p[1],c.p[2],c.p[3]}});
                 break;
             case DeEsser:
                 e.deesser.set(3500.f+c.p[0]*8000.f,-53.f+c.p[1]*39.f,
@@ -1397,6 +1414,9 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                         if(captureVisual)visualDynamics[(size_t)n]=g;
                         minimumGain[(size_t)s]=std::min(minimumGain[(size_t)s],g);
                         wetL=l*g;wetR=r*g;break;
+                    }
+                    case MatchPolishFX: {
+                        const auto y=e.polish.process(l,r);wetL=y[0];wetR=y[1];break;
                     }
                     case DeEsser: {
                         const auto y=e.deesser.process(l,r);
@@ -2075,6 +2095,21 @@ juce::Result SkellPresetAudioProcessor::importPreset(const juce::File& file) {
     if(const auto result=skellpreset::package::read(file,doc);result.failed())return result;
     return applyValidatedPresetDocument(doc);
 }
+bool SkellPresetAudioProcessor::canPolishInput() const noexcept {
+    const auto neutral=[this](const char* id,float target){const auto* x=state.getRawParameterValue(id);return x&&std::abs(x->load()-target)<.0001f;};
+    if(!neutral("input",0)||!neutral("output",0)||!neutral("mix",1)||!neutral("delta",0)||!neutral("stereoSeparation",0)||!neutral("micPreOn",0)||!neutral("micGateOn",0)||!neutral("micTubeOn",0)||state.getRawParameterValue("mode")->load()==3)return false;
+    for(int s=0;s<slotCount;++s)if(slotType(s)!=Empty)return false;
+    return true;
+}
+juce::Result SkellPresetAudioProcessor::applyMatchPolish(const skellpreset::liveMatch::PolishSettings& settings){
+    if(!canPolishInput())return juce::Result::fail("Use a fresh empty Skell Preset at the end of your existing vocal chain.");
+    for(float p:settings.p)if(!std::isfinite(p)||p<0||p>1)return juce::Result::fail("Invalid polish controls.");
+    if(settings.neutral())return juce::Result::ok();
+    const auto id=slotIdAt(0);setSlotOn(id,false);setSlotType(id,MatchPolishFX);
+    const auto prefix=slotPrefix(id);setReal(prefix+"wet",1.f);setReal(prefix+"duckEffect",0.f);
+    for(int k=0;k<4;++k)setSlotParam(id,k,settings.p[(size_t)k]);
+    setSlotOn(id,true);updateHostLatency();return juce::Result::ok();
+}
 juce::Result SkellPresetAudioProcessor::applyLiveMatch(const skellpreset::liveMatch::Profile& dry,const skellpreset::liveMatch::Profile* reference,const skellpreset::liveMatch::Recipe* optimized) {
     using namespace skellpreset::liveMatch;
     if(!dry.valid())return juce::Result::fail("Need more clean vocal audio.");
@@ -2090,12 +2125,14 @@ juce::Result SkellPresetAudioProcessor::applyLiveMatch(const skellpreset::liveMa
     const EqControls settings(r);eq.params=settings.p;eq.eqQ=settings.q;eq.studioEqKind=settings.kind;eq.studioEqOn=settings.on;
     auto& comp=doc.slots[1];comp.type=Compressor;comp.enabled=true;
     const auto cp=compControls(r);std::copy(cp.begin(),cp.end(),comp.params.begin());
-    if(r.deess){auto& ds=doc.slots[2];ds.type=DeEsser;ds.enabled=true;std::copy(r.deessControls.begin(),r.deessControls.end(),ds.params.begin());}
+    if(r.selectiveDeess>0.f){auto& ds=doc.slots[2];ds.type=MatchPolishFX;ds.enabled=true;ds.params[0]=.5f;ds.params[1]=.5f;ds.params[2]=0.f;ds.params[3]=std::clamp(r.selectiveDeess,0.f,1.f);}
+    else if(r.deess){auto& ds=doc.slots[2];ds.type=DeEsser;ds.enabled=true;std::copy(r.deessControls.begin(),r.deessControls.end(),ds.params.begin());}
     int next=3;
     auto add=[&](int type,const EffectChoice& choice){if(choice.wet<=0.f)return;auto& slot=doc.slots[(size_t)next++];slot.type=type;slot.enabled=true;slot.wet=choice.wet;std::copy(choice.p.begin(),choice.p.end(),slot.params.begin());};
     add(VocalRiderFX,r.rider);add(Saturator,r.saturation);add(DynamicHarshnessFX,r.harshness);
+    if(r.delayBeforeMod)add(Delay,r.delay);
     if(r.modulation==1)add(VocalChorusFX,r.mod);else if(r.modulation==2)add(VocalFlangerFX,r.mod);
-    add(AdlibDoubler,r.doubler);add(Delay,r.delay);add(VoxRackRoom,r.room);add(StereoWidth,r.width);
+    add(AdlibDoubler,r.doubler);if(!r.delayBeforeMod)add(Delay,r.delay);add(VoxRackRoom,r.room);add(StereoWidth,r.width);
     doc.activeSlotCount=std::max(doc.activeSlotCount,next);
     doc.outputDb=r.output;
     setReal("delta",0.f); // normal audition, never inherit delta-only output
@@ -2333,6 +2370,12 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             }
             if(validProgram)selectedProgram=parsedProgram;
         }
+        // New type flag defaults OFF when loading any older host snapshot.
+        for(int slot=1;slot<=slotCount;++slot){
+            const auto id="s"+juce::String(slot)+"_fxExt13";bool present=false;
+            for(int i=0;i<loaded.getNumChildren();++i)if(loaded.getChild(i).getProperty("id").toString()==id){present=true;break;}
+            if(!present){juce::ValueTree node(juce::Identifier("PARAM"));node.setProperty("id",id,nullptr);node.setProperty("value",0.f,nullptr);loaded.appendChild(node,nullptr);}
+        }
         // Restore missing phase-type flags to OFF before replacing state.
         for(int slot=1;slot<=slotCount;++slot) {
             const auto id="s"+juce::String(slot)+"_fxExt12";
@@ -2496,7 +2539,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
         const auto prefix=slotPrefix(slot);
         for(const auto* suffix:{"type","on","wet","lane","fxExt","fxExt2",
                                 "fxExt3","fxExt4","fxExt5","fxExt6","fxExt7",
-                                "fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","eqLowCut","eqHighCut",
+                                "fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","fxExt13","eqLowCut","eqHighCut",
                                 "rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"})add(prefix+suffix);
         for(int parameter=1;parameter<=16;++parameter)
             add(prefix+"p"+juce::String(parameter));

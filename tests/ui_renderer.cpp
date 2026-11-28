@@ -34,7 +34,7 @@ constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 } // namespace
 
 int main(int argc, char** argv) {
-    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false;
+    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false;
     juce::String argument="ui-screenshots";
     for(int i=1;i<argc;++i) {
         if(juce::String(argv[i])=="--output"){
@@ -48,6 +48,7 @@ int main(int argc, char** argv) {
         if(juce::String(argv[i])=="--release-audit"){releaseAudit=true;quick4=false;}
         if(juce::String(argv[i])=="--quick4")quick4=true; // compatibility with older launchers
         if(juce::String(argv[i])=="--extras")extras=true;
+        if(juce::String(argv[i])=="--polish-audit")polishAudit=true;
         if(juce::String(argv[i])=="--factory-slots"){factorySlots=true;quick4=false;}
     }
      const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(argument);
@@ -348,7 +349,7 @@ int main(int argc, char** argv) {
         options.scenes.push_back({"obsidian-factory-noise-70",818,482,0,1,false});
         // Dedicated verified captures for every native effect visualization.
         // No mock UI: each scene switches the actual rack module/editor.
-        const std::array<std::pair<const char*,int>,44> effectScenes {{
+        const std::array<std::pair<const char*,int>,45> effectScenes {{
             {"empty",SkellPresetAudioProcessor::Empty},
             {"eq",SkellPresetAudioProcessor::EQ},
             {"studio-eq",SkellPresetAudioProcessor::StudioEQFX},
@@ -392,7 +393,8 @@ int main(int argc, char** argv) {
             {"alchemist-match-finish",SkellPresetAudioProcessor::AlchemistMatchFinishFX},
             {"mic-modeling",SkellPresetAudioProcessor::MicModelFX},
             {"skelldizer",SkellPresetAudioProcessor::SkelldizerFX},
-            {"phase-rotation",SkellPresetAudioProcessor::PhaseRotationFX}
+            {"phase-rotation",SkellPresetAudioProcessor::PhaseRotationFX},
+            {"match-polish",SkellPresetAudioProcessor::MatchPolishFX}
         }};
         for(const auto& effect:effectScenes) {
             options.scenes.push_back({juce::String("obsidian-effect-")+effect.first+"-70",818,482,0,1,false});
@@ -900,6 +902,33 @@ int main(int argc, char** argv) {
         } // Flush the Windows graphics context before PNG encoding.
         if (!skellcore::ui::headless::writePng(overview, folder.getChildFile("contact-sheet.png")))
             ++failures;
+        if(quick4 && polishAudit) {
+            // Real click on Match and Polish, with occupied-rack rejection.
+            const auto shot=[&](const char* file,int w,int h){const auto v=skellcore::ui::headless::capture(editor,w,h);return v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile(file));};
+            if(!editor.smartMatchForScreenshot(0)||!shot("match-select-100.png",1168,688)||!shot("match-select-70.png",818,482)){std::fprintf(stderr,"Match choose-style capture failed\n");++failures;}
+            if(!editor.smartMatchForScreenshot(7)||!shot("polish-listening-100.png",1168,688)){std::fprintf(stderr,"Polish live entry failed\n");++failures;}
+            if(!editor.smartMatchForScreenshot(8)||!shot("polish-occupied-100.png",1168,688)){std::fprintf(stderr,"Occupied rack protection failed\n");++failures;}
+            processor.clearRackToEmpty();
+            const skellpreset::liveMatch::PolishSettings settings{{.5f,.5f,0.f,1.f}};
+            if(!processor.canPolishInput()||processor.applyMatchPolish(settings).failed()||processor.slotType(0)!=SkellPresetAudioProcessor::MatchPolishFX||processor.canPolishInput()||processor.getLatencySamples()!=0){std::fprintf(stderr,"Native Polish rack apply failed\n");++failures;}
+            juce::MemoryBlock saved;processor.getStateInformation(saved);processor.clearRackToEmpty();processor.setStateInformation(saved.getData(),(int)saved.getSize());
+            if(processor.slotType(0)!=SkellPresetAudioProcessor::MatchPolishFX||std::abs(processor.getSlotParam(0,3)-1.f)>.001f){std::fprintf(stderr,"Polish state recall failed\n");++failures;}
+            for(double rate:{44100.,48000.,96000.,192000.}){
+                processor.prepareToPlay(rate,256);
+                juce::MidiBuffer midi;double lowDry=0,lowWet=0,highDry=0,highWet=0;size_t at=0;
+                for(int block=0;block<(int)(rate*2/256);++block){juce::AudioBuffer<float> audio(2,256);for(int n=0;n<256;++n){const auto i=at+(size_t)n;const float x=.12f*std::sin(6.283185307179586*(i<rate?300.:7800.)*i/rate);audio.setSample(0,n,x);audio.setSample(1,n,x);if(i>rate*.25&&i<rate*.95)lowDry+=x*x;if(i>rate*1.25)highDry+=x*x;}processor.processBlock(audio,midi);for(int n=0;n<256;++n){const auto i=at+(size_t)n;const float x=audio.getSample(0,n);if(!std::isfinite(x)||std::abs(x)>1.f){++failures;break;}if(i>rate*.25&&i<rate*.95)lowWet+=x*x;if(i>rate*1.25)highWet+=x*x;}at+=256;}
+                const double low=10*std::log10(lowWet/std::max(1.e-20,lowDry)),high=10*std::log10(highWet/std::max(1.e-20,highDry));
+                std::fprintf(stderr,"Native Polish %.0f Hz vowel %.3f dB burst %.3f dB PDC %d\n",rate,low,high,processor.getLatencySamples());
+                if(std::abs(low)>.25||high>-3.0||processor.getLatencySamples()!=0)++failures;
+            }
+            // Verify the optimizer's de-ess stage maps into the same rack effect.
+            skellpreset::liveMatch::Profile profile;skellpreset::liveMatch::Analyzer analyzer;analyzer.prepare(48000.,true);
+            for(int i=0;i<48000*6;++i){const float x=.12f*std::sin(6.283185307179586*220.*i/48000.);analyzer.push(&x,&x,1);}profile=analyzer.result();
+            processor.clearRackToEmpty();skellpreset::liveMatch::Recipe recipe;recipe.selectiveDeess=.6f;
+            if(processor.applyLiveMatch(profile,nullptr,&recipe).failed()||processor.slotType(2)!=SkellPresetAudioProcessor::MatchPolishFX||std::abs(processor.getSlotParam(2,3)-.6f)>.001f){std::fprintf(stderr,"Auto Mix selective rack mapping failed\n");++failures;}
+            processor.clearRackToEmpty();processor.applyMatchPolish(settings);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
+            if(!shot("polish-effect-100.png",1168,688)||!shot("polish-effect-70.png",818,482))++failures;
+        }
         if(quick4 && extras) {
             // Actual browser layouts from the production component, not a mockup.
             for(int page:{0,13,15,14}){

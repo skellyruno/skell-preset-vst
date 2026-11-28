@@ -92,7 +92,7 @@ int main(){
     for(auto style:{MixStyle::Balanced,MixStyle::Underground,MixStyle::Mainstream,MixStyle::RnB,MixStyle::Pop,MixStyle::Rap,MixStyle::Natural,MixStyle::Rock}){
         const auto a=optimizeAutoMix(phrase,pd,style);
         std::cout<<guideFor(style).name<<" auto mix "<<a.dryHoldout<<" -> "<<a.holdoutFinal<<" train "<<a.dryScore<<" -> "<<a.final<<" starter "<<a.holdoutInitial<<" accepted "<<a.valid<<" candidates "<<a.tested<<"\n";
-        if(a.tested>autoMixBudget)return 30;
+        if(a.tested>autoMixBudget||a.recipe.room.wet>0.f||a.recipe.delay.wet>0.f)return 30;
         if(a.valid){++stylePasses;if(a.holdoutFinal>=a.dryHoldout||a.final>=a.dryScore||a.recipe.output < -12.f||a.recipe.output >12.f)return 31;
             const auto observed=measure(phrase,selectReferenceSegment(phrase,phrase.frames()/2,phrase.frames()),&a.recipe,nullptr,true);
             const auto heldDry=measure(phrase,selectReferenceSegment(phrase,phrase.frames()/2,phrase.frames()),nullptr,nullptr,true);
@@ -113,7 +113,9 @@ int main(){
     const auto dryDetailed=measure(audio,{0,audio.frames()/2},nullptr,nullptr,true);
     Profile beat=dry;beat.detailed=true;beat.rmsDb=-12.f;beat.bands.fill(-30.f);beat.bands[3]=-7.f;
     const auto g1=contextualGuide(MixStyle::Balanced,dryDetailed,{},nullptr),g2=contextualGuide(MixStyle::Balanced,dryDetailed,{},&beat);
-    if(g2.level<=g1.level||g2.room>=g1.room||g2.high<=g1.high)return 42;
+    if(g2.level<=g1.level||g1.room!=0.f||g2.room!=0.f||g2.high<=g1.high)return 42;
+    MixIntent explicitRoom;explicitRoom.space=.5f;
+    if(contextualGuide(MixStyle::Balanced,dryDetailed,explicitRoom,nullptr).room<=0.f)return 42;
     beat.invalid=1.f;const auto invalidBeat=contextualGuide(MixStyle::Balanced,dryDetailed,{},&beat);
     if(invalidBeat.level!=g1.level||invalidBeat.room!=g1.room||invalidBeat.high!=g1.high)return 43;
     // Each candidate stage must change the actual render, not just its settings.

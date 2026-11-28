@@ -118,6 +118,7 @@ std::array<juce::String,4> titles(int type) {
         case 43:return {"Amount","Colour","Voice","Parallel"};
         case 44:return {"Voice","Sens","Low","Mid"};
         case 45:return {"Frequency","Q","Polarity","Trim"};
+        case 46:return {"Body","Presence","Control","De-ess"};
         default:return {"Level","Tone","Time","Blend"};
     }
 }
@@ -550,6 +551,7 @@ void SlotEditor::applyKnobReadouts() {
                 return juce::String(juce::roundToInt(20.+250.*v))+"Hz";
             }
             const int module=selectedType;
+            if(module==SkellPresetAudioProcessor::MatchPolishFX){if(i<2)return juce::String((v-.5)*4.,1)+" dB";if(i==2)return juce::String(1.+.65*v,2)+":1";return juce::String(v*5.,1)+" dB max";}
             if(module==SkellPresetAudioProcessor::PhaseRotationFX && i==2)return v>=.5?juce::String("INVERT"):juce::String("NORMAL");
             if(skellpreset::face::limiter(module)) {
                 if(i==0)return juce::String(20.*std::log10(.12+.87*v),1)+" dBFS";
@@ -769,6 +771,7 @@ void SlotEditor::applyKnobReadouts() {
                 return juce::jlimit(0.,1.,(value-20.)/250.);
             }
             const int module=selectedType;
+            if(module==SkellPresetAudioProcessor::MatchPolishFX){if(i<2)return juce::jlimit(0.,1.,.5+value/4.);if(i==2)return juce::jlimit(0.,1.,(value-1.)/.65);return juce::jlimit(0.,1.,value/5.);}
             if(module==SkellPresetAudioProcessor::PhaseRotationFX && i==2)return text.contains("invert") || value>0?1.:0.;
             if(skellpreset::face::limiter(module)) {
                 if(i==0)return juce::jlimit(0.,1.,(std::pow(10.,value/20.)-.12)/.87);

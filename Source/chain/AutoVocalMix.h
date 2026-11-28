@@ -1,5 +1,8 @@
 #pragma once
 #include "LiveMatchOptimizer.h"
+#include "MatchFrontRefinement.h"
+#include "MatchDistributionMix.h"
+#include "MatchPolish.h"
 #include <string>
 #include <cctype>
 namespace skellpreset::liveMatch {
@@ -7,7 +10,7 @@ namespace skellpreset::liveMatch {
 enum class MixStyle { Balanced, Underground, Mainstream, RnB, Pop, Rap, Natural, Rock, Count };
 struct StyleGuide {const char* name;float low,high,crest,level,chorus,delay,room;float drive=.10f,ride=.20f,tame=.18f;};
 inline constexpr std::array<StyleGuide,8> styleGuides{{
-    {"Balanced",-8,-15,12,-20,0,.04f,.10f}, {"Underground",-10,-12,9,-17,.26f,.17f,.12f,.28f,.28f,.20f},
+    {"Balanced",-8,-15,12,-20,0,0,.10f}, {"Underground",-10,-12,9,-17,.26f,.17f,.12f,.28f,.28f,.20f},
     {"Mainstream",-9,-13,10,-18,.08f,.08f,.13f}, {"R&B",-7,-16,12,-20,.12f,.13f,.21f},
     {"Pop",-9,-12,10,-18,.09f,.07f,.17f}, {"Rap",-10,-14,10,-18,0,.08f,.07f,.18f,.30f,.22f},
     {"Natural",-7,-16,15,-22,0,0,.04f,.0f,.10f,.10f}, {"Rock",-9,-15,11,-19,0,.05f,.13f}
@@ -51,6 +54,10 @@ inline StyleGuide contextualGuide(MixStyle style,const Profile& dry,const MixInt
     g.level+=3.f*intent.level;
     if(dry.correlation<.8f)g.chorus*=.35f;
     if(dry.quietDb>-22.f){g.delay*=.5f;g.room*=.5f;}
+    // Echo is a creative choice, not an automatic mixing requirement.
+    g.delay=0.f;
+    // Room is optional; only an explicit positive space request opts in.
+    if(intent.space<=0.f)g.room=0.f;
     return g;
 }
 inline Target styleTarget(const Profile& dry,const StyleGuide& guide) noexcept {
@@ -115,7 +122,7 @@ inline float rumbleDb(const Audio& a,Segment phrase,const std::atomic<bool>* can
             for(auto& z:state[ch]){z+=pole*(x-z);x=z;}sub+=x*x;}}
     return (float)(10.*std::log10(std::max(1.e-12,sub/std::max(1.e-20,total))));
 }
-inline constexpr int autoMixBudget=71;
+inline constexpr int autoMixCoreBudget=71,autoMixBudget=autoMixCoreBudget+leadRefinementBudget+frontRefinementBudget+distributionBudget+3;
 inline Optimization optimizeAutoMix(const Audio& a,const Profile& dry,MixStyle style,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,const MixIntent& intent={},const Profile* beat=nullptr,const Recipe* previous=nullptr) {
     Optimization o;
     const auto canceled=[&]{return cancel&&cancel->load(std::memory_order_relaxed);};
@@ -127,11 +134,11 @@ inline Optimization optimizeAutoMix(const Audio& a,const Profile& dry,MixStyle s
     const auto t1=styleTarget(d1,guide),t2=styleTarget(d2,guide);
     Recipe neutral;neutral.ratio=1;neutral.threshold=-9;neutral.output=0;
     o.dryScore=styleLoss(d1,d1,t1,neutral,guide);o.dryHoldout=styleLoss(d2,d2,t2,neutral,guide);
-    std::vector<float> rendered;
+    std::vector<float> rendered; PrefixCache prefix;
     auto evaluate=[&](Recipe& r){
-        if(canceled()||o.tested>=autoMixBudget)return 1.e6f;
+        if(canceled()||o.tested>=autoMixCoreBudget)return 1.e6f;
         ++o.tested;if(progress)progress->store(o.tested,std::memory_order_relaxed);
-        r.output=0;const auto measured=measure(a,train,&r,cancel,true,&rendered);
+        r.output=0;++o.renderedCandidates;const auto measured=measure(a,train,&r,cancel,false,&rendered,&prefix);
         if(!usableSegment(measured)||canceled())return 1.e6f;
         // Short captures have less evidence about loud syllables. Reserve
         // extra peak headroom before holdout validation, not after it.
@@ -139,7 +146,7 @@ inline Optimization optimizeAutoMix(const Audio& a,const Profile& dry,MixStyle s
         r.output=std::clamp(std::min(t1.level-measured.rmsDb,20.f*std::log10(peakCap/std::max(measured.peak,1.e-8f))),-12.f,12.f);
         return styleLoss(measureScaled(rendered,a.rate,r.output,cancel),d1,t1,r,guide);
     };
-    auto offer=[&](Recipe r){const auto score=evaluate(r);if(score+.015f<o.final){o.recipe=r;o.final=score;++o.accepted;}};
+    auto offer=[&](Recipe r){r.delay.wet=0.f;if(intent.space<=0.f)r.room.wet=0.f;const auto score=evaluate(r);if(score+.015f<o.final){o.recipe=r;o.final=score;++o.accepted;}};
     Recipe seed=fit(d1);seed.low=std::clamp((t1.low-d1.lowDb)*.55f,-4.f,3.f);seed.high=std::clamp((t1.high-d1.highDb)*.65f,-3.f,4.f);
     seed.ratio=std::clamp(1.4f+(d1.crest-t1.crest)*.4f,1.2f,4.f);seed.deess=d1.highDb>-10.f&&seed.high<=0;
     o.recipe=seed;o.initial=o.final=evaluate(o.recipe);
@@ -172,7 +179,6 @@ inline Optimization optimizeAutoMix(const Audio& a,const Profile& dry,MixStyle s
     const auto tone=o.recipe;
     for(float amount:{.5f,1.f,1.5f}){
         auto r=tone;r.modulation=guide.chorus>0?1:0;r.mod={guide.chorus*amount,{{.12f,.45f,.5f,1.f}}};offer(r);
-        r=tone;r.delay={guide.delay*amount,{{.18f,.24f,.36f,.5f}}};offer(r);
         r=tone;r.room={guide.room*amount,{{.45f,.52f,.08f,.14f}}};offer(r);
         r=tone;r.modulation=guide.chorus>0?1:0;r.mod={guide.chorus*amount,{{.12f,.45f,.5f,1.f}}};r.delay={guide.delay*amount,{{.18f,.24f,.36f,.5f}}};r.room={guide.room*amount,{{.45f,.52f,.08f,.14f}}};offer(r);
     }
@@ -223,6 +229,74 @@ inline Optimization optimizeAutoMix(const Audio& a,const Profile& dry,MixStyle s
         const float priorHold=styleLoss(measure(a,hold,previous,cancel,true),d2,t2,*previous,guide);
         if(o.final+.025f>=priorTrain||o.holdoutFinal+.025f>=priorHold)return o;}
     o.valid=!canceled()&&o.final+.025f<o.dryScore&&o.holdoutFinal+.025f<o.dryHoldout&&o.final<1.e5f&&o.holdoutFinal<1.e5f;
+    o.prefixHits=prefix.hits;
+    if(o.valid&&!fullRenderSafe(a,o.recipe,cancel))o.valid=false;
+    // No genre or extra questions needed. Respect explicit style, beat and
+    // user refinement preferences; only the universal default uses this pass.
+    if(o.valid&&style==MixStyle::Balanced&&!previous&&!beat&&intent.aggression==0.f&&intent.brightness==0.f&&intent.space==0.f&&intent.width==0.f&&intent.level==0.f&&!intent.clarity){
+        const auto lead=refineLeadMix(a,o.recipe,nullptr,cancel,progress,o.tested);
+        if(canceled())return {};
+        o.tested+=lead.tested;o.cacheHits+=lead.cacheHits;o.renderedCandidates+=lead.tested-lead.cacheHits;o.prefixHits+=lead.prefixHits;
+        if(lead.accepted){const float t=styleLoss(measure(a,train,&lead.recipe,cancel,true),d1,t1,lead.recipe,guide),h=styleLoss(measure(a,hold,&lead.recipe,cancel,true),d2,t2,lead.recipe,guide);
+            if(t+.025f<o.dryScore&&h+.025f<o.dryHoldout){o.recipe=lead.recipe;o.final=t;o.holdoutFinal=h;o.focusBefore=lead.holdBefore;o.focusAfter=lead.holdAfter;o.focusMode=1;++o.accepted;}}
+        const auto front=refineFront(a,o.recipe,nullptr,false,cancel,progress,o.tested);
+        if(canceled())return {};
+        o.tested+=front.tested;o.cacheHits+=front.cacheHits;o.renderedCandidates+=front.tested-front.cacheHits;o.prefixHits+=front.prefixHits;
+        if(front.accepted){const float t=styleLoss(measure(a,train,&front.recipe,cancel,true),d1,t1,front.recipe,guide),h=styleLoss(measure(a,hold,&front.recipe,cancel,true),d2,t2,front.recipe,guide);
+            if(t+.025f<o.dryScore&&h+.025f<o.dryHoldout){o.recipe=front.recipe;o.final=t;o.holdoutFinal=h;o.focusBefore=front.holdBefore.total;o.focusAfter=front.holdAfter.total;o.focusMode=5;++o.accepted;}}
+        // The fixed style-guide scalar includes parameter-distance penalties.
+        // A validated audio-distribution improvement must still beat dry on
+        // both old scores and pass physical safety, but need not beat the old
+        // parameter preferences. The new worker guards tone, density, space,
+        // and the broad lead objective independently on both later intervals.
+        const auto dist=refineDistributionMix(a,o.recipe,nullptr,cancel,progress,o.tested);
+        if(canceled())return {};
+        o.tested+=dist.tested;o.cacheHits+=dist.cacheHits;o.renderedCandidates+=dist.tested-dist.cacheHits;o.prefixHits+=dist.prefixHits;
+        if(dist.accepted){const auto p=measure(a,train,&dist.recipe,cancel,true),q=measure(a,hold,&dist.recipe,cancel,true);
+            const float t=styleLoss(p,d1,t1,dist.recipe,guide),h=styleLoss(q,d2,t2,dist.recipe,guide);
+            if(autoMixSafe(p,d1)&&autoMixSafe(q,d2)&&t+.025f<o.dryScore&&h+.025f<o.dryHoldout){o.recipe=dist.recipe;o.final=t;o.holdoutFinal=h;o.focusBefore=dist.holdBefore.total;o.focusAfter=dist.holdAfter.total;o.focusMode=6;++o.accepted;}}
+    }
+    if(o.valid){
+        // The incumbent is a complete mix. Only treat evidence of residual
+        // sibilance; classify candidate and baseline using the same frames.
+        const auto incumbent=o.recipe;
+        Audio baseTrain,baseHold;baseTrain.rate=baseHold.rate=a.rate;
+        measure(a,train,&incumbent,cancel,true,&baseTrain.stereo);
+        measure(a,hold,&incumbent,cancel,true,&baseHold.stereo);
+        const auto bt=polishMeasure(baseTrain,{0,baseTrain.frames()},{},cancel);
+        const auto bv=polishMeasure(baseHold,{0,baseHold.frames()},{},cancel);
+        auto guarded=[](const PolishEvidence& b,const PolishEvidence& v){
+            return b.bursts>=4&&b.normals>=4&&b.sibBurst>-12.f&&
+                v.bursts==b.bursts&&v.normals==b.normals&&polishSafe(b,v)&&
+                v.sibBurst<b.sibBurst-.35f&&v.normalAir>=b.normalAir-.35f;
+        };
+        Recipe chosen=incumbent;float best=0.f,score=o.final;
+        if(bt.bursts>=4&&bt.normals>=4&&bt.sibBurst>-12.f){
+            for(float amount:{.3f,.6f,1.f}){
+                if(canceled())return {};
+                auto c=incumbent;c.selectiveDeess=amount;c.deess=false;
+                ++o.tested;++o.renderedCandidates;if(progress)progress->store(o.tested,std::memory_order_relaxed);
+                Audio rendered;rendered.rate=a.rate;
+                const auto cp=measure(a,train,&c,cancel,true,&rendered.stereo);
+                const auto ev=polishMeasure(baseTrain,{0,baseTrain.frames()},{},cancel,&rendered);
+                const float t=styleLoss(cp,d1,t1,c,guide),improvement=bt.sibBurst-ev.sibBurst-.20f*amount;
+                if(guarded(bt,ev)&&t<=o.final+.18f&&t+.025f<o.dryScore&&improvement>best){chosen=c;best=improvement;score=t;}
+            }
+        }
+        if(chosen.selectiveDeess!=incumbent.selectiveDeess){
+            Audio rendered;rendered.rate=a.rate;
+            const auto cp=measure(a,hold,&chosen,cancel,true,&rendered.stereo);
+            const auto ev=polishMeasure(baseHold,{0,baseHold.frames()},{},cancel,&rendered);
+            const float h=styleLoss(cp,d2,t2,chosen,guide);
+            if(guarded(bv,ev)&&h<=o.holdoutFinal+.18f&&h+.025f<o.dryHoldout&&fullRenderSafe(a,chosen,cancel)){
+                o.recipe=chosen;o.final=score;o.holdoutFinal=h;++o.accepted;
+            }
+        }
+        if(canceled())return {};
+        // Defensive final gate, including late refinements. Do not silently
+        // strip an effect after scoring a different render.
+        if(o.recipe.delay.wet>0.f||(intent.space<=0.f&&o.recipe.room.wet>0.f)||!fullRenderSafe(a,o.recipe,cancel))o.valid=false;
+    }
     return o;
 }
 }

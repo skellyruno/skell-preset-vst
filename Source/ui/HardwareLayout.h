@@ -45,7 +45,7 @@ inline juce::Rectangle<int> control(int type,int index) noexcept {
         return {85+position*258,183,224,274};
     }
     // Phase captions must clear the upper controls' value boxes.
-    if(type==45)return {36+(index%2)*654,164+(index/2)*190,180,152};
+    if(type==45 || type==46)return {36+(index%2)*654,164+(index/2)*190,180,152};
     // Motion and character processors: a central feedback instrument sits
     // between two pairs of large dials, rather than above a bottom control row.
     return {36+(index%2)*654,164+(index/2)*177,180,172};

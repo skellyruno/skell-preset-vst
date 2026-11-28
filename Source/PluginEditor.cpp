@@ -15,6 +15,8 @@
 #include "ui/SkellIdleDeck.h"
 #include "ui/SkellMatchPanel.h"
 #include "chain/LiveMatchOptimizer.h"
+#include "chain/MatchMixRefinement.h"
+#include "chain/MatchPolish.h"
 #include "chain/AlchemistNativePreset.h"
 #include "chain/NativeSoundMatchTrials.h"
 // Select the bundled UI implementation before headers-only dependency snapshots.
@@ -219,7 +221,8 @@ public:
         idle.onMicrophoneMatch=[this]{if(!matchPanel.isVisible())beginMatch();};
         matchPanel.onClose=[this]{closeMatch();};
         matchPanel.onRetry=[this]{beginMatch();};
-        matchPanel.onStart=[this]{startMatchListening();};
+        matchPanel.onStart=[this]{matchPolish=false;matchPanel.setPolishing(false);startMatchListening();};
+        matchPanel.onPolish=[this]{matchPolish=true;matchPanel.setPolishing(true);startMatchListening();};
         matchPanel.onBeat=[this]{chooseMatchFile(false,true);};
         matchPanel.onRefine=[this]{matchPanel.update(SkellMatchPanel::RefineText,"Describe a change to your current Auto Mix.",1.f,0.f,true);};
         matchPanel.onBack=[this]{matchPanel.update(SkellMatchPanel::Done,matchLastDetail,1.f,0.f,true);};
@@ -586,6 +589,16 @@ public:
     // Actual button, input callback and preset application; only the input
     // stimulus is synthetic. This is not a separate mock component.
     bool smartMatchForScreenshot(int scene){
+        if(scene==7||scene==8){
+            closeMatch();
+            if(scene==7)processor.clearRackToEmpty();else processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
+            configureForScreenshot(0,1,false);
+            HistorySnapshot before,after;
+            if(!makeSnapshot(before)||!matchButton.onClick)return false;
+            matchButton.onClick();
+            if(!matchPanel.isVisible()||!matchPanel.testPolish()||!makeSnapshot(after))return false;
+            return before.state==after.state&&matchListening==(scene==7);
+        }
         processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
         configureForScreenshot(0,scene==0?0:1,false);
         if(scene==0){macroOpen=false;refresh();}
@@ -2050,7 +2063,7 @@ private:
         if(matchFile)matchFile->cancel.store(true,std::memory_order_relaxed);
         matchFile.reset();
         if(matchOptimization)matchOptimization->cancel.store(true,std::memory_order_relaxed);
-        matchOptimization.reset();matchAudio.reset();matchDry={};matchBeat={};matchIntent={};matchLastRecipe.reset();matchLastState.reset();matchLastDetail.clear();matchPanel.setBeatReady(false);matchPanel.setRefinementAvailable(false);
+        matchPolish=false;matchPolishStart.reset();matchPanel.setPolishing(false);matchOptimization.reset();matchAudio.reset();matchDry={};matchBeat={};matchIntent={};matchLastRecipe.reset();matchLastState.reset();matchLastDetail.clear();matchPanel.setBeatReady(false);matchPanel.setRefinementAvailable(false);
         matchPanel.setVisible(false);matchButton.setToggleState(false,juce::dontSendNotification);
     }
     void beginMatch(){
@@ -2061,15 +2074,16 @@ private:
         macroOpen=false;rackHidden=false;matchPanel.resetPosition();refresh();
         matchPanel.setVisible(true);matchPanel.toFront(true);
         matchButton.setToggleState(true,juce::dontSendNotification);
-        matchPanel.update(SkellMatchPanel::ChooseStyle,"Choose a style before listening.",0.f,0.f,false);
+        matchPanel.update(SkellMatchPanel::ChooseStyle,"Style optional. Start Auto Mix or Polish an existing vocal mix.",0.f,0.f,false);
     }
     void startMatchListening(){
         if(!matchPanel.isVisible()||matchListening)return;
+        if(matchPolish){HistorySnapshot snapshot;if(!processor.canPolishInput()||!makeSnapshot(snapshot)){matchPanel.update(SkellMatchPanel::Problem,"Insert a fresh empty Skell Preset after your existing vocal effects. Your current rack is unchanged.",0,0,false);return;}matchPolishStart=std::move(snapshot);}
         matchListening=true;matchStarted=juce::Time::getMillisecondCounterHiRes();
         if(!processor.startLiveMatch()){matchListening=false;matchPanel.update(SkellMatchPanel::Problem,"Not enough memory for local analysis. Close other plugins and retry.",0.f,0.f,false);return;}
-        matchPanel.update(SkellMatchPanel::Listening,juce::String(skellpreset::liveMatch::guideFor(matchPanel.selectedStyle()).name)+" auto mix. Play an isolated vocal; your rack is unchanged until validation.",0.f,0.f,false);
+        matchPanel.update(SkellMatchPanel::Listening,matchPolish?juce::String("Play your already mixed vocal. Only small, verified corrections will be added."):juce::String(skellpreset::liveMatch::guideFor(matchPanel.selectedStyle()).name)+" auto mix. Play an isolated vocal; your rack is unchanged until validation.",0.f,0.f,false);
     }
-    struct MatchOptimizationResult {std::atomic<bool> cancel{false},done{false};std::atomic<int> progress{0};skellpreset::liveMatch::Optimization result;skellpreset::liveMatch::Profile target;skellpreset::liveMatch::MixStyle style=skellpreset::liveMatch::MixStyle::Balanced;bool reference=false,refinement=false;skellpreset::liveMatch::MixIntent intent;skellpreset::liveMatch::Profile beat;std::optional<skellpreset::liveMatch::Recipe> previous;HistorySnapshot rackAtStart;};
+    struct MatchOptimizationResult {std::atomic<bool> cancel{false},done{false};std::atomic<int> progress{0};skellpreset::liveMatch::Optimization result;skellpreset::liveMatch::Profile target;skellpreset::liveMatch::MixStyle style=skellpreset::liveMatch::MixStyle::Balanced;bool reference=false,refinement=false,polish=false;skellpreset::liveMatch::PolishResult polishResult;skellpreset::liveMatch::MixIntent intent;skellpreset::liveMatch::Profile beat;std::optional<skellpreset::liveMatch::Recipe> previous;HistorySnapshot rackAtStart;};
     void finishMatch(const skellpreset::liveMatch::Profile& profile,bool reference,std::shared_ptr<skellpreset::liveMatch::Audio> audio={},const skellpreset::liveMatch::MixIntent* refinement=nullptr){
         processor.cancelLiveMatch();matchListening=false;
         if(!profile.valid()){
@@ -2080,10 +2094,11 @@ private:
         if(!reference&&!refinement){matchDry=audio?profile:skellpreset::liveMatch::Profile{};matchAudio=std::move(audio);matchLastRecipe.reset();matchLastState.reset();matchIntent={};matchPanel.setRefinementAvailable(false);}
         if(reference&&!audio){matchPanel.update(SkellMatchPanel::Problem,"Reference audio could not be retained. Choose another isolated file.",0.f,0.f,matchDry.valid());return;}
         if(!matchAudio){matchPanel.update(SkellMatchPanel::Problem,"No usable dry sample. Retry or choose a dry file.",0.f,0.f,false);return;}
-        auto job=std::make_shared<MatchOptimizationResult>();job->reference=reference;job->target=profile;job->style=matchPanel.selectedStyle();job->intent=refinement?*refinement:matchIntent;job->beat=matchBeat;job->refinement=refinement!=nullptr;if(refinement)job->previous=matchLastRecipe;
+        auto job=std::make_shared<MatchOptimizationResult>();job->reference=reference;job->polish=matchPolish;job->target=profile;job->style=matchPanel.selectedStyle();job->intent=refinement?*refinement:matchIntent;job->beat=matchBeat;job->refinement=refinement!=nullptr;if(refinement)job->previous=matchLastRecipe;
         if(!makeSnapshot(job->rackAtStart)){
             matchPanel.update(SkellMatchPanel::Problem,"Save and remove hosted effects before replacing this rack.",0.f,0.f,matchDry.valid());return;
         }
+        if(job->polish&&(!matchPolishStart||matchPolishStart->state!=job->rackAtStart.state||!processor.canPolishInput())){matchPanel.update(SkellMatchPanel::Problem,"Your rack changed during capture. No corrections applied.",1,0,false);return;}
         if(refinement&&(!matchLastState||job->rackAtStart.state!=matchLastState->state||job->rackAtStart.selectedPreset!=matchLastState->selectedPreset)){
             matchLastRecipe.reset();matchLastState.reset();matchPanel.setRefinementAvailable(false);
             matchPanel.update(SkellMatchPanel::Problem,"Rack changed since Auto Mix. Your edits are kept. Retry Match to start a new mix.",1.f,0.f,matchDry.valid());return;
@@ -2092,11 +2107,34 @@ private:
         const auto source=matchAudio;const auto dry=matchDry;
         matchPanel.update(SkellMatchPanel::Refining,"Rendering native candidates and checking a separate vocal phrase. Your rack is unchanged.",0.f,0.f,true);
         matchPool.addJob(std::function<void()>([job,source,dry,referenceAudio=reference?std::move(audio):nullptr]{
-            try{job->result=job->reference?skellpreset::liveMatch::optimize(*source,dry,&job->target,&job->cancel,&job->progress,referenceAudio.get()):skellpreset::liveMatch::optimizeAutoMix(*source,dry,job->style,&job->cancel,&job->progress,job->intent,job->beat.valid()?&job->beat:nullptr,job->previous?&*job->previous:nullptr);}catch(const std::bad_alloc&){job->result={};}
+            try{
+                using namespace skellpreset::liveMatch;
+                if(job->polish)job->polishResult=optimizePolish(*source,&job->cancel,&job->progress);
+                else if(job->reference&&referenceAudio)job->result=optimizeReferenceMix(*source,dry,*referenceAudio,job->target,&job->cancel,&job->progress).result;
+                else {
+                    const auto selected=chooseCaptureWindow(*source,&job->cancel);
+                    if(selected.valid){Audio clip;clip.rate=source->rate;clip.stereo.assign(source->stereo.begin()+selected.begin*2,source->stereo.begin()+selected.end*2);
+                        const auto measured=measure(clip,{0,clip.frames()},nullptr,&job->cancel,true);
+                        job->result=optimizeAutoMix(clip,measured,job->style,&job->cancel,&job->progress,job->intent,job->beat.valid()?&job->beat:nullptr,job->previous?&*job->previous:nullptr);
+                        if(job->result.valid&&(!reserveMatchHeadroom(*source,job->result.recipe,&job->cancel)||!fullRenderSafe(*source,job->result.recipe,&job->cancel)))job->result.valid=false;
+                    }
+                }
+            }catch(const std::bad_alloc&){job->result={};job->polishResult={};}
             job->done.store(true,std::memory_order_release);
         }));
     }
     void applyOptimizedMatch(const MatchOptimizationResult& job){
+        if(job.polish){
+            const auto& polish=job.polishResult;
+            if(!polish.valid){matchPanel.update(SkellMatchPanel::Problem,"Need more audible vocal phrases. No changes applied.",1,0,false);return;}
+            if(!polish.changed){matchPanel.update(SkellMatchPanel::Done,"No safe improvement found. Your mix stays exactly as it is.",1,0,false);return;}
+            prepareHistory();
+            if(!pendingHistory||pendingHistory->state!=job.rackAtStart.state||!processor.canPolishInput()){pendingHistory.reset();matchPanel.update(SkellMatchPanel::Problem,"Rack changed during analysis. Your mix is unchanged.",1,0,false);return;}
+            const auto status=processor.applyMatchPolish(polish.settings);
+            if(status.failed()){pendingHistory.reset();matchPanel.update(SkellMatchPanel::Problem,status.getErrorMessage(),1,0,false);return;}
+            commitHistory();refresh();matchPanel.setRefinementAvailable(false);
+            matchPanel.update(SkellMatchPanel::Done,"Small verified tone, dynamics or sibilance corrections added. Undo or bypass to compare.",1,0,false);matchPanel.toFront(true);return;
+        }
         const auto& o=job.result;
         if(!o.valid&&job.refinement){matchPanel.update(SkellMatchPanel::Done,"Request did not improve both phrases. Current rack kept. Try another refinement.",1.f,0.f,true);return;}
         if(!o.valid){matchPanel.update(SkellMatchPanel::Problem,o.referenceRejected?"Reference level, tone, space or stereo character is outside this rack match. Your rack is unchanged.":"No verified improvement on both vocal phrases. Try a longer or clearer dry vocal.",1.f,0.f,matchDry.valid());return;}
@@ -2120,7 +2158,7 @@ private:
         if(!matchPanel.isVisible())return;
         if(matchOptimization){
             if(matchOptimization->done.load(std::memory_order_acquire)){auto job=std::move(matchOptimization);if(!job->cancel.load(std::memory_order_relaxed))applyOptimizedMatch(*job);}
-            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Comparing native tone and space candidates: "+juce::String(n)+". Checking held-out phrase before applying.",std::min(.95f,n/(float)(matchOptimization->reference?skellpreset::liveMatch::referenceBudget:skellpreset::liveMatch::autoMixBudget)),0.f,true);}
+            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Comparing native tone and space candidates: "+juce::String(n)+". Checking held-out phrase before applying.",std::min(.95f,n/(float)(matchOptimization->polish?18:matchOptimization->reference?skellpreset::liveMatch::referenceBudget+skellpreset::liveMatch::mixRefinementBudget:skellpreset::liveMatch::autoMixBudget)),0.f,true);}
             return;
         }
         if(matchFile&&matchFile->done.load(std::memory_order_acquire)){auto completed=std::move(matchFile);if(!completed->cancel.load(std::memory_order_relaxed)){
@@ -2157,7 +2195,7 @@ private:
         matchOptimization.reset();
         if(!reference&&!beat){matchDry={};matchAudio.reset();}
         auto task=std::make_shared<MatchFileResult>();task->reference=reference;task->beat=beat;matchFile=task;
-        matchPanel.update(SkellMatchPanel::Reading,"Reading up to 20 seconds locally. No audio is uploaded.",0.f,0.f,matchDry.valid());
+        matchPanel.update(SkellMatchPanel::Reading,"Finding an active vocal passage locally. No audio is uploaded.",0.f,0.f,matchDry.valid());
         matchPool.addJob(std::function<void()>([file,task]{
             try {
             skellpreset::liveMatch::Profile profile;juce::AudioFormatManager formats;formats.registerBasicFormats();
@@ -2166,12 +2204,21 @@ private:
                 if(reader&&reader->numChannels>=1&&reader->numChannels<=2&&reader->sampleRate>=8000.&&reader->sampleRate<=192000.){
                     skellpreset::liveMatch::Analyzer analyzer;analyzer.prepare(reader->sampleRate,task->beat);juce::AudioBuffer<float> chunk((int)reader->numChannels,4096);
                     if(!task->beat){task->audio=std::make_shared<skellpreset::liveMatch::Audio>();task->audio->rate=reader->sampleRate;task->audio->stereo.reserve((size_t)std::min<juce::int64>(reader->lengthInSamples,(juce::int64)(reader->sampleRate*20))*2);}
-                    for(juce::int64 offset=0;offset<reader->lengthInSamples&&!analyzer.finished()&&!task->cancel.load(std::memory_order_relaxed);){
-                        const int n=(int)std::min<juce::int64>(4096,reader->lengthInSamples-offset);
-                        if(!reader->read(&chunk,0,n,offset,true,reader->numChannels>1)){profile={};break;}
-                        const auto before=analyzer.frameCount();analyzer.push(chunk.getReadPointer(0),reader->numChannels>1?chunk.getReadPointer(1):nullptr,n);profile=analyzer.result();
-                        if(task->audio){for(int i=0;i<(int)(analyzer.frameCount()-before);++i){const float l=chunk.getSample(0,i);task->audio->stereo.push_back(l);task->audio->stereo.push_back(reader->numChannels>1?chunk.getSample(1,i):l);}}
+                    const auto limit=std::min<juce::int64>(reader->lengthInSamples,(juce::int64)(reader->sampleRate*(task->reference||task->beat?20.:60.)));
+                    for(juce::int64 offset=0;offset<limit&&(!task->beat||!analyzer.finished())&&!task->cancel.load(std::memory_order_relaxed);){
+                        const int n=(int)std::min<juce::int64>(4096,limit-offset);
+                        if(!reader->read(&chunk,0,n,offset,true,reader->numChannels>1)){profile={};task->audio.reset();break;}
+                        analyzer.push(chunk.getReadPointer(0),reader->numChannels>1?chunk.getReadPointer(1):nullptr,n);profile=analyzer.result();
+                        if(task->audio){for(int i=0;i<n;++i){const float l=chunk.getSample(0,i);task->audio->stereo.push_back(l);task->audio->stereo.push_back(reader->numChannels>1?chunk.getSample(1,i):l);}}
                         offset+=n;
+                    }
+                    if(task->audio&&!task->cancel.load(std::memory_order_relaxed)){
+                        using namespace skellpreset::liveMatch;
+                        auto& captured=*task->audio;
+                        const auto original=std::min(captured.frames(),size_t(20*captured.rate));
+                        const auto first=measure(captured,{0,original},nullptr,&task->cancel,true);
+                        if(first.valid()){captured.stereo.resize(original*2);profile=first;}
+                        else {const auto chosen=chooseCaptureWindow(captured,&task->cancel);if(chosen.valid){Audio selected;selected.rate=captured.rate;selected.stereo.assign(captured.stereo.begin()+2*chosen.begin,captured.stereo.begin()+2*chosen.end);captured=std::move(selected);profile=measure(captured,{0,captured.frames()},nullptr,&task->cancel,true);}else {profile={};task->audio.reset();}}
                     }
                 }
             }
@@ -2256,7 +2303,8 @@ private:
     std::shared_ptr<MatchFileResult> matchFile;
     juce::ThreadPool matchPool{1};
     skellpreset::liveMatch::Profile matchDry;
-    bool matchListening=false;
+    bool matchListening=false,matchPolish=false;
+    std::optional<HistorySnapshot> matchPolishStart;
     double matchStarted=0.;
     SkellSettingsButton settings;
     std::unique_ptr<juce::FileChooser> recordChooser;
