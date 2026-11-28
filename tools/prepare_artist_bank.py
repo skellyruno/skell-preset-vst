@@ -54,7 +54,10 @@ def prepare(root: Path, generation: int, *, artwork_cache=None, offline=False, r
                          sha256=latest, history=history, payload=base64.b64encode(raw).decode('ascii')))
     if not 0 < len(rows) <= 1000:
         raise ValueError('invalid bank size')
-    artwork = prepare_artwork(root, catalog, artwork_cache, offline=offline, required=require_artwork)
+    # Pending artist identities have no playable package and must not block a private release.
+    packaged_artists = {row["artistId"] for row in rows}
+    art_catalog = {**catalog, "artists": {aid: artist for aid, artist in catalog["artists"].items() if aid in packaged_artists}}
+    artwork = prepare_artwork(root, art_catalog, artwork_cache, offline=offline, required=require_artwork)
     return dict(schema=1, generation=generation, entries=rows, artwork=artwork)
 
 

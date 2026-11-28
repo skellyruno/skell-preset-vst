@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "pray_main",
+      "artist_id": "luh_pray",
+      "artist": "Luh Pray",
+      "title": "Pray Main",
+      "reference": "Pray",
+      "profiles": ["https://luhpray.com/", "https://music.apple.com/us/artist/pray/1734520035"],
+      "artwork_candidate": null,
+      "artwork_status": "profile_identified_permission_pending"
+    },
+    {
+      "id": "adynify_main",
+      "artist_id": "adynify",
+      "artist": "Adynify",
+      "title": "Adynify Main",
+      "reference": "Adynify",
+      "profiles": ["https://music.apple.com/us/artist/adynify/1800019840", "https://li.sten.to/adynify"],
+      "artwork_candidate": null,
+      "artwork_status": "profile_identified_permission_pending"
+    },
+    {
+      "id": "thugger_main",
+      "artist_id": "young_thug",
+      "artist": "Young Thug",
+      "title": "Thugger Main",
+      "reference": "YoungThug",
+      "profiles": ["https://open.spotify.com/artist/50co4Is1HCEo8bhOyUWKpn"],
+      "artwork_candidate": "https://i.scdn.co/image/c208b441d87c28572867665518e764cc49b23753",
+      "artwork_status": "image_candidate_permission_pending"
+    },
+    {
+      "id": "babystaydown_main",
+      "artist_id": "babystaydown",
+      "artist": "Babystaydown",
+      "title": "BabyStayDown Main",
+      "reference": "StayDown",
+      "profiles": ["https://open.spotify.com/artist/5PCKnKcX0xLD95yqtKjuYH", "https://music.apple.com/us/album/lil-yae/6772583492"],
+      "artwork_candidate": "https://i.audiomack.com/babystaydown/ea51a80711.webp?width=1200",
+      "artwork_status": "image_candidate_permission_pending"
+    }
+  ]
+}
