@@ -13,21 +13,33 @@
 namespace skellpreset::studio {
 class StereoDelay final {
 public:
+    // Four beats at the minimum 40 BPM, plus stereo offset and modulation.
+    static constexpr double maximumHistorySeconds=6.0+.050+.012;
     void prepare(double sampleRate) {
         // Hosts may issue a zero, NaN, infinite or negative sample rate
         // during device transitions. Never convert a NaN buffer size to
         // size_t or allocate unbounded delay history.
         sr=std::clamp(std::isfinite(sampleRate) && sampleRate>0.
             ?sampleRate:48000.,8000.,384000.);
-        const auto capacity=static_cast<std::size_t>(std::ceil(sr*6.2))+8;
+        const auto capacity=static_cast<std::size_t>(std::ceil(sr*maximumHistorySeconds))+8;
         for(auto& line:history)line.assign(capacity,0.f);
         const auto diffuserSize=static_cast<std::size_t>(std::ceil(sr*.013))+2;
         for(auto& line:diffuser)line.assign(diffuserSize,0.f);
-        reset();
+        resetControlState(); // assign() already zeroed every history sample
+    }
+    std::size_t storageBytes() const noexcept {
+        std::size_t bytes=0;
+        for(const auto& line:history)bytes+=line.capacity()*sizeof(float);
+        for(const auto& line:diffuser)bytes+=line.capacity()*sizeof(float);
+        return bytes;
     }
     void reset() noexcept {
         for(auto& line:history)std::fill(line.begin(),line.end(),0.f);
         for(auto& line:diffuser)std::fill(line.begin(),line.end(),0.f);
+        resetControlState();
+    }
+private:
+    void resetControlState() noexcept {
         filterLow.fill(0.f);filterHigh.fill(0.f);
         write=diffWrite=0;phase=0.;
         delayL=delayR=targetL=targetR=sr*.25;
@@ -37,6 +49,7 @@ public:
         cachedBpm=-1.;
         cachedParameters.fill(-1.f);
     }
+public:
     // p[0..15] are normalized host controls, read once per callback.
     void set(const std::array<float,16>& p,double bpm,bool startRight=false) noexcept {
         // Skips repeated pow/exp/tanh per block for unchanged host values.

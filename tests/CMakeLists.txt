@@ -189,6 +189,9 @@ add_test(NAME SkellPresetVocalFeelOptoTest COMMAND SkellPresetVocalFeelOptoTest)
 add_executable(SkellPresetStudioDelayTest test_studio_delay.cpp)
 target_compile_features(SkellPresetStudioDelayTest PRIVATE cxx_std_17)
 add_test(NAME SkellPresetStudioDelayTest COMMAND SkellPresetStudioDelayTest)
+add_executable(SkellPresetStudioDelayBankTest test_studio_delay_bank.cpp)
+target_compile_features(SkellPresetStudioDelayBankTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetStudioDelayBankTest COMMAND SkellPresetStudioDelayBankTest)
 
 # Native output-stage stereo separation (Stereo Enhancer matrix, raw -96..96,
 # 10 ms sample-count smoothing, exact neutral bypass, mono compatibility).

@@ -16,7 +16,7 @@
 #include "chain/ModulationFX.h"
 #include "chain/StudioChorusDSP.h"
 #include "chain/StudioNativeDSP.h"
-#include "chain/StudioDelayDSP.h"
+#include "chain/StudioDelayBank.h"
 #include "chain/MixerStereoSeparation.h"
 #include "chain/PhaseRotation.h"
 #include "chain/VocalFeelOptoDSP.h"
@@ -248,7 +248,7 @@ private:
         skellpreset::dsp::SpectralPitchFormant studioPitch;
         skellpreset::dsp::StereoSampleDelay pitchDry;
         skellpreset::dsp::Delay delay;
-        skellpreset::studio::StereoDelay studioDelay;
+        skellpreset::studio::StereoDelay* studioDelay=nullptr; // borrowed from processor bank
         skellpreset::dsp::VocalFeelOpto vocalFeel;
         skellpreset::dsp::VocalFeelSuite vocalSuite;
         skellpreset::dsp::VoiceWetDucker voiceDuck;
@@ -269,6 +269,7 @@ private:
 #endif
         void prepare(double sampleRate);
     };
+    skellpreset::studio::StudioDelayBank<slotCount> studioDelayBank;
     std::array<EngineSlot,slotCount> engines;
     skellpreset::host::HostedVST3 hosted;
     // Destroy floating native editors before their hosted processors.

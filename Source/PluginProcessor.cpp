@@ -10,6 +10,7 @@
 #include <cmath>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 
 using namespace skellpreset;
 using namespace skellpreset::dsp;
@@ -438,7 +439,10 @@ void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
     harshness.prepare(sampleRate);noiseControl.prepare(sampleRate);
     studioPitch.prepare(sampleRate);
     pitchDry.prepare(skellpreset::dsp::SpectralPitchFormant::latencySamples);
-    delay.prepare(sampleRate);studioDelay.prepare(sampleRate);
+    // Rack Delay/Throw controls address at most 905 ms. Preserve the original
+    // capacity outside the supported four-rate range.
+    delay.prepare(sampleRate, sampleRate <= 192000. ? 1.f : 2.f);
+    studioDelay=nullptr;
     vocalFeel.prepare(sampleRate);
     vocalSuite.prepare(sampleRate);
     reverb[0].prepare(sampleRate);
@@ -446,7 +450,8 @@ void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
     limiterDry.prepare(limiter.latencySamples());
     hostDry.prepare(skellpreset::host::HostedVST3::maxTotalLatency);
     phrase.prepare(sampleRate);phrase.setThreshold(.018f);
-    const auto length=(size_t)(sampleRate*1.25)+4;
+    // Throw reads at most 420 + 240 ms into its own history.
+    const auto length=(size_t)(sampleRate*.70)+4;
     for(auto& line:throwHistory)line.assign(length,0.f);
     throwWrite=throwRead=0;throwRemaining=0;phrasePreviouslyActive=false;
     manualPreviouslyActive=false;throwFilterL=throwFilterR=0;throwFilterPole=.6f;
@@ -521,6 +526,9 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     for(auto& scope:slotOutputScope)scope.reset();
     hostWork.setSize(2,hostChunkCapacity,false,true);
     dryWork.setSize(2,hostChunkCapacity,false,true);
+    // Full reservation preserves immediate type automation for every slot.
+    // A reduced reservation is deliberately not enabled in the production rack.
+    studioDelayBank.prepare(rate);
     for(auto& e:engines) {
         e.prepare(rate);
         e.voiceDuck.prepare(rate);
@@ -985,6 +993,21 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         c.type=slotType(s);
         c.on=raw.on->load()>.5f;
         c.wet=juce::jlimit(0.f,1.f,raw.wet->load());
+        auto& e=engines[(size_t)s];
+        if(previousType!=c.type) {
+            if(c.type==PhaseRotationFX || previousType==PhaseRotationFX)e.phaseRotation.reset();
+            if(c.type==MatchPolishFX)e.polish.prepare(rate);
+            if(supportsEffectSidechain(previousType) || supportsEffectSidechain(c.type))e.voiceDuck.prepare(rate);
+            slotInputScope[(size_t)s].reset();slotOutputScope[(size_t)s].reset();
+            if(s==visualSlot)slotVisual.invalidate();
+        }
+        // Empty slots still update the wet target and reset type-change
+        // telemetry, but have no audio stage or coefficient consumers.
+        // Do not read the remaining per-effect atomics for them every block.
+        if(c.type==Empty) {
+            slotWetSmooth[(size_t)s].setTargetValue(c.on?c.wet:0.f);
+            continue;
+        }
         // Old inert duckOn values must not activate legacy dub states.
         c.duckOn=supportsEffectSidechain(c.type) && (c.type==AdlibDoubler?raw.dubDuckOn:supportsWetSidechain(c.type)?raw.duckOn:raw.duckEffect)->load()>.5f;
         c.rightFirst=raw.rightFirst->load()>.5f;
@@ -1012,14 +1035,6 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             c.studioEqSlope[(size_t)k]=raw.studioEqSlope[(size_t)k]->load();
             const int extra=juce::jlimit(0,2,juce::roundToInt(raw.studioEqExtraShape[(size_t)k]->load()));
             if(extra>0)c.studioEqKinds[(size_t)k]=4+extra;
-        }
-        auto& e=engines[(size_t)s];
-        if(previousType!=c.type) {
-            if(c.type==PhaseRotationFX || previousType==PhaseRotationFX)e.phaseRotation.reset();
-            if(c.type==MatchPolishFX)e.polish.prepare(rate);
-            if(supportsEffectSidechain(previousType) || supportsEffectSidechain(c.type))e.voiceDuck.prepare(rate);
-            slotInputScope[(size_t)s].reset();slotOutputScope[(size_t)s].reset();
-            if(s==visualSlot)slotVisual.invalidate();
         }
         if(c.type==Limiter || c.type==StudioLimiterFX)e.limiter.setTiming(c.limitAttack,c.limitRelease);
         if(supportsWetSidechain(c.type) || (supportsEffectSidechain(c.type) && (c.duckOn || e.voiceDuck.currentGain()<1.f)))
@@ -1142,7 +1157,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 e.studioPitch.set(c.p[0],c.p[1],c.p[2],c.p[3]);
                 break;
             case StudioDelayFX:
-                e.studioDelay.set(c.p,hostBpm,c.rightFirst);
+                if(!e.studioDelay)e.studioDelay=studioDelayBank.acquire((size_t)s);
+                if(e.studioDelay)e.studioDelay->set(c.p,hostBpm,c.rightFirst);
                 break;
             case VocalFeelOptoFX:
                 e.vocalFeel.set(c.p[0],c.p[1],c.p[2],c.p[3]);
@@ -1530,7 +1546,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     case StudioDelayFX: {
                         // Studio Delay owns an independently adjustable dry
                         // level; only attenuate its internal echo return.
-                        const auto y=e.studioDelay.process(l,r,duckGain,observeWet?&observedEcho:nullptr);
+                        const auto y=e.studioDelay ? e.studioDelay->process(l,r,duckGain,observeWet?&observedEcho:nullptr)
+                                                   : std::array<float,2>{l,r};
                         wetL=y[0];wetR=y[1];break;
                     }
                     case Delay: {
@@ -1608,7 +1625,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             if(captureVisual){
                 if(observeWet){
                     std::array<float,2> times{};
-                    if(c.type==StudioDelayFX)times=e.studioDelay.tapBaseMs();
+                    if(c.type==StudioDelayFX && e.studioDelay)times=e.studioDelay->tapBaseMs();
                     else if(c.type==Delay)times.fill((float)(1000.*e.delay.samples/rate));
                     slotVisual.setReturn((float)std::sqrt(wetEnergyL/frames),(float)std::sqrt(wetEnergyR/frames),times[0],times[1]);
                     slotVisual.captureReturn(visualWetL.data(),visualWetR.data(),frames);
@@ -2370,126 +2387,43 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             }
             if(validProgram)selectedProgram=parsedProgram;
         }
-        // New type flag defaults OFF when loading any older host snapshot.
-        for(int slot=1;slot<=slotCount;++slot){
-            const auto id="s"+juce::String(slot)+"_fxExt13";bool present=false;
-            for(int i=0;i<loaded.getNumChildren();++i)if(loaded.getChild(i).getProperty("id").toString()==id){present=true;break;}
-            if(!present){juce::ValueTree node(juce::Identifier("PARAM"));node.setProperty("id",id,nullptr);node.setProperty("value",0.f,nullptr);loaded.appendChild(node,nullptr);}
-        }
-        // Restore missing phase-type flags to OFF before replacing state.
-        for(int slot=1;slot<=slotCount;++slot) {
-            const auto id="s"+juce::String(slot)+"_fxExt12";
-            bool present=false;
-            for(int i=0;i<loaded.getNumChildren();++i)
-                if(loaded.getChild(i).getProperty("id").toString()==id){present=true;break;}
-            if(!present){juce::ValueTree node(juce::Identifier("PARAM"));node.setProperty("id",id,nullptr);node.setProperty("value",0.f,nullptr);loaded.appendChild(node,nullptr);}
-        }
-        // Old host snapshots may lack this generation; avoid retaining a
-        // previous Suite insert when recalling an older project.
-        for(int slot=1;slot<=slotCount;++slot) {
-            const auto id="s"+juce::String(slot)+"_fxExt11";
-            bool present=false;
-            for(int i=0;i<loaded.getNumChildren();++i)
-                if(loaded.getChild(i).getProperty("id").toString()==id) {
-                    present=true;break;
-                }
-            if(!present) {
-                juce::ValueTree child(juce::Identifier("PARAM"));
-                child.setProperty("id",id,nullptr);
-                child.setProperty("value",0.f,nullptr);
-                loaded.appendChild(child,nullptr);
-            }
-        }
-        // Old FL Studio snapshots have no fxExt10. Explicitly supply OFF to
-        // avoid inheriting a previously active opto instance when recalling a
-        // legacy project on an already-open processor.
-        for(int slot=1;slot<=slotCount;++slot) {
-            const auto id="s"+juce::String(slot)+"_fxExt10";
-            bool present=false;
-            for(int i=0;i<loaded.getNumChildren();++i)
-                if(loaded.getChild(i).getProperty("id").toString()==id) {
-                    present=true;break;
-                }
-            if(!present) {
-                juce::ValueTree child(juce::Identifier("PARAM"));
-                child.setProperty("id",id,nullptr);
-                child.setProperty("value",0.f,nullptr);
-                loaded.appendChild(child,nullptr);
-            }
-        }
-        // Pre-gate FL Studio host snapshots have no micGateOn child. If an
-        // older state replaces an active factory gate, explicitly restore OFF
-        // rather than letting the current atomics leak into the old project.
-        // This addition affects only state recall, never fresh factory loads.
-        bool serializedMicGate=false;
-        for(int child=0;child<loaded.getNumChildren();++child) {
-            if(loaded.getChild(child).getProperty("id").toString()=="micGateOn") {
-                serializedMicGate=true;
-                break;
-            }
-        }
-        if(!serializedMicGate) {
-            juce::ValueTree absentMicGate(juce::Identifier("PARAM"));
-            absentMicGate.setProperty("id","micGateOn",nullptr);
-            absentMicGate.setProperty("value",0.f,nullptr);
-            loaded.appendChild(absentMicGate,nullptr);
-        }
-        // Legacy project snapshots omit new controls: fill defaults instead
-        // of inheriting settings from a previously loaded modern preset.
+        // Index serialized IDs once rather than repeatedly scanning thousands
+        // of PARAM nodes. Keep every explicit saved value, including OFF.
+        std::unordered_set<std::string> existingIds;
+        existingIds.reserve(static_cast<size_t>(loaded.getNumChildren())+1024);
+        for(int i=0;i<loaded.getNumChildren();++i)
+            existingIds.insert(loaded.getChild(i).getProperty("id").toString().toStdString());
+        const auto ensureDefault=[&](const juce::String& id,float value) {
+            if(!existingIds.insert(id.toStdString()).second)return;
+            juce::ValueTree node(juce::Identifier("PARAM"));
+            node.setProperty("id",id,nullptr);
+            node.setProperty("value",value,nullptr);
+            loaded.appendChild(node,nullptr);
+        };
+        // Legacy snapshots must not inherit new effects or microphone controls.
+        for(int extension=13;extension>=10;--extension)
+            for(int slot=1;slot<=slotCount;++slot)
+                ensureDefault("s"+juce::String(slot)+"_fxExt"+juce::String(extension),0.f);
+        ensureDefault("micGateOn",0.f);
         struct GateLegacyDefault {const char* id;float initial;};
         constexpr GateLegacyDefault defaults[]{
             {"micGateAttackMs",4.f},{"micGateHysteresisDb",3.f},{"micGateDepth",1.f},
-            // Pre-R6 snapshots predate the output-stage separation control.
             {"stereoSeparation",0.f},
             {"micTubeOn",0.f},{"micTubeGain",0.f},{"micTubeDrive",0.f},{"micTubeAir",0.f},{"micTubeTrim",0.f}
         };
-        for(const auto& def:defaults) {
-            bool present=false;
-            for(int i=0;i<loaded.getNumChildren();++i)
-                if(loaded.getChild(i).getProperty("id").toString()==def.id) {
-                    present=true;break;
-                }
-            if(!present) {
-                juce::ValueTree node(juce::Identifier("PARAM"));
-                node.setProperty("id",def.id,nullptr);
-                node.setProperty("value",def.initial,nullptr);
-                loaded.appendChild(node,nullptr);
-            }
+        for(const auto& def:defaults)ensureDefault(def.id,def.initial);
+        for(int slot=1;slot<=slotCount;++slot) {
+            const auto prefix="s"+juce::String(slot)+"_";
+            ensureDefault(prefix+"limitAttack",0.f);
+            ensureDefault(prefix+"limitRelease",70.f);
         }
-        for(int slot=1;slot<=slotCount;++slot)for(int timing=0;timing<2;++timing) {
-            const auto id="s"+juce::String(slot)+(timing==0?"_limitAttack":"_limitRelease");
-            bool present=false;
-            for(int i=0;i<loaded.getNumChildren();++i)
-                present=present || loaded.getChild(i).getProperty("id").toString()==id;
-            if(!present) {
-                juce::ValueTree node(juce::Identifier("PARAM"));
-                node.setProperty("id",id,nullptr);
-                node.setProperty("value",timing==0?0.f:70.f,nullptr);
-                loaded.appendChild(node,nullptr);
-            }
-        }
-        // Old states must not inherit a current opt-in send.
         for(int slot=1;slot<=slotCount;++slot)
-            for(const auto* suffix:{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"}) {
-                const auto id="s"+juce::String(slot)+"_"+suffix;
-                bool present=false;
-                for(int i=0;i<loaded.getNumChildren();++i)
-                    present=present || loaded.getChild(i).getProperty("id").toString()==id;
-                if(!present) {
-                    juce::ValueTree node(juce::Identifier("PARAM"));
-                    node.setProperty("id",id,nullptr);
-                    node.setProperty("value",0.f,nullptr);
-                    loaded.appendChild(node,nullptr);
-                }
-            }
-        // Projects predating dynamic EQ must always recall the original static sound.
-        juce::StringArray existingEqIds;for(int i=0;i<loaded.getNumChildren();++i)existingEqIds.add(loaded.getChild(i).getProperty("id").toString());
+            for(const auto* suffix:{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"})
+                ensureDefault("s"+juce::String(slot)+"_"+suffix,0.f);
         const char* eqFields[]{"Dynamic","Threshold","Attack","Release","Slope","ExtraShape"};
         const float eqLegacyDefaults[]{0.f,-24.f,12.f,110.f,0.f,0.f};
-        for(int slot=1;slot<=slotCount;++slot)for(int band=1;band<=8;++band)for(int field=0;field<6;++field){
-            const auto id="s"+juce::String(slot)+"_studioEq"+eqFields[field]+juce::String(band);
-            if(!existingEqIds.contains(id)){juce::ValueTree node(juce::Identifier("PARAM"));node.setProperty("id",id,nullptr);node.setProperty("value",eqLegacyDefaults[field],nullptr);loaded.appendChild(node,nullptr);}
-        }
+        for(int slot=1;slot<=slotCount;++slot)for(int band=1;band<=8;++band)for(int field=0;field<6;++field)
+            ensureDefault("s"+juce::String(slot)+"_studioEq"+eqFields[field]+juce::String(band),eqLegacyDefaults[field]);
         // Repair untrusted host XML before JUCE copies it into APVTS atomics.
         sanitizeParameterStateValues(loaded, state);
         setPresentation(skellcore::ui::presentationFromString(loaded.getProperty("effectPresentation").toString().toStdString()));

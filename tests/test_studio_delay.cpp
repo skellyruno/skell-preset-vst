@@ -210,7 +210,7 @@ int main() {
         const double seconds=std::chrono::duration<double>(
             std::chrono::steady_clock::now()-begin).count();
         const double memoryMB=(double)instances*2.*
-            (std::ceil(48000.*6.2)+8.+std::ceil(48000.*.013)+2.)*4.
+            (std::ceil(48000.*skellpreset::studio::StereoDelay::maximumHistorySeconds)+8.+std::ceil(48000.*.013)+2.)*4.
             /1048576.;
         std::printf("BENCH: Studio Delay DSP-only @ 48kHz (no JUCE/DAW callback): %d instances, one second each, %.3f ms wall/%.2f ms per instance, estimated %.2f MiB delay storage, checksum %.6f\n",
             instances,seconds*1000.,seconds*1000./instances,memoryMB,
