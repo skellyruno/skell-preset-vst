@@ -35,6 +35,7 @@ public:
         if(key==juce::KeyPress::escapeKey){close();return true;}return false;
     }
     bool testLayoutForTest() const noexcept{return getWidth()>=200 && getHeight()>=86 && getLocalBounds().contains(resize.getBounds());}
+    void testRackToggle(){if(rackToggle.onClick)rackToggle.onClick();}
     bool testKeyboardNavigationForTest() {
         const int old=resize.getSelectedId();
         resize.setSelectedId(3,juce::dontSendNotification);

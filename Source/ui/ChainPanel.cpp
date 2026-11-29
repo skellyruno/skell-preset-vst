@@ -175,10 +175,10 @@ void ChainPanel::paint(juce::Graphics& g) {
         if(processor.slotType(id)!=SkellPresetAudioProcessor::Empty)++occupied;
         if(sidechainLinked(id))++links;
     }
-    Theme::fittedText(g,"EFFECT RACK",{12,7,118,20},13.f,Theme::white,true);
+    Theme::fittedText(g,"EFFECT RACK",{12,7,82,20},11.5f,Theme::white,true);
     Theme::text(g,dockingDrag?juce::String("RELEASE TO DOCK"):
         juce::String(occupied)+" FX / "+juce::String(active)+" SLOTS",
-        {12,27,118,14},9.5f,dockingDrag?Theme::green:Theme::muted);
+        {12,27,82,14},9.f,dockingDrag?Theme::green:Theme::muted);
     for(int visual=0;visual<visibleRows && scrollOffset+visual<active;++visual) {
         const int row=scrollOffset+visual;
         const int slot=processor.slotIdAt(row),top=rowStart+rowStep*visual;
@@ -254,7 +254,7 @@ void ChainPanel::paint(juce::Graphics& g) {
             (enabled?Theme::white:Theme::muted);
         // Two short fitted lines keep long native and third-party product
         // names legible in the hardware rack without colliding with wet.
-        const int wrapAt=compact.substring(0,13).lastIndexOfChar(' ');
+        const int wrapAt=compact.substring(0,14).lastIndexOfChar(' ');
         if(compact.length()>12 && wrapAt>2 && wrapAt<compact.length()-2) {
             Theme::fittedText(g,compact.substring(0,wrapAt),
                               {52,top+3,97,16},12.3f,labelColour,selected==slot);
@@ -717,7 +717,7 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         const auto hosted=processor.slotType(physical)==SkellPresetAudioProcessor::ExternalVST3
             ?processor.hostedVST3Name(physical):juce::String{};
         setTooltip((hosted.isNotEmpty()?hosted+" / ":"")+
-            "Click to edit / wheel: move effect / Shift+wheel: scroll rack / drag: reorder");
+            "Click to edit / wheel: scroll rack / drag: reorder");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     } else if(add)setMouseCursor(juce::MouseCursor::PointingHandCursor);
     else setMouseCursor(juce::MouseCursor::NormalCursor);
@@ -786,7 +786,7 @@ int ChainPanel::wheelRegionAt(int x,int y,bool shift) const{
     const int row=rowAt(y);
     if(row<0)return 0;
     if(x>=wetControlLeft && x<=wetControlRight)return 2;
-    if(x>=10 && x<wetControlLeft)return 1;
+    // Wheel over a row scrolls the rack. Reordering is deliberate drag or keyboard only.
     return 0;
 }
 void ChainPanel::applyEffectWheel(int physical,float deltaY){
@@ -960,7 +960,7 @@ void ChainPanel::mouseWheelMove(const juce::MouseEvent& event,
 bool ChainPanel::testWheelRegions(){
     // The three controls must remain independent at the first rack row.
     const int y=rowStart+rowHeight/2;
-    return wheelRegionAt(100,y,false)==1 &&
+    return wheelRegionAt(100,y,false)==0 &&
            wheelRegionAt(165,y,false)==2 &&
            wheelRegionAt(193,y,false)==0 &&
            wheelRegionAt(209,y,false)==0 &&

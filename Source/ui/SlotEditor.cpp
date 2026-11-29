@@ -277,7 +277,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     eqQSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     eqQSlider.setTextBoxStyle(juce::Slider::TextBoxRight,false,59,22);
     eqQSlider.setRange(0.,1.,.001);
-    eqQSlider.setTooltip("Select an EQ node to edit its independent bandwidth (Q 0.4–8)");
+    eqQSlider.setTooltip("Select an EQ node to edit its independent bandwidth (Q 0.4-8)");
     addAndMakeVisible(eqQSlider);
     eqQSlider.setVisible(false);
     const char* details[]{"Dynamic depth","Threshold (dBFS)","Attack (ms)","Release (ms)","Cut slope"};
@@ -2557,7 +2557,7 @@ void SlotEditor::paint(juce::Graphics&g) {
         Theme::text(g,"0 dB",{61,275,95,18},10.7f,Theme::muted);
         Theme::text(g,"24 dB",{732,275,69,18},10.7f,Theme::muted,
                     false,juce::Justification::centredRight);
-        Theme::text(g,"VOICE-KEYED  /  FLAT · WARM · TUBE  /  ZERO ADDED LATENCY",
+        Theme::text(g,"VOICE-KEYED  /  FLAT / WARM / TUBE  /  ZERO ADDED LATENCY",
                     {49,326,770,18},10,Theme::muted);
     } else if(type==SkellPresetAudioProcessor::Compressor){
         // Steady-state input/output transfer, derived from compressor controls.

@@ -381,7 +381,7 @@ public:
         addAndMakeVisible(sizeSelect);
         sizeSelect.setVisible(false); // Internal compatibility adapter only.
         // Use the recessed, engraved settings switch from Skell Silence.
-        settings.setTooltip("Resize interface");
+        settings.setTooltip("Interface settings");
         style(settings);
         addAndMakeVisible(settings);
         settings.onClick=[this] {
@@ -398,9 +398,9 @@ public:
             if(choice>=1 && choice<=4)
                 sizeSelect.setSelectedId(choice,juce::sendNotificationSync);
         };
-        settingsPanel.onToggleRack=[this]{settingsPanel.close();toggleRackVisibility();};
+        settingsPanel.onToggleRack=[this]{settingsPanel.setVisible(false);toggleRackVisibility();settingsPanel.setRackHidden(rackHidden);settingsPanel.open(sizeSelect.getSelectedId()-1);};
         settingsPanel.onClose=[this]{settings.grabKeyboardFocus();};
-        clearEffects.setButtonText("CLEAR ALL");clearEffects.setTooltip("Remove all native rack effects (Undo restores them)");
+        clearEffects.setButtonText("CLEAR RACK");clearEffects.setComponentID("rack-hardware");clearEffects.setName("Clear all effects");clearEffects.setTooltip("Remove all native rack effects (Undo restores them)");
         addAndMakeVisible(clearEffects);
         clearEffects.onClick=[this]{
             bool occupied=false;
@@ -605,6 +605,14 @@ public:
     // Actual button, input callback and preset application; only the input
     // stimulus is synthetic. This is not a separate mock component.
     bool smartMatchForScreenshot(int scene){
+        if(scene>=9&&scene<=12){
+            configureForScreenshot(0,1,false);matchButton.onClick();
+            if(scene==9)matchPanel.update(SkellMatchPanel::Reading,"Reading your vocal file locally.",.42f,0.f,false);
+            if(scene==10)matchPanel.update(SkellMatchPanel::Refining,"Checking tone, dynamics and level. Your rack stays unchanged until validation.",.45f,0.f,true);
+            if(scene==11)matchPanel.update(SkellMatchPanel::More,"Keep singing so Match can measure more of your vocal.",.62f,.32f,false);
+            if(scene==12)matchPanel.update(SkellMatchPanel::Problem,"No safe improvement found. Your rack is unchanged. Try a clearer dry vocal.",1.f,0.f,true);
+            return matchPanel.isVisible();
+        }
         if(scene==7||scene==8){
             closeMatch();
             if(scene==7)processor.clearRackToEmpty();else processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
@@ -699,7 +707,7 @@ public:
         if(enabled){editingIdle=false;idle.setVisible(false);refresh();}
         slot.setModOrbForScreenshot(enabled);
     }
-    void showRoutingForScreenshot(){openRouting(processor.slotIdAt(0));}
+    void showRoutingForScreenshot(){openRouting(-1);}
     bool updateLiveVisualForScreenshot(){
         updateHeaderMeters(true);if(focusVisual.isVisible()){updateFocusVisual();return focusVisual.hasSignal();}
         return slot.updateLiveVisualForScreenshot();
@@ -1202,6 +1210,9 @@ public:
         settings.onClick();
         if(!settingsPanel.isVisible())
             issues.add("Settings button did not open its themed overlay");
+        const bool initialRackHidden=rackHidden;
+        settingsPanel.testRackToggle();const bool firstToggle=rackHidden!=initialRackHidden&&settingsPanel.isVisible();
+        settingsPanel.testRackToggle();if(!firstToggle||rackHidden!=initialRackHidden||!settingsPanel.isVisible())issues.add("Settings rack visibility did not round-trip in one click");
         if(!settingsPanel.testKeyboardNavigationForTest())
             issues.add("Resize dropdown selection regressed");
         // Exercise Escape directly; focus-grabbing is verified by native
@@ -1313,6 +1324,8 @@ public:
             dockFixture->setSlotType(1,SkellPresetAudioProcessor::AdlibDoubler);
             dockFixture->setSlotType(2,SkellPresetAudioProcessor::Reverb);
             dockFixture->setSlotType(3,SkellPresetAudioProcessor::Compressor);
+            SkellRoutingPage fixtureRouting(*dockFixture);fixtureRouting.setBounds(0,0,906,561);fixtureRouting.open(-1);
+            if(!fixtureRouting.testAddRackForTest())issues.add("Sidechain rack insert/link regression");
             ChainPanel fixtureDock(*dockFixture);
             if(!fixtureDock.testSidechainDock())
                 issues.add("Sidechain dock failed to link/unlink supported physical effects without changing rack wet/order");
@@ -1761,7 +1774,7 @@ public:
         micButton.setVisible(!rackHidden);
         stereoSeparation.setBounds(chain.getX()+136,chain.getY()+6,34,34);
         stereoSeparation.setVisible(!rackHidden);
-        clearEffects.setBounds(chain.getX()+77,chain.getY()+25,64,16);clearEffects.setVisible(!rackHidden);clearEffects.toFront(false);
+        clearEffects.setBounds(chain.getX()+98,chain.getY()+6,34,34);clearEffects.setVisible(!rackHidden);clearEffects.toFront(false);
         for(auto* control:{&input,&mix,&output})control->setVisible(drawer);
         for(size_t i=0;i<masterValues.size();++i){
             const auto b=dialBounds(4+juce::jmin(2,(int)i));
@@ -1834,7 +1847,7 @@ public:
         bypassShade.setVisible(bypass);
         if(bypass)bypassShade.toFront(false);
         if(browser.isVisible())browser.toFront(false);
-        if(settingsPanel.isVisible())settingsPanel.toFront(true);
+        if(settingsPanel.isVisible())settingsPanel.toFront(false);
         if(micPanel.isVisible())micPanel.toFront(true);
         micButton.setToggleState(micPanel.anyActive() || micPanel.isVisible(),juce::dontSendNotification);
         micButton.setColour(juce::TextButton::buttonColourId,
@@ -2171,8 +2184,7 @@ private:
                     const auto selected=chooseCaptureWindow(*source,&job->cancel);
                     if(selected.valid){Audio clip;clip.rate=source->rate;clip.stereo.assign(source->stereo.begin()+selected.begin*2,source->stereo.begin()+selected.end*2);
                         const auto measured=measure(clip,{0,clip.frames()},nullptr,&job->cancel,true);
-                        job->result=optimizeAutoMix(clip,measured,job->style,&job->cancel,&job->progress,job->intent,job->beat.valid()?&job->beat:nullptr,job->previous?&*job->previous:nullptr);
-                        if(job->result.valid&&(!reserveMatchHeadroom(*source,job->result.recipe,&job->cancel)||!fullRenderSafe(*source,job->result.recipe,&job->cancel)))job->result.valid=false;
+                        job->result=optimizeAutoMixReady(*source,clip,measured,job->style,&job->cancel,&job->progress,job->intent,job->beat.valid()?&job->beat:nullptr,job->previous?&*job->previous:nullptr,job->refinement);
                     }
                 }
             }catch(const std::bad_alloc&){job->result={};job->polishResult={};}
@@ -2203,7 +2215,7 @@ private:
         const auto result=processor.applyLiveMatch(matchDry,job.reference?&job.target:nullptr,&o.recipe);
         if(result.failed()){pendingHistory.reset();matchPanel.update(SkellMatchPanel::Problem,result.getErrorMessage(),0.f,0.f,matchDry.valid());return;}
         commitHistory();refresh();
-        const auto detail=juce::String(job.reference?"Reference":skellpreset::liveMatch::guideFor(job.style).name)+" / "+juce::String(o.tested)+" candidates. Feature score "+juce::String(o.dryHoldout,1)+" to "+juce::String(o.holdoutFinal,1)+". Audition in your DAW.";
+        const auto detail=o.focusMode==7?juce::String("Conservative dynamics mix. Level preserved and peaks checked. Audition in your DAW."):juce::String(job.reference?"Reference":skellpreset::liveMatch::guideFor(job.style).name)+" / "+juce::String(o.tested)+" candidates. Feature score "+juce::String(o.dryHoldout,1)+" to "+juce::String(o.holdoutFinal,1)+". Audition in your DAW.";
         matchLastState.reset();matchLastRecipe.reset();
         if(!job.reference){HistorySnapshot applied;if(makeSnapshot(applied)){matchLastState=std::move(applied);matchLastRecipe=o.recipe;matchIntent=job.intent;}}
         matchLastDetail=detail;matchPanel.setRefinementAvailable(matchLastRecipe.has_value());
@@ -2214,7 +2226,7 @@ private:
         if(!matchPanel.isVisible())return;
         if(matchOptimization){
             if(matchOptimization->done.load(std::memory_order_acquire)){auto job=std::move(matchOptimization);if(!job->cancel.load(std::memory_order_relaxed))applyOptimizedMatch(*job);}
-            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Analyzing locally: "+juce::String(n)+" candidates checked. Usually 10–20 seconds after capture.",std::min(.95f,n/(float)(matchOptimization->polish?18:matchOptimization->reference?skellpreset::liveMatch::referenceBudget+skellpreset::liveMatch::mixRefinementBudget:skellpreset::liveMatch::autoMixBudget)),0.f,true);}
+            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Checking "+juce::String(n)+" candidates against your vocal.",std::min(.95f,n/(float)(matchOptimization->polish?18:matchOptimization->reference?skellpreset::liveMatch::referenceBudget+skellpreset::liveMatch::mixRefinementBudget:(matchOptimization->refinement?skellpreset::liveMatch::autoMixBudget:skellpreset::liveMatch::autoMixCoreBudget+3))),0.f,true);}
             return;
         }
         if(matchFile&&matchFile->done.load(std::memory_order_acquire)){auto completed=std::move(matchFile);if(!completed->cancel.load(std::memory_order_relaxed)){
@@ -2342,7 +2354,7 @@ private:
     WorkspaceEdge rackOuterEdge,rackInnerEdge,visualLeftEdge,visualRightEdge,drawerEdge{true};
     PresetBrowser browser;SkellMicModelPanel micPanel;
     SkellSettingsPanel settingsPanel;
-    juce::TextButton clearEffects;
+    SkellActionButton clearEffects;
     SkellMoonButton moonButton;
     SkellActionButton stageButton;
     SkullThemeButton themeButton;

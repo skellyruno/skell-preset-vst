@@ -75,7 +75,8 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     search.setMultiLine(false);search.setJustification(juce::Justification::centredLeft);
     search.setTextToShowWhenEmpty("Search sounds / artist:name / genre:name",Theme::muted);
     artistEditor.setMultiLine(false);
-    artistEditor.setTextToShowWhenEmpty("Artist for selected preset",Theme::muted);
+    artistEditor.setTextToShowWhenEmpty("Artist name",Theme::muted);
+    for(auto* field:{&artistEditor,&categoryEditor,&pairEditor}){field->setFont(Theme::font(13.f));field->applyFontToAllText(Theme::font(13.f));}
     artistEditor.setTooltip("Type an artist name for your selected personal preset, then press SET ARTIST");
     genrePicker.setTooltip("Assign a category to the selected saved preset, never automatically.");
     genreFilter.setTooltip("Filter your saved presets by genre/category.");
@@ -127,7 +128,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     relatedButton.onClick=[this]{
         const int index=activeUserIndex();if(index<0)return;
         const auto pair=pairForUser(index);if(pair.isEmpty())return;
-        chooseBank(1);showDetails(false);search.setText("pair:"+pair);
+        chooseBank(embeddedArtistMetadata.count(favoriteKey(-index-1))?2:1);showDetails(false);search.setText("pair:"+pair);
     };
     applyTheme();
     search.onTextChange=[this]{
@@ -166,7 +167,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     addAndMakeVisible(categoryEditor);
     for(auto* button:{&importButton,&exportButton,&saveAsButton,&artworkButton,
                       &artistButton,&genreButton,&detailsButton,&addCategoryButton,
-                      &clearSearchButton,&starterButton})
+                      &clearSearchButton})
         addAndMakeVisible(*button);
     detailsButton.setTooltip("Manage import, save, artist, genre, pairing and cover artwork.");
     importButton.setTooltip("Open a validated native .skellpreset ZIP archive");
@@ -183,7 +184,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
         search.grabKeyboardFocus();
         resetResults();
     };
-    genreButton.setButtonText("TAG +");
+    genreButton.setButtonText("ADD GENRE");
     genreButton.setTooltip("Add this genre to the selected preset. Multiple tags are allowed. Choose Uncategorized to clear all genre assignments.");
     addCategoryButton.setTooltip("Add a new category to the user library; no audio or preset ZIP changes.");
     genreButton.setEnabled(false);
@@ -194,8 +195,6 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     refreshGenreChoices();
     loadGenres();loadOrganization();refreshArtistChoices();
     refreshArtwork();
-    starterButton.setTooltip("Build an original native vocal chain; save a copy to keep it. Does not overwrite factory or personal presets.");
-    starterButton.onClick=[this]{showVocalStarters();};
     detailsButton.onClick=[this]{showDetails(!detailsOpen);};
     importButton.onClick=[this] {chooseImport();};
     exportButton.onClick=[this] {saveActivePreset(false);};
@@ -296,7 +295,7 @@ void PresetBrowser::applyTheme() {
     categoryEditor.setColour(juce::TextEditor::outlineColourId,Theme::stroke);
     for(auto* button:{&importButton,&exportButton,&saveAsButton,&artworkButton,
                        &artistButton,&genreButton,&detailsButton,&addCategoryButton,
-                       &clearSearchButton,&starterButton}) {
+                       &clearSearchButton}) {
         button->setColour(juce::TextButton::buttonColourId,Theme::panel);
         button->setColour(juce::TextButton::textColourOffId,Theme::white);
     }
@@ -492,6 +491,8 @@ bool PresetBrowser::configureDirectoryForScreenshot(int page,int width,int heigh
             scanLibrary();refreshArtistChoices();
         }
     }
+    if(page==16){showDetails(true);return true;}
+    if(page==17){chooseBank(1);resetResults();return true;}
     if(page==13 || page==14 || page==15){
         if(width>0&&height>0)setBounds(constrainWindow({usableBounds.getX(),usableBounds.getY(),width,height}));
         if(page>=14){
@@ -571,7 +572,7 @@ void PresetBrowser::showDetails(bool openDetails) {
     detailsOpen=openDetails;
     hoveredCard=-1;hoveredStar=-1;hoveredBank=-1;hoveredAdlibs=false;
     browserWheelCarry=0.f;
-    detailsButton.setButtonText(detailsOpen?"BACK TO LIBRARY":"MANAGE LIBRARY");
+    detailsButton.setButtonText(detailsOpen?"BACK":"MANAGE LIBRARY");
     if(!detailsOpen)grabKeyboardFocus();
     resized();repaint();
 }
@@ -630,7 +631,7 @@ void PresetBrowser::resized(){
     search.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
     search.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colours::transparentBlack);
     search.setFont(juce::Font(juce::FontOptions(15.f)));
-    search.setEnabled(!detailsOpen && !chooserActive);
+    search.setEnabled(!detailsOpen && !chooserActive);search.setVisible(!detailsOpen);clearSearchButton.setVisible(!detailsOpen);
     clearSearchButton.setEnabled(!detailsOpen && !chooserActive && search.getText().isNotEmpty());
     clearSearchButton.setBounds(getWidth()-104,54,85,30);
     closeBrowser.setBounds(getWidth()-44,10,26,26);closeBrowser.setColour(juce::TextButton::buttonColourId,Theme::panelAlt);closeBrowser.setColour(juce::TextButton::textColourOffId,Theme::muted);
@@ -658,9 +659,7 @@ void PresetBrowser::resized(){
     listView.setColour(juce::TextButton::textColourOffId,listMode&&!showcaseMode?Theme::green:Theme::muted);
     directoryBack.setVisible(!detailsOpen && hasDirectoryParent());
     directoryBack.setBounds(185,9,61,28);
-    detailsButton.setBounds(18,detailsOpen?112:getHeight()-38,exhibition?142:166,28);
-    starterButton.setVisible(detailsOpen);
-    starterButton.setBounds(207,412,std::max(0,std::min(310,getWidth()-234)),32);
+    detailsButton.setBounds(18,detailsOpen?62:getHeight()-38,exhibition?142:166,28);
     importButton.setVisible(detailsOpen);exportButton.setVisible(detailsOpen);
     saveAsButton.setVisible(detailsOpen);
     for(auto* control:{static_cast<juce::Component*>(&artistEditor),
@@ -680,22 +679,22 @@ void PresetBrowser::resized(){
         static_cast<juce::Component*>(&pairEditor),static_cast<juce::Component*>(&metadataButton),
         static_cast<juce::Component*>(&relatedButton)})control->setVisible(detailsOpen);
     if(detailsOpen){
-        const int detailWidth=std::max(0,std::min(310,getWidth()-234));
-        tierEditor.setBounds(207,148,detailWidth,30);
-        typeEditor.setBounds(207,215,detailWidth,30);
-        pairEditor.setBounds(207,282,detailWidth,32);
-        metadataButton.setBounds(207,330,detailWidth,32);
-        relatedButton.setBounds(207,371,detailWidth,32);
-        artistEditor.setBounds(18,184,166,29);
-        artistButton.setBounds(18,221,166,29);
-        genrePicker.setBounds(18,289,107,29);
-        genreButton.setBounds(132,289,52,29);
-        categoryEditor.setBounds(18,359,166,29);
-        addCategoryButton.setBounds(18,393,166,29);
-        artworkButton.setBounds(18,429,166,29);
-        importButton.setBounds(18,464,166,28);
-        exportButton.setBounds(18,496,80,28);
-        saveAsButton.setBounds(104,496,80,28);
+        const int detailWidth=std::max(0,getWidth()-230), field=juce::jmax(70,(detailWidth-12)/2);
+        importButton.setBounds(18,138,166,34);
+        saveAsButton.setBounds(18,181,166,34);
+        exportButton.setBounds(18,224,166,34);
+        artworkButton.setBounds(18,267,166,34);
+        artistEditor.setBounds(207,150,field,33);
+        artistButton.setBounds(219+field,150,field,33);
+        genrePicker.setBounds(207,214,field,33);
+        genreButton.setBounds(219+field,214,field,33);
+        categoryEditor.setBounds(207,278,field,33);
+        addCategoryButton.setBounds(219+field,278,field,33);
+        tierEditor.setBounds(207,348,field,33);
+        typeEditor.setBounds(219+field,348,field,33);
+        pairEditor.setBounds(207,412,detailWidth,33);
+        metadataButton.setBounds(207,455,field,34);
+        relatedButton.setBounds(219+field,455,field,34);
     }else{
         genreFilter.setBounds(18,337,166,27);
         artistTierFilter.setBounds(18,exhibition?getHeight()-77:337,exhibition?142:166,27);
@@ -956,7 +955,6 @@ void PresetBrowser::setSaveStatus(const juce::String& text) {
 void PresetBrowser::refreshSaveControls() {
     const bool idle=!chooserActive && !saveInFlight && !loadInFlight && !coverWriteInFlight;
     importButton.setEnabled(idle);
-    starterButton.setEnabled(idle);
     exportButton.setEnabled(idle);
     saveAsButton.setEnabled(idle);
     artworkButton.setEnabled(idle && canEditCover());
@@ -1370,14 +1368,22 @@ void PresetBrowser::paintDirectory(juce::Graphics& g,const std::vector<Directory
         }
         const auto art=listMode?skellpreset::artistart::portraitBounds(bounds):
             bounds.reduced(6.f).removeFromTop(bounds.getHeight()-49.f);
+        const auto fallback=[&]{
+            paintCover(g,art,card.id,accent);
+            if(directoryMode()==DirectoryMode::artists){
+                juce::String initials;for(auto word:juce::StringArray::fromTokens(card.label," -_", "")){if(word.isNotEmpty()&&initials.length()<2)initials+=word.substring(0,1).toUpperCase();}
+                g.setColour(Theme::bg.withAlpha(.85f));g.fillRoundedRectangle(art.reduced(3.f),5.f);
+                Theme::fittedText(g,initials,art.toNearestInt().reduced(6),juce::jlimit(14.f,36.f,art.getHeight()*.32f),accent,true,juce::Justification::centred);
+            }
+        };
         if(listMode){
             skellpreset::artistart::cinematic(g,bounds,artistArt,Theme::panelAlt,accent,hover);
-            if(!artistArt.portrait.isValid())paintCover(g,art,card.id,accent);
+            if(!artistArt.portrait.isValid())fallback();
         }else if(artistArt.portrait.isValid()){
             juce::Graphics::ScopedSaveState saved(g);g.reduceClipRegion(art.toNearestInt());
             g.drawImageWithin(artistArt.portrait,(int)art.getX(),(int)art.getY(),
                 (int)art.getWidth(),(int)art.getHeight(),juce::RectanglePlacement::fillDestination);
-        }else paintCover(g,art,card.id,accent);
+        }else fallback();
         if(!listMode){
             g.setGradientFill(juce::ColourGradient(Theme::plot.withAlpha(.06f),art.getCentreX(),art.getY(),
                 Theme::plot.withAlpha(.75f),art.getCentreX(),art.getBottom(),false));
@@ -1390,8 +1396,8 @@ void PresetBrowser::paintDirectory(juce::Graphics& g,const std::vector<Directory
         Theme::fittedText(g,juce::String(total),badge.toNearestInt(),12.f,Theme::white,true,juce::Justification::centred);
         const auto x=(int)bounds.getX()+(listMode?13:10),y=(int)bounds.getBottom()-47,w=juce::jmax(1,(int)bounds.getWidth()-(listMode?155:20));
         Theme::fittedText(g,card.label,{x,y,w,22},16.f,Theme::white,true,juce::Justification::centredLeft);
-        juce::String summary=juce::String(card.main)+" MAIN  ·  "+juce::String(card.adlib)+" ADLIB";
-        if(card.other>0)summary+="  ·  "+juce::String(card.other)+" OTHER";
+        juce::String summary=juce::String(card.main)+" MAIN  /  "+juce::String(card.adlib)+" ADLIB";
+        if(card.other>0)summary+="  /  "+juce::String(card.other)+" OTHER";
         Theme::fittedText(g,summary,{x,y+23,w,15},10.5f,Theme::muted,false,juce::Justification::centredLeft);
         g.setColour(focused||hover?Theme::green.withAlpha(.88f):Theme::stroke);
         g.drawRoundedRectangle(bounds.reduced(.6f),8.f,focused?2.f:1.f);
@@ -1671,11 +1677,11 @@ bool PresetBrowser::testBrowserLayoutForTest() {
            addCategoryButton.isVisible()!=expanded ||
            genreFilter.isVisible() || artistTierFilter.isVisible() || artistFilter.isVisible() || typeFilter.isVisible())return false;
         for(const auto& tab:vocalTabs)if(tab.isVisible()!=showVocalTabs() || (tab.isVisible() && !bounds.contains(tab.getBounds())))return false;
-        const std::array<const juce::Component*,22> widgets{{
+        const std::array<const juce::Component*,21> widgets{{
             &detailsButton,&genrePicker,&genreButton,&artistEditor,
             &artistButton,&importButton,&exportButton,&saveAsButton,&artworkButton,
             &categoryEditor,&addCategoryButton,&genreFilter,&artistTierFilter,&artistFilter,&typeFilter,
-             &tierEditor,&typeEditor,&pairEditor,&metadataButton,&relatedButton,&directoryBack,&starterButton}};
+             &tierEditor,&typeEditor,&pairEditor,&metadataButton,&relatedButton,&directoryBack}};
         for(size_t i=0;i<widgets.size();++i){
             if(!widgets[i]->isVisible())continue;
             if(!bounds.contains(widgets[i]->getBounds()))return false;
@@ -1990,6 +1996,7 @@ std::vector<int> PresetBrowser::filtered() const {
     // Personal sounds remain available via the personal library and its tags.
     {
         for(int i=0;i<(int)userPresets.size();++i) {
+            if(bank==1 && embeddedArtistMetadata.count(favoriteKey(-i-1))!=0)continue;
             const auto label=userDisplayName(i);
             const auto artist=artistForUser(i);
             const auto genre=genreForUser(i);
@@ -2222,7 +2229,9 @@ void PresetBrowser::refreshCategoryCounts(){
         ++adlibsCount;
         if(isFavorite(i))++favorites;
     }
+    int personal=0;
     for(int i=0;i<(int)userPresets.size();++i){
+        if(embeddedArtistMetadata.count(favoriteKey(-i-1))==0)++personal;
         if(artistForUser(i).isNotEmpty())++artists;
         if(isFavorite(-i-1))++favorites;
         if(vocalType(i)=="main")++mainCount;
@@ -2230,7 +2239,7 @@ void PresetBrowser::refreshCategoryCounts(){
         const auto genre=genreForUser(i);
         if(genre.isNotEmpty() && !genre.equalsIgnoreCase("Ad-libs"))++genres;
     }
-    categoryCounts={{mainCount,(int)userPresets.size(),artists,favorites,genres}};
+    categoryCounts={{mainCount,personal,artists,favorites,genres}};
     categoryCountsDirty=false;
 }
 bool PresetBrowser::testCategoryCountsForTest(){
@@ -2240,7 +2249,7 @@ bool PresetBrowser::testCategoryCountsForTest(){
     for(int i=0;i<alchemistIndex;++i)
         if(visibleBoneAdlib(i))++factoryAdlibs;
     return !categoryCountsDirty && categoryCounts[0]>=2 && categoryCounts[0]<=size+2 &&
-        categoryCounts[1]==size &&
+        categoryCounts[1]==size-(int)std::count_if(userPresets.begin(),userPresets.end(),[this](const auto& file){return embeddedArtistMetadata.count("user:"+file.getFileName().toLowerCase())!=0;}) &&
         categoryCounts[2]>=0 && categoryCounts[2]<=size &&
         categoryCounts[3]>=0 && categoryCounts[3]<=size+2+factoryAdlibs &&
         factoryAdlibs==1 && adlibsCount>=1 && adlibsCount<=size+1 && categoryCounts[4]<=size;
@@ -2252,9 +2261,11 @@ void PresetBrowser::paint(juce::Graphics&g) {
     g.fillRoundedRectangle(getLocalBounds().toFloat(),8.f);
     g.setColour(Theme::stroke);g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),8.f,1.0f);
     g.setColour(Theme::white.withAlpha(.045f));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f),6.f,.65f);
+    if(!detailsOpen){
     const juce::Rectangle<float> searchFrame(18.f,46.f,(float)getWidth()-130.f,46.f);
     g.setColour(Theme::plot);g.fillRoundedRectangle(searchFrame,9.f);g.setColour(search.hasKeyboardFocus(true)?Theme::green.withAlpha(.65f):Theme::stroke);g.drawRoundedRectangle(searchFrame.reduced(.5f),9.f,1.f);
     g.setColour(Theme::muted);g.drawEllipse(30.f,60.f,12.f,12.f,1.5f);g.drawLine(40.f,70.f,46.f,76.f,1.5f);
+    }
     g.setColour(Theme::stroke.withAlpha(.65f));g.drawHorizontalLine(103,18.f,(float)getWidth()-18.f);
     g.setColour(Theme::green.withAlpha(.82f));g.fillRoundedRectangle(juce::Rectangle<float>(18.f,13.f,3.f,19.f),1.5f);
     g.setColour(Theme::stroke.withAlpha(.7f));
@@ -2272,7 +2283,7 @@ void PresetBrowser::paint(juce::Graphics&g) {
     if(bank==2 && artistFilter.getSelectedId()>1)location+=" / "+artistFilter.getText();
     if(bank==4 && genreFilter.getSelectedId()>1)location+=" / "+genreFilter.getText();
     const int visibleCount=directory==DirectoryMode::none?(int)entries.size():(int)cards.size();
-    Theme::fittedText(g,location+"  /  " +juce::String(visibleCount),
+    if(!detailsOpen)Theme::fittedText(g,location+"  /  " +juce::String(visibleCount),
         {hasDirectoryParent()?252:188,12,std::max(0,getWidth()-(hasDirectoryParent()?535:471)),23},11.5f,Theme::muted,true,juce::Justification::centredLeft);
     if(detailsOpen)
         Theme::text(g,"ESC TO RETURN",{getWidth()-204,11,150,25},
@@ -2308,20 +2319,15 @@ void PresetBrowser::paint(juce::Graphics&g) {
             Theme::text(g,juce::String(adlibsCount),{149,153,24,17},10.f,mainAdlibs?Theme::green:Theme::muted,true,juce::Justification::centredRight);
         }
     } else {
-        Theme::text(g,"ARTIST",{19,159,166,17},10.f,Theme::muted,true);
-        Theme::text(g,"CATEGORY",{19,264,166,17},10.f,Theme::muted,true);
-        Theme::text(g,"CREATE YOUR OWN",{19,335,166,17},10.f,Theme::muted,true);
-        Theme::text(g,"ARTIST TIER",{207,123,310,20},11.f,Theme::muted,true);
-        Theme::text(g,"VOCAL TYPE",{207,190,310,20},11.f,Theme::muted,true);
-        Theme::text(g,"MAIN / ADLIB PAIRING",{207,257,310,20},11.f,Theme::muted,true);
-        Theme::fittedText(g,"Save a preset first. Assign its artist on the left.",
-            {207,448,getWidth()-230,18},11.f,Theme::muted);
-        Theme::fittedText(g,"Use the same pairing name on complementary sounds.",
-            {207,469,getWidth()-230,18},11.f,Theme::muted);
-        if(saveStatus.isNotEmpty())
-            Theme::fittedText(g,saveStatus,{207,493,getWidth()-230,20},
-                10.5f,saveStatus.startsWith("SAVE FAILED")?Theme::red:Theme::green,
-                true,juce::Justification::centredLeft);
+        Theme::fittedText(g,"Manage saved presets and their labels. Factory sounds are never overwritten.",{207,54,getWidth()-230,34},13.f,Theme::muted);
+        Theme::fittedText(g,"PRESET FILES",{18,110,166,22},12.f,Theme::white,true);
+        Theme::fittedText(g,"ARTIST",{207,125,getWidth()-230,21},12.f,Theme::muted,true);
+        Theme::fittedText(g,"GENRE",{207,189,getWidth()-230,21},12.f,Theme::muted,true);
+        Theme::fittedText(g,"NEW GENRE",{207,253,getWidth()-230,21},12.f,Theme::muted,true);
+        Theme::fittedText(g,"ARTIST TIER / VOCAL TYPE",{207,323,getWidth()-230,21},12.f,Theme::muted,true);
+        Theme::fittedText(g,"MAIN / ADLIB PAIR NAME (OPTIONAL)",{207,387,getWidth()-230,21},12.f,Theme::muted,true);
+        Theme::fittedText(g,"Save As makes a new personal copy.",{18,318,166,44},12.f,Theme::muted);
+        if(saveStatus.isNotEmpty())Theme::fittedText(g,saveStatus,{207,499,getWidth()-230,24},12.f,saveStatus.startsWith("SAVE FAILED")?Theme::red:Theme::green,true);
     }
     // Keep the management page free of interactive library cards.
     if(detailsOpen)return;
@@ -2345,7 +2351,7 @@ void PresetBrowser::paint(juce::Graphics&g) {
         const juce::String userGenre=custom?genreForUser(-entry-1):juce::String{};
         juce::String itemBank=custom
             ?(userGenre.isNotEmpty()?userGenre.toUpperCase()+
-                 (userArtist.isNotEmpty()?"  ·  "+userArtist:juce::String{})
+                 (userArtist.isNotEmpty()?"  /  "+userArtist:juce::String{})
                 :(userArtist.isNotEmpty()?"ARTIST: "+userArtist:juce::String("My Presets")))
             :juce::String(skellpreset::factoryPresets[(size_t)entry].bank);
         if(custom){
@@ -2506,37 +2512,6 @@ void PresetBrowser::paint(juce::Graphics&g) {
             " OF "+juce::String((int)entries.size())+"  /  WHEEL TO SCROLL",
             {207,getHeight()-24,getWidth()-230,16},10.f,Theme::muted);
     }
-}
-void PresetBrowser::showVocalStarters() {
-    if(chooserActive || saveInFlight || loadInFlight || coverWriteInFlight)return;
-    juce::PopupMenu menu;menu.addSectionHeader("SKELLY SOUND LAB / CHOOSE A SOUND");
-    for(int group=0;group<3;++group){
-        juce::PopupMenu collection;
-        for(int i=0;i<skellpreset::starter::count;++i){
-        if(skellpreset::starter::groups[i]!=group)continue;
-        juce::PopupMenu profile;profile.addItem(1+i*65,"Original chain");
-        for(int m=0;m<4;++m){
-            juce::PopupMenu variants;
-            for(int k=1;k<=16;++k){const int variant=m*16+k;
-                variants.addItem(1+i*65+variant,"Variation "+juce::String(variant).paddedLeft('0',2));}
-            profile.addSubMenu(skellpreset::starter::moods[m],variants);
-        }
-        collection.addSubMenu(juce::String(skellpreset::starter::names[i])+" / "+skellpreset::starter::genres[i],profile);
-        }
-        menu.addSubMenu(skellpreset::starter::collections[group],collection);
-    }
-    juce::Component::SafePointer<PresetBrowser> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&starterButton),[safe](int id){
-        if(!safe || id<1 || id>skellpreset::starter::count*65 || safe->chooserActive || safe->saveInFlight || safe->loadInFlight || safe->coverWriteInFlight)return;
-        if(safe->onBeforeLoad)safe->onBeforeLoad();
-        const auto result=safe->processor.loadVocalStarter((id-1)/65,(id-1)%65);
-        if(result.failed()){if(safe->onLoadFailed)safe->onLoadFailed();safe->setSaveStatus("STARTER FAILED");return;}
-        ++safe->selectionRevision;safe->activeUserPreset=juce::File{};
-        safe->refreshArtwork();
-        safe->setSaveStatus("STARTER LOADED / SAVE COPY TO KEEP");
-        if(safe->onLoaded)safe->onLoaded();
-        safe->repaint();
-    });
 }
 void PresetBrowser::loadFactoryFromBrowser(int index) {
     if(index<0 || index>=(int)skellpreset::factoryPresets.size())return;

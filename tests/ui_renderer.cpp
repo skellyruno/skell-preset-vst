@@ -932,16 +932,24 @@ int main(int argc, char** argv) {
         }
         if(quick4 && extras) {
             // Actual browser layouts from the production component, not a mockup.
-            for(int page:{0,13,15,14}){
+            for(int page:{0,13,15,14,16,17}){
                 editor.configureForScreenshot(0,1,true);
                 if(!editor.configureBrowserForScreenshot(page,0,0,true)){++failures;continue;}
                 const auto shot=skellcore::ui::headless::capture(editor,1168,688);
-                const char* name=page==0?"library-list-100.png":page==13?"library-showcase-100.png":page==15?"artist-library-real-100.png":"artist-showcase-qa-100.png";
+                const char* name=page==0?"library-list-100.png":page==13?"library-showcase-100.png":page==15?"artist-library-real-100.png":page==16?"manage-library-100.png":page==17?"my-presets-100.png":"artist-showcase-qa-100.png";
                 if(!shot.image.isValid()||!skellcore::ui::headless::writePng(shot.image,folder.getChildFile(name)))++failures;
             }
             for(int scene=0;scene<7;++scene){
                 if(!editor.smartMatchForScreenshot(scene)){std::fprintf(stderr,"Live Match interaction %d failed\n",scene);++failures;}
-                if(scene<3||(scene>=4&&scene<6)){const auto shot=skellcore::ui::headless::capture(editor,1168,688);const char* names[]{"match-style-100.png","match-insufficient-100.png","match-done-100.png","","match-listening-active-100.png","match-refine-100.png"};if(!shot.image.isValid()||!skellcore::ui::headless::writePng(shot.image,folder.getChildFile(names[scene])))++failures;}
+                if(scene<3||(scene>=4&&scene<6)){const auto shot=skellcore::ui::headless::capture(editor,1168,688);const char* names[]{"match-style","match-insufficient","match-done","","match-listening-active","match-refine"};if(!shot.image.isValid()||!skellcore::ui::headless::writePng(shot.image,folder.getChildFile(juce::String(names[scene])+"-100.png")))++failures;const auto small=skellcore::ui::headless::capture(editor,818,482);if(!small.image.isValid()||!skellcore::ui::headless::writePng(small.image,folder.getChildFile(juce::String(names[scene])+"-70.png")))++failures;}
+            }
+            for(int scene=9;scene<=12;++scene){
+                if(!editor.smartMatchForScreenshot(scene)){++failures;continue;}
+                const char* names[]{"match-reading","match-refining","match-more","match-problem"};
+                for(int scale:{70,100}){
+                    const auto shot=skellcore::ui::headless::capture(editor,scale==70?818:1168,scale==70?482:688);
+                    if(!shot.image.isValid()||!skellcore::ui::headless::writePng(shot.image,folder.getChildFile(juce::String(names[scene-9])+"-"+juce::String(scale)+".png")))++failures;
+                }
             }
             // Two EXTRA real-editor scene PNGs. Quick4 remains four primary
             // screenshots and the contact sheet is unchanged.

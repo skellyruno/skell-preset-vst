@@ -317,3 +317,7 @@ add_test(NAME SkellPresetMatchChorusParityTest COMMAND SkellPresetMatchChorusPar
 add_executable(SkellPresetMatchRackGridTest test_match_rack_grid.cpp)
 target_compile_features(SkellPresetMatchRackGridTest PRIVATE cxx_std_17)
 add_test(NAME SkellPresetMatchRackGridTest COMMAND SkellPresetMatchRackGridTest)
+
+add_executable(SkellPresetMatchFastLevelTest test_match_fast_level.cpp)
+target_compile_features(SkellPresetMatchFastLevelTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetMatchFastLevelTest COMMAND SkellPresetMatchFastLevelTest)

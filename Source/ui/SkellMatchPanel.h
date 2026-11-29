@@ -25,7 +25,7 @@ public:
         refine.setButtonText("REFINE");refine.onClick=[this]{if(onRefine)onRefine();};
         submit.setButtonText("APPLY REQUEST");submit.onClick=[this]{if(onSubmit)onSubmit(prompt.getText());};
         back.setButtonText("BACK");back.onClick=[this]{if(onBack)onBack();};
-        addAndMakeVisible(prompt);prompt.setMultiLine(false);prompt.setReturnKeyStartsNewLine(false);prompt.setInputRestrictions(240);prompt.setTextToShowWhenEmpty("More aggressive, but keep it clear",juce::Colours::grey);prompt.onReturnKey=[this]{if(submit.isVisible()&&submit.onClick)submit.onClick();};
+        addAndMakeVisible(prompt);prompt.setMultiLine(false);prompt.setReturnKeyStartsNewLine(false);prompt.setInputRestrictions(240);prompt.setFont(Theme::font(14.f));prompt.setTextToShowWhenEmpty("e.g. brighter, louder, drier",juce::Colours::grey);prompt.onReturnKey=[this]{if(submit.isVisible()&&submit.onClick)submit.onClick();};
         chooseStyle(0);
         setTitle("Skell Match - vocal preset assistant");
         setMouseCursor(juce::MouseCursor::NormalCursor);
@@ -160,8 +160,8 @@ public:
         }
         if(phase==ChooseStyle){
             Theme::fittedText(g,"AUTO MIX / LOCAL",{14,267,222,22},11.f,tint,true,juce::Justification::centred);
-            Theme::fittedText(g,"Auto Mix or Polish",{263,53,313,29},19.f,Theme::white,true);
-            Theme::fittedText(g,message.startsWith("Beat not usable")?message:beatReady?"Instrumental context loaded. Choose your style.":"Style optional. Polish keeps your existing mix.",{263,84,313,23},12.f,Theme::muted,false);
+            Theme::fittedText(g,"Auto Mix / Polish",{263,53,313,29},19.f,Theme::white,true);
+            Theme::fittedText(g,message.startsWith("Beat not usable")?message:beatReady?"Instrumental context loaded. Choose your style.":"Choose a style or polish your existing vocal.",{263,84,313,23},12.f,Theme::muted,false);
             return;
         }
         if(phase==RefineText){
@@ -169,12 +169,12 @@ public:
             Theme::fittedText(g,"What should change?",{263,53,313,29},19.f,Theme::white,true);
             g.setColour(Theme::white);g.setFont(Theme::font(13.f));g.drawFittedText(message,{263,85,313,52},juce::Justification::topLeft,3,.84f);
             Theme::fittedText(g,"Brighter / drier / wider / louder / softer",{263,189,313,24},10.5f,Theme::muted,false);
-            Theme::fittedText(g,"YOUR CURRENT RACK STAYS UNTIL VALIDATION",{263,270,313,17},9.5f,Theme::muted,true,juce::Justification::centred);return;
+            Theme::fittedText(g,"Your rack stays until validation",{263,270,313,17},11.5f,Theme::muted,true,juce::Justification::centred);return;
         }
         Theme::fittedText(g,active?"ANALYZING SIGNAL":phase==Done?"MATCH COMPLETE":"INPUT REQUIRED",{14,267,222,22},11.f,tint,true,juce::Justification::centred);
         const char* title=phase==Done?(polishing?"Polish complete":"Your preset is ready"):phase==Problem?"More information needed":phase==Refining?"Refining your preset":phase==Reading?"Analyzing vocal file":phase==More?"Keep singing or speaking":polishing?"Listening to your mix":"Listening to your dry vocals";
         g.setColour(Theme::white);g.setFont(Theme::font(18.f,true));g.drawFittedText(title,{263,52,313,42},juce::Justification::centredLeft,2,.80f);
-        g.setColour(Theme::white);g.setFont(Theme::font(12.f));g.drawFittedText(message,{263,100,313,58},juce::Justification::topLeft,4,.80f);
+        g.setColour(Theme::white);g.setFont(Theme::font(13.5f));g.drawFittedText(message,{263,98,313,62},juce::Justification::topLeft,4,.85f);
         Theme::fittedText(g,phase==Done?"COMPLETE":phase==Problem?"CHECK INPUT":phase==Refining?"VALIDATING":phase==Reading?"READING FILE":"CAPTURING",{263,162,158,18},10.5f,tint,true);
         if(phase!=Problem&&phase!=Reading)Theme::fittedText(g,juce::String(juce::roundToInt(fraction*100.f))+"%",{493,162,83,18},11.f,tint,true,juce::Justification::centredRight);
         const auto bar=juce::Rectangle<float>(263.f,184.f,313.f,5.f);
@@ -185,7 +185,7 @@ public:
             g.setColour(tint);g.fillRect(meter.withWidth(meter.getWidth()*energy));
             Theme::fittedText(g,"VOCALS ONLY",{464,195,112,18},10.f,Theme::muted,true,juce::Justification::centredRight);
         }else Theme::fittedText(g,phase==Done?"RACK APPLIED / UNDO AVAILABLE":"LOCAL ANALYSIS / VOCALS ONLY",{263,195,313,18},10.5f,Theme::muted,true);
-        if(active&&phase!=Refining&&phase!=Reading)Theme::fittedText(g,"LOCAL ANALYSIS  /  NOTHING UPLOADED",{263,270,313,17},9.5f,Theme::muted,true,juce::Justification::centred);
+        if(active&&phase!=Refining&&phase!=Reading)Theme::fittedText(g,"Local analysis / nothing uploaded",{263,270,313,17},11.f,Theme::muted,true,juce::Justification::centred);
     }
 private:
     // Shift the full-canvas opening point toward the visual workspace.

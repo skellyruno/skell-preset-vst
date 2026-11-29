@@ -301,7 +301,7 @@ private:
     juce::ToggleButton rightFirst{"RIGHT FIRST (PING PONG)"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> rightFirstAttachment;
     std::array<juce::TextButton,4> suitePageButtons;
-    juce::TextButton vocalFeelStyleButton{"VOICE STYLES  ▼"};
+    juce::TextButton vocalFeelStyleButton{"VOICE STYLES"};
     SkellVocalFeelStyles vocalFeelStyles;
     juce::TextButton suiteSpectrumButton{"SPECTRUM"};
     juce::Slider studioGateFloor;

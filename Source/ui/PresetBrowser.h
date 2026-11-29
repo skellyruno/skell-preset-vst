@@ -98,10 +98,8 @@ private:
     juce::ComboBox genrePicker,genreFilter,sortPicker,artistTierFilter,artistFilter,typeFilter,tierEditor,typeEditor;
     juce::TextEditor pairEditor;
     juce::TextButton metadataButton{"SAVE ORGANIZATION"},relatedButton{"MATCHING PRESETS"},directoryBack{"BACK"};
-    juce::TextButton starterButton{"SKELLY SOUND LAB"};
-    void showVocalStarters();
     juce::TextButton importButton{"IMPORT"},exportButton{"SAVE"},
-        saveAsButton{"SAVE AS…"},
+        saveAsButton{"SAVE AS"},
         artworkButton{"SET COVER"},artistButton{"SET ARTIST"},
         genreButton{"TAG"},detailsButton{"MANAGE LIBRARY"},
         addCategoryButton{"ADD CATEGORY"},clearSearchButton{"CLEAR"};

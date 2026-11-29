@@ -3,6 +3,7 @@
 #include "Theme.h"
 #include "SkellActionButton.h"
 #include "../PluginProcessor.h"
+#include "../chain/EffectRegistry.h"
 #include <array>
 #include <functional>
 #include <cmath>
@@ -16,8 +17,8 @@ public:
         source.setTooltip("Choose the signal that ducks the effect. Link or update to apply.");
         addAndMakeVisible(source);source.onChange=[this]{refresh();};
         connect.setButtonText("CONNECT");disconnect.setButtonText("DISCONNECT");
-        edit.setButtonText("DUCKING SETTINGS");back.setButtonText("CLOSE");
-        for(auto* b:{&connect,&disconnect,&edit,&back})addAndMakeVisible(*b);
+        edit.setButtonText("EDIT EFFECT");back.setButtonText("CLOSE");add.setButtonText("+ ADD EFFECT");add.setTooltip("Link an existing effect or insert a new sidechained effect");add.onClick=[this]{showAddMenu();};
+        for(auto* b:{&connect,&disconnect,&edit,&back,&add})addAndMakeVisible(*b);
         connect.onClick=[this]{
             const bool same=valid(target) && isConnected(target) && source.getSelectedId()==committedSource(target);
             apply(!same);
@@ -26,7 +27,7 @@ public:
         edit.onClick=[this]{if(valid(target) && onEdit)onEdit(target);};
         back.onClick=[this]{if(onClose)onClose();};
         for(int i=0;i<P::slotCount;++i){
-            auto& b=targets[(size_t)i];addAndMakeVisible(b);
+            auto& b=targets[(size_t)i];addAndMakeVisible(b);b.setComponentID("header-control");
             b.onClick=[this,i]{selectTarget(i);};
         }
         applyTheme();setVisible(false);
@@ -52,7 +53,7 @@ public:
         if(!valid(physical)){
             for(int i=0;i<processor.activeSlotCount();++i){
                 const int id=processor.slotIdAt(i);
-                if(valid(id)){physical=id;break;}
+                if(isConnected(id)){physical=id;break;}
             }
         }
         selectTarget(physical);refresh();
@@ -78,12 +79,11 @@ public:
             auto& b=targets[(size_t)id];int position=-1;
             for(int n=0;n<processor.activeSlotCount();++n)if(processor.slotIdAt(n)==id){position=n;break;}
             const int type=processor.slotType(id);
-            const bool show=position>=0 && valid(id);
+            const bool show=position>=0 && visibleTarget(id);
             if(b.isVisible()!=show){b.setVisible(show);changed=true;}
             if(!show)continue;
             const auto name=processor.moduleDisplayName(type);
-            const juce::String label=juce::String(position+1).paddedLeft('0',2)+"  "+name+
-                (isConnected(id)?"  [LINKED]":"");
+            const juce::String label=juce::String(position+1).paddedLeft('0',2)+"  "+name+(isConnected(id)?"  /  LINKED":"  /  PREVIEW");
             if(b.getButtonText()!=label){b.setButtonText(label);changed=true;}
             const bool eligible=valid(id);
             if(b.isEnabled()!=eligible){b.setEnabled(eligible);changed=true;}
@@ -120,7 +120,7 @@ public:
         return changed || meterChanged;
     }
     void resized() override{
-        back.setBounds(getWidth()-122,18,102,32);source.setBounds(30,139,244,42);
+        back.setBounds(getWidth()-122,18,102,32);add.setBounds(318,106,getWidth()-342,32);source.setBounds(30,139,244,42);
         connect.setBounds(30,235,244,44);disconnect.setBounds({});edit.setBounds(30,288,244,34);
         refresh();
     }
@@ -128,11 +128,11 @@ public:
         Theme::selectFor(processor.state);
         Theme::panelBox(g,getLocalBounds().toFloat(),9.f);
         Theme::fittedText(g,"SIDECHAIN",{24,18,530,36},26.f,Theme::white,true);
-        Theme::fittedText(g,"Keep your vocal clear while delay or reverb plays.",{24,57,getWidth()-48,23},13.f,Theme::muted);
+        Theme::fittedText(g,"Add the effects you want to duck. Existing rack order is preserved.",{24,57,getWidth()-48,23},13.f,Theme::muted);
         g.setColour(Theme::stroke);g.drawHorizontalLine(88,24.f,(float)getWidth()-24.f);
         Theme::panelBox(g,{18.f,103.f,268.f,408.f},8.f);
         Theme::text(g,"SOURCE",{30,111,244,25},14.f,Theme::white,true);
-        Theme::text(g,"EFFECT",{318,106,getWidth()-342,24},14.f,Theme::white,true);
+        Theme::panelBox(g,{306.f,98.f,(float)getWidth()-324.f,411.f},8.f);
         if(valid(target)){
             const bool linked=isConnected(target);
             const bool same=linked && source.getSelectedId()==committedSource(target);
@@ -148,24 +148,27 @@ public:
             if(fill>0.f){g.setColour(Theme::green);g.fillRoundedRectangle(meter.withWidth(fill),4.f);}
             Theme::fittedText(g,"Linked effects reduce their wet signal.",{30,430,244,24},12.f,Theme::muted);
         }else{
-            Theme::fittedText(g,"Select an effect to link.",{30,190,244,35},13.f,Theme::muted);
+            Theme::fittedText(g,"Add an effect to start.",{30,190,244,35},13.f,Theme::muted);
         }
-        int linkedCount=0,eligible=0,occupied=0;
-        for(int i=0;i<processor.activeSlotCount();++i){
-            const int id=processor.slotIdAt(i);
-            if(!valid(id))continue;
-            ++occupied;
-            if(valid(id)){++eligible;if(isConnected(id))++linkedCount;}
+        int linkedCount=0;
+        for(int i=0;i<processor.activeSlotCount();++i)if(isConnected(processor.slotIdAt(i)))++linkedCount;
+        if(linkedCount==0&&!valid(target)){
+            Theme::fittedText(g,"Your sidechain rack is empty",{318,191,getWidth()-342,32},19.f,Theme::white,true,juce::Justification::centred);
+            Theme::fittedText(g,"Add an existing effect or create a new one.",{318,230,getWidth()-342,24},13.f,Theme::muted,false,juce::Justification::centred);
         }
-        const int rows=juce::jlimit(1,8,(occupied+1)/2);
-        const int summaryY=140+rows*43+10;
-        if(summaryY+56<getHeight()-22){
-            Theme::fittedText(g,juce::String(linkedCount)+" of "+juce::String(eligible)+" effects linked",
-                {318,summaryY,getWidth()-344,25},14.f,Theme::white,true);
-            Theme::fittedText(g,"Click an effect to change its link.",{318,summaryY+27,getWidth()-344,21},12.f,Theme::muted);
-        }
+        Theme::fittedText(g,juce::String(linkedCount)+" linked effects",{318,482,getWidth()-342,19},12.f,Theme::muted);
         Theme::fittedText(g,"External source requires a DAW sidechain input.",
             {24,getHeight()-37,getWidth()-48,22},11.f,Theme::muted);
+    }
+    bool testAddRackForTest(){
+        const auto count=processor.activeSlotCount();
+        int existing=-1;for(int i=0;i<count;++i){const auto id=processor.slotIdAt(i);if(valid(id)&&!isConnected(id)){existing=id;break;}}
+        if(existing<0||!addChoice(existing+1)||!isConnected(existing))return false;
+        const auto type=processor.slotType(existing);const auto wet=read(slotPrefix(existing)+"wet");
+        selectTarget(existing);apply(false,false);
+        if(isConnected(existing)||processor.slotType(existing)!=type||read(slotPrefix(existing)+"wet")!=wet)return false;
+        if(!addChoice(100+P::StudioDelayFX)||!valid(target)||!isConnected(target)||processor.slotType(target)!=P::StudioDelayFX)return false;
+        return processor.activeSlotCount()>=count;
     }
     bool testConnectionForTest(int id){
         if(!valid(id))return false;
@@ -200,7 +203,7 @@ private:
     int paintTarget=-2,paintPreview=-1,paintCommitted=-1;
     bool paintLinked=false;
     juce::ComboBox source;
-    SkellActionButton connect,disconnect,edit,back;
+    SkellActionButton connect,disconnect,edit,back,add;
     std::array<SkellActionButton,P::slotCount> targets;
     static juce::String slotPrefix(int id){return "s"+juce::String(id+1)+"_";}
     float read(const juce::String& id) const{if(auto* p=processor.state.getRawParameterValue(id))return p->load();return 0.f;}
@@ -214,14 +217,57 @@ private:
     juce::Rectangle<int> targetBounds(int position) const{
         int count=0,displayIndex=0;
         for(int i=0;i<processor.activeSlotCount();++i){
-            if(!valid(processor.slotIdAt(i)))continue;
+            if(!visibleTarget(processor.slotIdAt(i)))continue;
             if(i<position)++displayIndex;
             ++count;
         }
         const int rows=juce::jlimit(1,8,(count+1)/2);
         const int col=displayIndex/rows,row=displayIndex%rows;
-        const int columnWidth=juce::jmax(266,(getWidth()-318-24-18)/2);
-        return {318+col*(columnWidth+18),140+row*43,columnWidth,37};
+        const int columnWidth=juce::jmax(1,(getWidth()-342-12)/2);
+        return {318+col*(columnWidth+12),148+row*40,columnWidth,35};
+    }
+    bool visibleTarget(int id) const {return valid(id)&&(id==target||isConnected(id));}
+    bool canInsert() const {
+        for(int i=0;i<processor.activeSlotCount();++i)if(processor.slotType(processor.slotIdAt(i))==P::ExternalVST3)return false;
+        if(processor.activeSlotCount()<P::slotCount)return true;
+        for(int i=0;i<processor.activeSlotCount();++i)if(processor.slotType(processor.slotIdAt(i))==P::Empty)return true;
+        return false;
+    }
+    void showAddMenu(){
+        juce::PopupMenu menu,existing,fresh;int existingCount=0;
+        for(int i=0;i<processor.activeSlotCount();++i){const int id=processor.slotIdAt(i);
+            if(valid(id)&&!isConnected(id)){existing.addItem(1+id,juce::String(i+1)+"  "+processor.moduleDisplayName(processor.slotType(id)));++existingCount;}}
+        if(existingCount)menu.addSubMenu("Link existing effect",existing);
+        for(const auto* category:{"Space","Dynamics","Tone","Motion","Pitch","Vocal"}){
+            juce::PopupMenu group;int n=0;
+            for(const auto& effect:skellpreset::registry::effects)
+                if(juce::String(effect.category)==category&&P::supportsEffectSidechain(effect.id)&&skellpreset::registry::recommended(effect.id)){group.addItem(100+effect.id,processor.moduleDisplayName(effect.id));++n;}
+            if(n)fresh.addSubMenu(category,group);
+        }
+        menu.addSubMenu("Insert new effect",fresh,canInsert());
+        juce::Component::SafePointer<SkellRoutingPage> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&add),[safe](int choice){if(safe&&safe->isVisible()&&choice>0)safe->addChoice(choice);});
+    }
+    bool addChoice(int choice){
+        // The sidechain rack references real physical slots, never a second
+        // copy of their DSP. New effects occupy an empty slot or append one.
+        int id=choice-1;
+        if(choice>=100){
+            const int type=choice-100;
+            if(!P::supportsEffectSidechain(type)||!canInsert())return false;
+            id=-1;
+            for(int i=0;i<processor.activeSlotCount();++i){const int s=processor.slotIdAt(i);if(processor.slotType(s)==P::Empty){id=s;break;}}
+            if(onBeforeChange)onBeforeChange();
+            if(id<0)id=processor.appendRackSlot();
+            if(id<0)return false;
+            processor.setSlotOn(id,false);processor.setSlotType(id,type);set(slotPrefix(id)+"wet",1.f);
+            selectTarget(id);source.setSelectedId(1,juce::dontSendNotification);apply(true,false);processor.setSlotOn(id,true);
+            if(onAfterChange)onAfterChange();
+        }else{
+            if(!valid(id)||isConnected(id))return false;
+            selectTarget(id);source.setSelectedId(1,juce::dontSendNotification);apply(true);
+        }
+        refresh();return isConnected(id);
     }
     int committedSource(int id) const {
         const auto prefix=slotPrefix(id);

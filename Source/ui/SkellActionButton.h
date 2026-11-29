@@ -36,7 +36,7 @@ public:
                 g.strokePath(path,juce::PathStrokeType(1.6f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
             }else{
                 if(caption=="MATCH"){const float x=r.getX()+15.f;juce::Path wave;wave.startNewSubPath(x-6,cy);wave.lineTo(x-3,cy);wave.lineTo(x-1,cy-5);wave.lineTo(x+2,cy+5);wave.lineTo(x+4,cy);wave.lineTo(x+7,cy);g.setColour(Theme::green.withAlpha(enabled?1.f:.4f));g.strokePath(wave,juce::PathStrokeType(1.5f));g.setColour(enabled?Theme::white:Theme::muted);}
-                g.setFont(Theme::font(12.4f,true));g.drawFittedText(caption,getLocalBounds().reduced(7,3).withTrimmedLeft(caption=="MATCH"?18:0),juce::Justification::centred,1,.80f);
+                g.setFont(Theme::font(juce::jlimit(11.f,14.f,getHeight()*.43f),true));g.drawFittedText(caption,getLocalBounds().reduced(5,2).withTrimmedLeft(caption=="MATCH"?18:0),juce::Justification::centred,1,.85f);
             }
             return;
         }
@@ -75,6 +75,14 @@ public:
                 g.setColour(Theme::white.withAlpha(.58f));g.drawEllipse(disc.reduced(2.8f),.85f);
             }
             return;
+        }
+        if(getComponentID()=="rack-hardware"&&caption=="CLEAR RACK"){
+            const auto r=skellpreset::header::face(g,getLocalBounds().toFloat(),enabled,over,down,false,hasKeyboardFocus(true));
+            const auto d=skellpreset::header::rackDisc(g,r,enabled,over,down);const auto c=d.getCentre();
+            g.setColour((over?Theme::red:Theme::white).withAlpha(enabled?.9f:.30f));
+            // Three stacked rack lines with a small clear cross; no ambiguous trash icon.
+            for(int i=0;i<3;++i){const float y=c.y-5.f+i*5.f;g.drawLine(c.x-7.f,y,c.x+1.f,y,1.5f);}
+            g.drawLine(c.x+3.f,c.y-4.f,c.x+8.f,c.y+1.f,1.5f);g.drawLine(c.x+8.f,c.y-4.f,c.x+3.f,c.y+1.f,1.5f);return;
         }
         if(getComponentID()=="rack-hardware"&&caption=="MIC"){
             const bool active=getToggleState();
