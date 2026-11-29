@@ -99,6 +99,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         r.extension11=state.getRawParameterValue(prefix+"fxExt11");
         r.extension12=state.getRawParameterValue(prefix+"fxExt12");
         r.extension13=state.getRawParameterValue(prefix+"fxExt13");
+        r.extension14=state.getRawParameterValue(prefix+"fxExt14");
         r.on=state.getRawParameterValue(prefix+"on");
         r.wet=state.getRawParameterValue(prefix+"wet");
         r.duckOn=state.getRawParameterValue(prefix+"duckOn");
@@ -419,6 +420,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
         fl("s"+juce::String(slot)+"_studioEqExtraShape"+juce::String(band),"Slot "+juce::String(slot)+" EQ band "+juce::String(band)+" extra shape",0.f,2.f,0.f,1.f);
     for(int slot=1;slot<=slotCount;++slot)
         bl("s"+juce::String(slot)+"_fxExt13","Slot "+juce::String(slot)+" Match Polish",false);
+    for(int slot=1;slot<=slotCount;++slot)
+        bl("s"+juce::String(slot)+"_fxExt14","Slot "+juce::String(slot)+" Native Flangus",false);
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
@@ -429,6 +432,7 @@ void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
     width.prepare(sampleRate);threeBand.prepare(sampleRate);
     voxRoom.prepare(sampleRate);voxComp.prepare(sampleRate);
     chorus.prepare(sampleRate);flanger.prepare(sampleRate);ring.prepare(sampleRate);
+    nativeFlangus.prepare(sampleRate);
     adlibFx.prepare(sampleRate);
     studioEq.prepare(sampleRate);studioComp.prepare(sampleRate);
     studioLimiterComp.prepare(sampleRate);studioGate.prepare(sampleRate);
@@ -619,6 +623,7 @@ int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
     const int vocalFeel=raw.extension10?juce::jlimit(0,1,(int)raw.extension10->load()):0;
     const int vocalSuite=raw.extension11?juce::jlimit(0,1,(int)raw.extension11->load()):0;
     if(oldType!=Empty)return oldType;
+    if(raw.extension14 && raw.extension14->load()>.5f)return NativeFlangusFX;
     if(raw.extension13 && raw.extension13->load()>.5f)return MatchPolishFX;
     if(raw.extension12 && raw.extension12->load()>.5f)return PhaseRotationFX;
     if(vocalSuite>0)return VocalFeelSuiteFX;
@@ -645,6 +650,7 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     const bool newMic=chosen==MicModelFX && slotType(slot)!=MicModelFX;
     const bool newDizer=chosen==SkelldizerFX && slotType(slot)!=SkelldizerFX;
     const bool newStudio=chosen>SkelldizerFX && slotType(slot)!=chosen;
+    if(chosen!=NativeFlangusFX)setReal(id+"fxExt14",0.f);
     if(chosen!=MatchPolishFX)setReal(id+"fxExt13",0.f);
     if(chosen!=PhaseRotationFX)setReal(id+"fxExt12",0.f);
     if(chosen!=VocalFeelSuiteFX)setReal(id+"fxExt11",0.f);
@@ -653,7 +659,11 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(chosen<=StudioFastDistFX)setReal(id+"fxExt8",0.f);
     if(chosen<=SkelldizerFX)setReal(id+"fxExt7",0.f);
     if(chosen<=MicModelFX)setReal(id+"fxExt6",0.f);
-    if(chosen==MatchPolishFX) {
+    if(chosen==NativeFlangusFX) {
+        setReal(id+"type",(float)Empty);
+        for(const auto* choice:{"fxExt","fxExt2","fxExt3","fxExt4","fxExt5","fxExt6","fxExt7","fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","fxExt13"})setReal(id+choice,0.f);
+        setReal(id+"fxExt14",1.f);
+    } else if(chosen==MatchPolishFX) {
         setReal(id+"type",(float)Empty);
         for(const auto* choice:{"fxExt","fxExt2","fxExt3","fxExt4","fxExt5","fxExt6","fxExt7","fxExt8","fxExt9","fxExt10","fxExt11","fxExt12"})setReal(id+choice,0.f);
         setReal(id+"fxExt13",1.f);
@@ -749,6 +759,10 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(newStudio) {
         // First selection only; imported preset parameters restore afterward.
         for(int k=0;k<16;++k)setSlotParam(slot,k,.5f);
+        if(chosen==NativeFlangusFX) {
+            using F=skellpreset::dsp::NativeFlangus;
+            for(int k=0;k<8;++k)setSlotParam(slot,k,F::normalized(k,F::defaults[k]));
+        }
         if(chosen==MatchPolishFX) {
             const auto neutral=skellpreset::liveMatch::PolishSettings{};
             for(int k=0;k<4;++k)setSlotParam(slot,k,neutral.p[(size_t)k]);
@@ -1093,6 +1107,10 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 e.chorus.set(.08f+3.9f*c.p[0],1.f+10.f*c.p[1],
                              2.f+3.f*c.p[2],c.p[3]);
                 break;
+            case NativeFlangusFX:
+                e.nativeFlangus.set(c.p);
+                if(previousType!=c.type)e.nativeFlangus.reset();
+                break;
             case VocalFlangerFX:
                 e.flanger.set(.05f+4.95f*c.p[0],.3f+9.0f*c.p[1],
                               (c.p[2]*2.f-1.f)*.82f,c.p[3]);
@@ -1309,7 +1327,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             const bool keepTail=c.type==Limiter || c.type==StudioLimiterFX || c.type==Delay ||
                 c.type==StudioDelayFX ||
                 c.type==Reverb || c.type==VoxRackRoom ||
-                c.type==VocalChorusFX || c.type==VocalFlangerFX ||
+                c.type==VocalChorusFX || c.type==VocalFlangerFX || c.type==NativeFlangusFX ||
                 c.type==AdlibThrow || c.type==AdlibDoubler ||
                 c.type==DuckingPingPongFX || c.type==VocalVibratoFX ||
                 c.type==StudioPitchFormantFX;
@@ -1325,7 +1343,12 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 ?dbToGain(c.p[1]*18.f):1.f;
             const float saturatorDrive=c.type==Saturator
                 ?dbToGain(c.p[0]*24.f+10.f*(macroGrit-.5f)):1.f;
-            if(c.parallelReturn)hostWork.setSize(2,frames,false,false,true);
+            if(c.parallelReturn || c.type==NativeFlangusFX)hostWork.setSize(2,frames,false,false,true);
+            if(c.type==NativeFlangusFX) {
+                hostWork.copyFrom(0,0,source,0,0,frames);
+                hostWork.copyFrom(1,0,source,1,0,frames);
+                e.nativeFlangus.process(hostWork.getWritePointer(0),hostWork.getWritePointer(1),frames);
+            }
             const float saturatorBlend=.5f+c.p[1];
             const float saturatorDenom=std::max(.5f,saturatorDrive*.6f);
             const float exciterDrive=1.f+10.f*c.p[0];
@@ -1470,6 +1493,9 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     case VocalChorusFX: {
                         const auto y=e.chorus.process(l,r);
                         wetL=y[0];wetR=y[1];break;
+                    }
+                    case NativeFlangusFX: {
+                        wetL=hostWork.getSample(0,n);wetR=hostWork.getSample(1,n);break;
                     }
                     case VocalFlangerFX: {
                         const auto y=e.flanger.process(l,r);
@@ -2401,7 +2427,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             loaded.appendChild(node,nullptr);
         };
         // Legacy snapshots must not inherit new effects or microphone controls.
-        for(int extension=13;extension>=10;--extension)
+        for(int extension=14;extension>=10;--extension)
             for(int slot=1;slot<=slotCount;++slot)
                 ensureDefault("s"+juce::String(slot)+"_fxExt"+juce::String(extension),0.f);
         ensureDefault("micGateOn",0.f);
@@ -2473,7 +2499,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
         const auto prefix=slotPrefix(slot);
         for(const auto* suffix:{"type","on","wet","lane","fxExt","fxExt2",
                                 "fxExt3","fxExt4","fxExt5","fxExt6","fxExt7",
-                                "fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","fxExt13","eqLowCut","eqHighCut",
+                                "fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","fxExt13","fxExt14","eqLowCut","eqHighCut",
                                 "rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"})add(prefix+suffix);
         for(int parameter=1;parameter<=16;++parameter)
             add(prefix+"p"+juce::String(parameter));

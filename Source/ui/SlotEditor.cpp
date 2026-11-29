@@ -119,6 +119,7 @@ std::array<juce::String,4> titles(int type) {
         case 44:return {"Voice","Sens","Low","Mid"};
         case 45:return {"Frequency","Q","Polarity","Trim"};
         case 46:return {"Body","Presence","Control","De-ess"};
+        case 47:return {"Order","Depth","Speed","Delay"};
         default:return {"Level","Tone","Time","Blend"};
     }
 }
@@ -551,6 +552,7 @@ void SlotEditor::applyKnobReadouts() {
                 return juce::String(juce::roundToInt(20.+250.*v))+"Hz";
             }
             const int module=selectedType;
+            if(module==SkellPresetAudioProcessor::NativeFlangusFX)return juce::String(skellpreset::dsp::NativeFlangus::raw(juce::jlimit(0,1,suitePage)*4+i,float(v)));
             if(module==SkellPresetAudioProcessor::MatchPolishFX){if(i<2)return juce::String((v-.5)*4.,1)+" dB";if(i==2)return juce::String(1.+.65*v,2)+":1";return juce::String(v*5.,1)+" dB max";}
             if(module==SkellPresetAudioProcessor::PhaseRotationFX && i==2)return v>=.5?juce::String("INVERT"):juce::String("NORMAL");
             if(skellpreset::face::limiter(module)) {
@@ -771,6 +773,7 @@ void SlotEditor::applyKnobReadouts() {
                 return juce::jlimit(0.,1.,(value-20.)/250.);
             }
             const int module=selectedType;
+            if(module==SkellPresetAudioProcessor::NativeFlangusFX){using F=skellpreset::dsp::NativeFlangus;const int k=juce::jlimit(0,1,suitePage)*4+i;return F::normalized(k,juce::roundToInt(juce::jlimit(double(F::minimum[k]),double(F::maximum[k]),value)));}
             if(module==SkellPresetAudioProcessor::MatchPolishFX){if(i<2)return juce::jlimit(0.,1.,.5+value/4.);if(i==2)return juce::jlimit(0.,1.,(value-1.)/.65);return juce::jlimit(0.,1.,value/5.);}
             if(module==SkellPresetAudioProcessor::PhaseRotationFX && i==2)return text.contains("invert") || value>0?1.:0.;
             if(skellpreset::face::limiter(module)) {
@@ -1271,8 +1274,9 @@ void SlotEditor::bindLimiterControls() {
 }
 void SlotEditor::showLimiterPage(int) {limiterPage=0;bindLimiterControls();}
 void SlotEditor::showSuitePage(int page) {
-    if(processor.slotType(slot)!=SkellPresetAudioProcessor::VocalFeelSuiteFX)return;
-    suitePage=juce::jlimit(0,3,page);
+    const int type=processor.slotType(slot);
+    if(type!=SkellPresetAudioProcessor::VocalFeelSuiteFX && type!=SkellPresetAudioProcessor::NativeFlangusFX)return;
+    suitePage=juce::jlimit(0,type==SkellPresetAudioProcessor::NativeFlangusFX?1:3,page);
     for(auto& attachment:knobAttachment)attachment.reset();
     const auto prefix="s"+juce::String(slot+1)+"_";
     for(int i=0;i<4;++i)
@@ -1626,7 +1630,7 @@ void SlotEditor::select(int newSlot) {
         showLimiterPage(0);
     if(processor.slotType(slot)==SkellPresetAudioProcessor::StudioDelayFX)
         showDelayPage(0);
-    if(processor.slotType(slot)==SkellPresetAudioProcessor::VocalFeelSuiteFX)
+    if(processor.slotType(slot)==SkellPresetAudioProcessor::VocalFeelSuiteFX || processor.slotType(slot)==SkellPresetAudioProcessor::NativeFlangusFX)
         showSuitePage(0);
     repaint();
 }
@@ -1823,7 +1827,7 @@ void SlotEditor::refreshIfChanged() {
                 processor.state,prefix+"p5",studioCompKnee);
         else if(type==SkellPresetAudioProcessor::StudioDelayFX)
             showDelayPage(0);
-        else if(type==SkellPresetAudioProcessor::VocalFeelSuiteFX)
+        else if(type==SkellPresetAudioProcessor::VocalFeelSuiteFX || type==SkellPresetAudioProcessor::NativeFlangusFX)
             showSuitePage(0);
         else if(type==SkellPresetAudioProcessor::StudioLimiterFX) {
             gateFloorAttachment=
@@ -1872,7 +1876,14 @@ void SlotEditor::refreshIfChanged() {
     for(auto& button:matchPageButtons)button.setVisible(type==SkellPresetAudioProcessor::AlchemistMatchFinishFX);
     for(auto& button:delayPageButtons)button.setVisible(type==SkellPresetAudioProcessor::StudioDelayFX);
     rightFirst.setVisible(type==SkellPresetAudioProcessor::StudioDelayFX);
-    for(auto& button:suitePageButtons)button.setVisible(type==SkellPresetAudioProcessor::VocalFeelSuiteFX);
+    for(int page=0;page<4;++page){
+        auto& button=suitePageButtons[(size_t)page];
+        constexpr const char* suiteCaptions[]{"VOICE + TONE","DE-ESS + COMP","COLOUR + SPACE","ENERGY + OUT"};
+        const bool native=type==SkellPresetAudioProcessor::NativeFlangusFX;
+        button.setButtonText(native?(page==0?"MODULATION":"SPREAD + MIX"):suiteCaptions[page]);
+        button.setTooltip(native?"Native Flangus raw controls":"Vocal Feel Suite: 16 real parameters across four pages");
+        button.setVisible(type==SkellPresetAudioProcessor::VocalFeelSuiteFX || (native && page<2));
+    }
     vocalFeelStyleButton.setVisible(type==SkellPresetAudioProcessor::VocalFeelSuiteFX);
     suiteSpectrumButton.setVisible(false);suiteSpectrumButton.setBounds({});
     if(type!=SkellPresetAudioProcessor::VocalFeelSuiteFX)vocalFeelStyles.close();
@@ -2004,6 +2015,7 @@ bool SlotEditor::testPopupLayoutsForTest() const {
 }
 std::array<juce::String,4> SlotEditor::titlesForHardware(int type) const {
     auto labels=titles(type);
+    if(type==SkellPresetAudioProcessor::NativeFlangusFX && suitePage==1)labels={"Spread","Cross","Dry","Wet"};
     if(type==SkellPresetAudioProcessor::AlchemistMatchFinishFX && matchPage==1)
         labels={"Envelope Centre","Reference Level","Output Trim","Gain Smoothing"};
     if(type==SkellPresetAudioProcessor::AlchemistMatchFinishFX && matchPage==2)

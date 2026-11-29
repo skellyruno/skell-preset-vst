@@ -10,6 +10,7 @@ option(SKELL_PRESET_TEST_SHARED_SKELLAY "Compile and test the real shared Skella
 if(SKELL_PRESET_TEST_SHARED_SKELLAY)
     include(cmake/SharedSkellay.cmake)
 endif()
+include(cmake/SharedNativeFlangus.cmake)
 add_subdirectory(tests)
 if(SKELL_PRESET_PORTABLE_ONLY)
     return()
@@ -167,6 +168,7 @@ target_link_libraries(SkellPreset PRIVATE
 target_include_directories(SkellPreset PRIVATE "${skellguidedtourheaders_SOURCE_DIR}/SkellCore/include")
 target_include_directories(SkellPreset PRIVATE "${skellworldpresenceheaders_SOURCE_DIR}/SkellCore/include")
 target_include_directories(SkellPreset PRIVATE "${skelladlibfxheaders_SOURCE_DIR}/SkellCore/include")
+target_link_libraries(SkellPreset PUBLIC SkellNativeFlangus)
 target_compile_features(SkellPreset PRIVATE cxx_std_17)
 
 # UI strings carry UTF-8 glyphs (star, separator dot, arrow, en dash). Without

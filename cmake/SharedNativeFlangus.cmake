@@ -1,0 +1,31 @@
+# Reuse the existing, owner-authorized engine at the verified immutable revision.
+set(SKELL_FLANGUS_SOURCE_DIR "" CACHE PATH "Local verified NativeFlangus source directory")
+if(NOT SKELL_FLANGUS_SOURCE_DIR)
+    include(FetchContent)
+    FetchContent_Declare(SkellNativeFlangusSource
+        GIT_REPOSITORY https://github.com/skellyruno/skell-flang-vst.git
+        GIT_TAG a5e5d9e3ba411c28229824bfd19e3e9362f2cf61
+        GIT_SHALLOW FALSE
+        SOURCE_SUBDIR _native_flangus_source_only)
+    FetchContent_MakeAvailable(SkellNativeFlangusSource)
+    set(SKELL_FLANGUS_SOURCE_DIR "${skellnativeflangussource_SOURCE_DIR}/Source/NativeFlangus")
+endif()
+function(skell_verify_flangus file expected)
+    file(READ "${SKELL_FLANGUS_SOURCE_DIR}/${file}" contents)
+    string(REPLACE "\r\n" "\n" contents "${contents}")
+    string(SHA256 actual "${contents}")
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Native Flangus source identity mismatch: ${file}")
+    endif()
+endfunction()
+skell_verify_flangus(Flangus.cpp ddc4c62c73778316fec062288391487cbf96b6b490df94342d75dba97c892359)
+skell_verify_flangus(SkellFlangusAdapter.h 080c20c7a54bd443a70735fc01f4f08b8bf4617a9ba4bcf48808f9e079aeed8d)
+skell_verify_flangus(core/FlangusFastDist.h f307be8fb18320e2ad5751f42b5edcfe6f88f9cf68fde27f0444946b6e189874)
+add_library(SkellNativeFlangus STATIC "${SKELL_FLANGUS_SOURCE_DIR}/Flangus.cpp")
+set_target_properties(SkellNativeFlangus PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(SkellNativeFlangus PUBLIC "${SKELL_FLANGUS_SOURCE_DIR}")
+target_compile_features(SkellNativeFlangus PUBLIC cxx_std_17)
+add_executable(SkellPresetNativeFlangusTest tests/test_native_flangus.cpp)
+target_include_directories(SkellPresetNativeFlangusTest PRIVATE Source/chain)
+target_link_libraries(SkellPresetNativeFlangusTest PRIVATE SkellNativeFlangus)
+add_test(NAME SkellPresetNativeFlangusTest COMMAND SkellPresetNativeFlangusTest)
