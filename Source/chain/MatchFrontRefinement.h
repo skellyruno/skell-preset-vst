@@ -69,7 +69,7 @@ inline FrontResult refineFront(const Audio& a,const Recipe& anchor,const Audio* 
     o.trainBefore=o.trainAfter=get(anchor,tr,dt,rt);o.holdBefore=o.holdAfter=get(anchor,ho,dh,rh);o.wideBefore=o.wideAfter=get(anchor,wi,dw,rw);
     if(o.trainBefore.total>=1.e5f||o.holdBefore.total>=1.e5f||o.wideBefore.total>=1.e5f||stop())return o;
     const auto anchorTrainProfile=measure(a,tr,&anchor,cancel,false);
-    PrefixCache cache;std::vector<std::array<float,62>> keys;keys.reserve(frontRefinementBudget);
+    PrefixCache cache;std::vector<std::array<float,67>> keys;keys.reserve(frontRefinementBudget);
     auto guard=[&](const FrontErrors& x,const FrontErrors& base){return x.total<1.e5f&&x.broad<=base.broad+.10f&&x.space<=base.space+.045f&&x.tone<=base.tone+.05f&&x.dynamics<=base.dynamics+.12f;};
     auto offer=[&](Recipe c){if(stop()||o.tested>=frontRefinementBudget)return;if(!paired)c.delay.wet=0;
         if(toneOnly){ // Level match the incumbent on training only, so added gain cannot masquerade as presence.

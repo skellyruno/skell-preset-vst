@@ -3,6 +3,7 @@
 #include "MatchFrontRefinement.h"
 #include "MatchDistributionMix.h"
 #include "MatchPolish.h"
+#include "MatchLevelMeter.h"
 #include <string>
 #include <cctype>
 namespace skellpreset::liveMatch {
@@ -307,9 +308,11 @@ inline Optimization optimizeAutoMix(const Audio& a,const Profile& dry,MixStyle s
 // Worker-only full-take gate. Accumulate wet and dry energy on the SAME
 // active dry windows, and estimate intersample peaks in the same pass.
 // Output trim is the final linear stage, so a second DSP render is unnecessary.
-inline bool validateAutoMixFullTake(const Audio& audio,Recipe& recipe,const MixIntent& intent,const std::atomic<bool>* cancel=nullptr){
+struct AutoMixLevelEvidence {double dry=-100.,wet=-100.,target=-100.,peak=0.;};
+inline bool validateAutoMixFullTake(const Audio& audio,Recipe& recipe,const MixIntent& intent,const std::atomic<bool>* cancel=nullptr,AutoMixLevelEvidence* level=nullptr){
     if(!validMatchAudio(audio,cancel))return false;
     NativeCandidate chain(audio.rate,recipe);
+    MatchLevelMeter dryMeter(audio.rate),wetMeter(audio.rate);
     const size_t window=std::max<size_t>(1,(size_t)std::round(audio.rate*.020));
     double dryEnergy=0.,wetEnergy=0.,dryWindow=0.,wetWindow=0.,peak=0.;size_t n=0,active=0;
     std::array<std::array<double,4>,2> history{};
@@ -323,6 +326,7 @@ inline bool validateAutoMixFullTake(const Audio& audio,Recipe& recipe,const MixI
             for(double t:{.25,.5,.75}){const double y=h[0]*(-t*(t-1)*(t-2)/6)+h[1]*((t+1)*(t-1)*(t-2)/2)-h[2]*((t+1)*t*(t-2)/2)+h[3]*((t+1)*t*(t-1)/6);peak=std::max(peak,std::abs(y));}
         }
         if(!real)continue;
+        if(level){dryMeter.push(l,r);wetMeter.push(v[0],v[1]);}
         dryWindow+=.5*((double)l*l+(double)r*r);wetWindow+=.5*((double)v[0]*v[0]+(double)v[1]*v[1]);
         if(++n==window||i+1==audio.frames()){
             if(dryWindow/n>=1.e-5){dryEnergy+=dryWindow;wetEnergy+=wetWindow;active+=n;}
@@ -333,12 +337,51 @@ inline bool validateAutoMixFullTake(const Audio& audio,Recipe& recipe,const MixI
     const double dryDb=10.*std::log10(dryEnergy/active),wetDb=10.*std::log10(wetEnergy/active);
     const double target=std::max(dryDb-.5,std::min(-16.,dryDb+6.));
     const double peakGain=20.*std::log10(.839/peak); // margin for .001-dB serialization
-    const double correction=std::min(peakGain,intent.level>=0.f?std::max(0.,target-wetDb):0.);
+    double wanted=intent.level>=0.f?std::max(0.,target-wetDb):0.;
+    if(level){
+        level->dry=dryMeter.lufs();level->wet=wetMeter.lufs();
+        // Use the Skelliere main-vocal loudness envelope as an aspirational
+        // ceiling, not a normalization mandate. Never sacrifice headroom or
+        // artificially amplify an unusually quiet recording by >8 LU.
+        level->target=std::max(level->dry-.5,std::min(-12.,level->dry+8.));
+        if(intent.level>=0.f&&level->dry>-60.&&level->wet>-60.)wanted=std::max(wanted,level->target-level->wet);
+    }
+    if(recipe.leveler.wet>0.f)wanted=0.; // do not undo the final stage ceiling
+    const double correction=std::min(peakGain,wanted);
     const float output=rackOutputDb((float)std::clamp((double)recipe.output+correction,-12.,12.));
     const double actualGain=output-rackOutputDb(recipe.output);
     if(peak*std::pow(10.,actualGain/20.)>.84|| (intent.level>=0.f&&wetDb+actualGain<dryDb-1.))return false;
     if(cancel&&cancel->load(std::memory_order_relaxed))return false;
-    recipe.output=output;return true;
+    recipe.output=output;
+    if(level){level->wet=wetMeter.lufs(actualGain);level->peak=peak*std::pow(10.,actualGain/20.);}
+    return true;
+}
+// Default recording only: a bounded gain / compressor timing sweep on the
+// actual take, analogous to Skelliere's measured main vocal drive calibration.
+// Use Skelliere stereo-linked zero-latency peak control, appended only
+// to newly generated default Match chains. Holdout may veto changes.
+inline void calibrateMatchRecordingLevel(const Audio& full,const Audio& clip,Optimization& o,const MixIntent& intent,const std::atomic<bool>* cancel){
+    if(!o.valid|| (cancel&&cancel->load()))return;
+    Recipe base=o.recipe;AutoMixLevelEvidence best;
+    if(!validateAutoMixFullTake(full,base,intent,cancel,&best))return;
+    o.recipe=base;
+    if(best.wet>=best.target-.75||best.dry<-40.)return;
+    const auto train=selectReferenceSegment(clip,0,clip.frames()/2),hold=selectReferenceSegment(clip,clip.frames()/2,clip.frames());
+    const auto dryT=measure(clip,train,nullptr,cancel,true),dryH=measure(clip,hold,nullptr,cancel,true);
+    const auto baseT=measure(clip,train,&base,cancel,true),baseH=measure(clip,hold,&base,cancel,true);
+    if(!usableSegment(baseT)||!usableSegment(baseH))return;
+    const auto safe=[](const Profile& p,const Profile& d,const Profile& b){return autoMixSafe(p,d)&&bandError(p,b)<=1.0f&&p.activeContrast>=b.activeContrast-2.f&&p.crest>=b.crest-3.f&&p.rmsDb>=b.rmsDb-.25f;};
+    for(float extra:{2.f,4.f,6.f}){
+        if(cancel&&cancel->load())return;
+        Recipe r=base;r.output=0.f;r.leveler.wet=1.f;r.leveler.p=dsp::RecordingLeveler::controls(base.output+extra,-2.f,65.f);
+        AutoMixLevelEvidence trial;++o.tested;++o.renderedCandidates;
+        if(!validateAutoMixFullTake(full,r,intent,cancel,&trial)||trial.wet<best.wet+.4||trial.wet>trial.target+1.5)continue;
+        const auto t=measure(clip,train,&r,cancel,true),h=measure(clip,hold,&r,cancel,true);
+        if(!safe(t,dryT,baseT)||!safe(h,dryH,baseH))continue;
+        if(cancel&&cancel->load())return;
+        o.recipe=r;best=trial;++o.accepted;
+        if(best.wet>=best.target-.75)break;
+    }
 }
 // Default fast mix: never apply an unverified result. A single conservative
 // dynamics fallback is derived from the training phrase, not selected by
@@ -348,7 +391,11 @@ inline Optimization optimizeAutoMixReady(const Audio& full,const Audio& clip,con
     const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,const MixIntent& intent={},
     const Profile* beat=nullptr,const Recipe* previous=nullptr,bool deep=false){
     auto o=optimizeAutoMix(clip,measured,style,cancel,progress,intent,beat,previous,deep);
-    if(o.valid&&validateAutoMixFullTake(full,o.recipe,intent,cancel))return o;
+    const bool defaultRecording=!deep&&!previous&&!beat&&style==MixStyle::Balanced&&intent.aggression==0&&intent.brightness==0&&intent.space==0&&intent.width==0&&intent.level==0&&!intent.clarity;
+    if(o.valid&&validateAutoMixFullTake(full,o.recipe,intent,cancel)){
+        if(defaultRecording)calibrateMatchRecordingLevel(full,clip,o,intent,cancel);
+        return o;
+    }
     o.valid=false;
     if(deep||previous||beat||style!=MixStyle::Balanced||intent.aggression!=0||intent.brightness!=0||intent.space!=0||intent.width!=0||intent.level!=0||intent.clarity||(cancel&&cancel->load()))return o;
     const auto train=selectReferenceSegment(clip,0,clip.frames()/2),hold=selectReferenceSegment(clip,clip.frames()/2,clip.frames());
@@ -362,6 +409,7 @@ inline Optimization optimizeAutoMixReady(const Audio& full,const Audio& clip,con
     const auto safe=[](const Profile& p,const Profile& d){return autoMixSafe(p,d)&&bandError(p,d)<=2.5f&&p.rmsDb>=d.rmsDb-1.f&&p.crest<=d.crest+.25f;};
     if(!safe(p1,d1)||!safe(p2,d2)||d1.crest-p1.crest<0.f||d2.crest-p2.crest<.5f||(cancel&&cancel->load()))return o;
     o.recipe=r;o.valid=true;++o.accepted;o.focusMode=7;o.focusBefore=d2.crest;o.focusAfter=p2.crest;
+    calibrateMatchRecordingLevel(full,clip,o,intent,cancel);
     return o;
 }
 

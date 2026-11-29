@@ -66,7 +66,7 @@ inline DistributionResult refineDistributionMix(const Audio& a,const Recipe& anc
     PrefixCache cache;auto get=[&](const Recipe& r,Segment s,const DistributionStats& d,const DistributionStats& target,PrefixCache* c=nullptr){return distributionError(distributionStats(a,s,&r,cancel,c),d,ref?&target:nullptr);};
     o.trainBefore=o.trainAfter=get(anchor,tr,dt,rt,&cache);o.holdBefore=o.holdAfter=get(anchor,ho,dh,rh);o.phraseBefore=o.phraseAfter=get(anchor,ph,dp,rh);
     if(stop()||o.trainBefore.total>=1.e5f||o.holdBefore.total>=1.e5f||o.phraseBefore.total>=1.e5f)return o;
-    std::vector<std::array<float,62>> keys;keys.reserve(distributionBudget);
+    std::vector<std::array<float,67>> keys;keys.reserve(distributionBudget);
     auto guard=[](const DistributionError& x,const DistributionError& base){return x.total<1.e5f&&x.tone<=base.tone+.10f&&x.density<=base.density+.14f&&x.space<=base.space+.055f&&x.broad<=base.broad+.18f;};
     auto offer=[&](Recipe c){if(stop()||o.tested>=distributionBudget)return;c.delay.wet=0;const auto k=trialKey(c);++o.tested;if(progress)progress->store(offset+o.tested,std::memory_order_relaxed);if(std::find(keys.begin(),keys.end(),k)!=keys.end()){++o.cacheHits;return;}keys.push_back(k);const auto e=get(c,tr,dt,rt,&cache);if(guard(e,o.trainBefore)&&e.total+.009f<o.trainAfter.total){o.trainAfter=e;o.recipe=c;}};
     // Joint density/gain moves prevent the old coordinate search getting stuck

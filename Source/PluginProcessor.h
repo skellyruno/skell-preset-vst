@@ -15,6 +15,7 @@
 #include "chain/VocalEffects.h"
 #include "chain/ModulationFX.h"
 #include "chain/NativeFlangus.h"
+#include "chain/RecordingLeveler.h"
 #include "chain/StudioChorusDSP.h"
 #include "chain/StudioNativeDSP.h"
 #include "chain/StudioDelayBank.h"
@@ -42,7 +43,7 @@
 
 class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorValueTreeState::Listener {
 public:
-    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, NumberOfModules };
+    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NumberOfModules };
     static constexpr int slotCount=16;
     juce::String moduleDisplayName(int type) const;
     static bool supportsWetSidechain(int type) noexcept {
@@ -235,6 +236,7 @@ private:
         skellpreset::studio::FastDist studioDist;
         skellpreset::dsp::VocalFlanger flanger;
         skellpreset::dsp::NativeFlangus nativeFlangus;
+        skellpreset::dsp::RecordingLeveler leveler;
         skellpreset::dsp::VocalRingMod ring;
         skellcore::adlibfx::Processor adlibFx;
         skellpreset::dsp::VocalRider rider;
@@ -313,6 +315,7 @@ private:
         std::atomic<float>* extension12=nullptr;
         std::atomic<float>* extension13=nullptr;
         std::atomic<float>* extension14=nullptr;
+        std::atomic<float>* extension15=nullptr;
         std::atomic<float>* on=nullptr;
         std::atomic<float>* wet=nullptr;
         std::atomic<float>* eqLowCut=nullptr,*eqHighCut=nullptr;

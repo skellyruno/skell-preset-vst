@@ -28,7 +28,7 @@ inline CharacterRefinement refineReferenceCharacter(const Audio& a,const Audio& 
     const auto target=characterEvidence(b,bt,nullptr,cancel),heldTarget=characterEvidence(b,bh,nullptr,cancel);
     const auto h=selectReferenceSegment(a,a.frames()/2,a.frames());const auto hp=measure(a,h,nullptr,cancel,true);
     if(!usableSegment(dr)||!usableSegment(dh)||!usableSegment(hp)||stopped())return o;
-    PrefixCache cache;std::vector<std::array<float,62>> tried;tried.reserve(characterBudget);
+    PrefixCache cache;std::vector<std::array<float,67>> tried;tried.reserve(characterBudget);
     auto eval=[&](const Recipe& c){if(stopped()||o.tested>=characterBudget)return 1.e6f;++o.tested;if(progress)progress->store(offset+o.tested,std::memory_order_relaxed);const auto key=trialKey(c);if(std::find(tried.begin(),tried.end(),key)!=tried.end()){++o.cacheHits;return 1.e6f;}tried.push_back(key);return characterLoss(characterEvidence(a,train,&c,cancel,&cache),target,dr);};
     o.trainBefore=o.trainAfter=eval(anchor);
     if(o.trainBefore>=1.e5f)return o;

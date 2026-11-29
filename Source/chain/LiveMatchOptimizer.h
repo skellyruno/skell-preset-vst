@@ -12,6 +12,7 @@
 #include "VocalEffects.h"
 #include <optional>
 #include "MatchPolishDSP.h"
+#include "RecordingLeveler.h"
 
 namespace skellpreset::liveMatch {
 // Shared normalized control mapping: the scorer and rack writer use the
@@ -55,7 +56,7 @@ inline std::array<float,5> compControls(const Recipe& r) noexcept {
 class NativeCandidate {
 public:
     NativeCandidate(double rate,const Recipe& requested,size_t startFrame=0):recipe(requested) {
-        for(auto* e:{&recipe.mod,&recipe.delay,&recipe.room,&recipe.rider,&recipe.harshness,&recipe.saturation,&recipe.doubler,&recipe.width})*e=rackEffect(*e);
+        for(auto* e:{&recipe.mod,&recipe.delay,&recipe.room,&recipe.rider,&recipe.harshness,&recipe.saturation,&recipe.doubler,&recipe.width,&recipe.leveler})*e=rackEffect(*e);
         for(auto& p:recipe.deessControls)p=rackValue(p);
         // A selected Polish slot that rounds to zero must not turn into a
         // different legacy de-esser merely because of parameter snapping.
@@ -79,6 +80,7 @@ public:
         if(r.saturation.wet>0.f){satDrive=dsp::dbToGain(r.saturation.p[0]*24.f);satBlend=.5f+r.saturation.p[1];satDenom=std::max(.5f,satDrive*.6f);}
         if(r.doubler.wet>0.f){doubler.prepare(rate);doubler.reset();}
         if(r.width.wet>0.f){const auto& controls=r.width.p;width.prepare(rate);width.set(2.f*controls[0],60.f+340.f*controls[1],2.f*controls[2]-1.f,controls[3]);}
+        if(r.leveler.wet>0.f){leveler.prepare(rate);leveler.set(r.leveler.p);}
         out=dsp::dbToGain(rackOutputDb(r.output));
     }
     std::array<float,2> processCore(float l,float r) noexcept {
@@ -101,12 +103,13 @@ public:
         if(!recipe.delayBeforeMod&&recipe.delay.wet>0.f)mix(delay.process(v[0],v[1]),recipe.delay.wet);
         if(recipe.room.wet>0.f)mix(room.process(v[0],v[1]),recipe.room.wet);
         if(recipe.width.wet>0.f)mix(width.process(v[0],v[1]),recipe.width.wet);
+        if(recipe.leveler.wet>0.f)mix(leveler.process(v[0],v[1]),recipe.leveler.wet);
         return {v[0]*out,v[1]*out};
     }
     std::array<float,2> process(float l,float r) noexcept {return processTail(processCore(l,r));}
 private:
     studio::Chorus chorus;dsp::VocalFlanger flanger;dsp::Delay delay;dsp::VoxRackRoom room;
-    dsp::AdlibDoubler doubler;dsp::VocalWidth width;
+    dsp::AdlibDoubler doubler;dsp::VocalWidth width;dsp::RecordingLeveler leveler;
     dsp::VocalRider rider;dsp::DynamicHarshness harshness;float satDrive=1.f,satBlend=1.f,satDenom=1.f;
     Recipe recipe;studio::ParametricEQ eq;dsp::Gate gate;dsp::Compressor comp;dsp::SplitDeEsser deess;PolishDSP selective;float out=1.f;
 };
@@ -277,12 +280,12 @@ struct Optimization {
 inline constexpr int plainBudget=25,baseReferenceBudget=132,stereoReferenceBudget=168,echoReferenceBudget=180,bandReferenceBudget=198,motionReferenceBudget=206,orderReferenceBudget=209,referenceBudget=221;
 // Explicit values, not object bytes (padding and inactive state are not hashes).
 // Reference-mode output is recalibrated, so callers zero it before keying.
-inline std::array<float,62> trialKey(const Recipe& r) noexcept {
-    std::array<float,62> k{};size_t i=0;
+inline std::array<float,67> trialKey(const Recipe& r) noexcept {
+    std::array<float,67> k{};size_t i=0;
     for(float v:{r.low,r.high,r.threshold,r.ratio,r.makeup,float(r.deess),r.selectiveDeess,r.output,float(r.modulation),r.attackMs,r.releaseMs,r.highpassHz,float(r.delayBeforeMod),r.bodyDb,r.presenceDb})k[i++]=v;
     for(float v:r.contourDb)k[i++]=v;
     for(float v:r.deessControls)k[i++]=v;
-    for(const auto* e:{&r.mod,&r.delay,&r.room,&r.rider,&r.harshness,&r.saturation,&r.doubler,&r.width}){k[i++]=e->wet;for(float v:e->p)k[i++]=v;}
+    for(const auto* e:{&r.mod,&r.delay,&r.room,&r.rider,&r.harshness,&r.saturation,&r.doubler,&r.width,&r.leveler}){k[i++]=e->wet;for(float v:e->p)k[i++]=v;}
     return k;
 }
 // Final safety veto across ALL input samples, not just active analysis windows.
@@ -319,12 +322,12 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
     o.recipe=fit(dry,ref);
     std::vector<float> rendered;
     PrefixCache prefix;
-    struct Trial {std::array<float,62> key;float score,output;};
+    struct Trial {std::array<float,67> key;float score,output;};
     std::vector<Trial> trials;bool cacheActive=rt&&reuseIdentical;
     if(cacheActive)trials.reserve(baseReferenceBudget);
     auto evaluate=[&](Recipe& r){++o.tested;if(progress)progress->store(o.tested,std::memory_order_relaxed);
         if(cancel&&cancel->load(std::memory_order_relaxed))return 1.e6f;
-        std::array<float,62> key{};
+        std::array<float,67> key{};
         if(cacheActive){r.output=0;key=trialKey(r);for(const auto& trial:trials)if(trial.key==key){r.output=trial.output;++o.cacheHits;return trial.score;}}
         ++o.renderedCandidates;
         // Calibration needs only level, activity and peak. The detailed pass

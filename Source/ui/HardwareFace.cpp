@@ -59,6 +59,9 @@ void SlotEditor::paintHardware(juce::Graphics& g,int type) {
     if(limiter(type)) {
         meter(g,{754.f,177.f,106.f,310.f},level,"OUTPUT",output,true);
         meter(g,{61.f,471.f,639.f,43.f},reduction/24.f,"REDUCTION",gr);
+    } else if(type==48) {
+        meter(g,{60.f,471.f,385.f,43.f},level,"OUTPUT",output);
+        meter(g,{461.f,471.f,385.f,43.f},reduction/24.f,"REDUCTION",gr);
     } else if(dynamics(type)) {
         // Wide reduction meter above the two timing controls. Atomic telemetry
         // comes from this slot's actual envelope, never a transfer-curve proxy.

@@ -131,3 +131,21 @@ def prepare_artwork(root, catalog, cache=None, *, offline=False, required=False)
     if len(rows)>128 or sum(len(x['payload']) for x in rows)>6*1024*1024:
         raise ValueError('artist artwork bank size limit')
     return rows
+
+
+def prepare_embedded_artwork(root, bank, cache=None, *, offline=False):
+    """Build-only curated covers for artist identities actually in the catalog.
+
+    Unknown artists keep their neutral motif. Missing curated assets fail the
+    preview packaging job rather than silently shipping a partially filled bank.
+    """
+    sources = json.loads(Path(__file__).with_name('artist_artwork_sources.json').read_text(encoding='utf-8'))['artists']
+    artists = {}
+    for row in bank['entries']:
+        aid, name = row['artistId'], row['artist']
+        if aid not in sources:
+            continue
+        if aid in artists and artists[aid]['name'] != name:
+            raise ValueError('conflicting artist label: '+aid)
+        artists[aid] = {'name': name}
+    return prepare_artwork(root, {'artists': artists}, cache, offline=offline, required=True)

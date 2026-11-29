@@ -42,7 +42,7 @@ inline MixRefinement refineReferenceMix(const Audio& a,const Audio& b,const Reci
     const auto score=[&](const Profile& p,const Profile& target,const Profile& dry){if(!paired)return transferLoss(p,target,dry);auto t=targetFor(dry,&target);t.level=target.rmsDb;return referenceLoss(p,t,&target);};
     const auto stopped=[&]{return cancel&&cancel->load(std::memory_order_relaxed);};
     PrefixCache cache,wideCache; std::vector<float> pcm;
-    struct Trial {std::array<float,62> key;bool calibrated;float score,output;};
+    struct Trial {std::array<float,67> key;bool calibrated;float score,output;};
     std::vector<Trial> trials;trials.reserve(mixRefinementBudget);
     auto training=[&](Recipe& c,bool calibrate){
         if(stopped())return 1.e6f;

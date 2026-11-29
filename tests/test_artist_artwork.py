@@ -76,6 +76,19 @@ class ArtistArtwork(unittest.TestCase):
             self.assertTrue(a.allowed(entry["url"]))
             self.assertTrue(entry["profile"].startswith("https://open.spotify.com/artist/"))
         self.assertEqual(len(sources["skellyruno"]), 2)
+    def test_embedded_catalog_includes_all_curated_artists(self):
+        import json
+        bank = json.loads((Path(__file__).resolve().parents[1]/'catalog/artist-bank.json').read_text(encoding='utf-8'))
+        normalized = a.normalize(fixture_image())
+        with patch.object(a, 'fetch', return_value=normalized):
+            rows = a.prepare_embedded_artwork(self.root, bank, self.cache)
+        self.assertEqual({row['artistId'] for row in rows}, {'skellyruno','luh_pray','adynify','young_thug','babystaydown'})
+        with patch.object(a, 'fetch', side_effect=AssertionError('network in offline mode')):
+            self.assertEqual(rows, a.prepare_embedded_artwork(self.root, bank, self.cache, offline=True))
+        self.assertEqual(a.prepare_embedded_artwork(self.root, {'entries':[{'artistId':'other','artist':'Other'}]}, self.cache, offline=True), [])
+        with self.assertRaises(ValueError):
+            a.prepare_embedded_artwork(self.root, {'entries': [{'artistId':'adynify','artist':'Adynify'},{'artistId':'adynify','artist':'Wrong'}]}, self.cache, offline=True)
+
     def test_fallback_source(self):
         normalized = a.normalize(fixture_image())
         with patch.object(a, 'fetch', side_effect=[OSError('first source unavailable'), normalized]) as fetch:

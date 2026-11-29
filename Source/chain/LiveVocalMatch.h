@@ -111,6 +111,7 @@ struct Recipe {float low=0,high=0,threshold=-24,ratio=2,makeup=0;bool deess=fals
     std::array<float,4> deessControls{{.35f,.65f,.15f,.3f}};
     // Optional selective stage uses the existing Match Polish slot, never changes legacy DeEsser.
     float selectiveDeess=0.f;
+    EffectChoice leveler; // opt-in final recording stage
 };
 struct Audio {double rate=48000.;std::vector<float> stereo;size_t frames() const noexcept {return stereo.size()/2;}};
 inline bool comparable(const Profile& dry,const Profile& ref) noexcept {

@@ -18,7 +18,7 @@
 using skellpreset::registry::effects;
 using skellpreset::visual::LiveAudioScope;
 int main(){
-    static_assert(skellpreset::registry::count()==48);
+    static_assert(skellpreset::registry::count()==49);
     for(int id=0;id<skellpreset::registry::count();++id){
         const auto& effect=skellpreset::registry::at(id);
         SKELL_REQUIRE(effect.id==id);

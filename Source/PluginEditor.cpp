@@ -2226,7 +2226,7 @@ private:
         if(!matchPanel.isVisible())return;
         if(matchOptimization){
             if(matchOptimization->done.load(std::memory_order_acquire)){auto job=std::move(matchOptimization);if(!job->cancel.load(std::memory_order_relaxed))applyOptimizedMatch(*job);}
-            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Checking "+juce::String(n)+" candidates against your vocal.",std::min(.95f,n/(float)(matchOptimization->polish?18:matchOptimization->reference?skellpreset::liveMatch::referenceBudget+skellpreset::liveMatch::mixRefinementBudget:(matchOptimization->refinement?skellpreset::liveMatch::autoMixBudget:skellpreset::liveMatch::autoMixCoreBudget+3))),0.f,true);}
+            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Checking "+juce::String(n)+" candidates against your vocal.",std::min(.95f,n/(float)(matchOptimization->polish?18:matchOptimization->reference?skellpreset::liveMatch::referenceBudget+skellpreset::liveMatch::mixRefinementBudget:(matchOptimization->refinement?skellpreset::liveMatch::autoMixBudget:skellpreset::liveMatch::autoMixCoreBudget+4))),0.f,true);}
             return;
         }
         if(matchFile&&matchFile->done.load(std::memory_order_acquire)){auto completed=std::move(matchFile);if(!completed->cancel.load(std::memory_order_relaxed)){

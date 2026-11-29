@@ -21,7 +21,7 @@ inline PairedLeadResult refinePairedLead(const Audio& a,const Audio& b,const Rec
     const auto d=measure(a,tr,nullptr,cancel,true),dh=measure(a,ho,nullptr,cancel,true),dw=measure(a,wide,nullptr,cancel,true);
     const auto r=measure(b,tr,nullptr,cancel,true),rh=measure(b,ho,nullptr,cancel,true),rw=measure(b,wide,nullptr,cancel,true);
     auto t=targetFor(d,&r),th=targetFor(dh,&rh),tw=targetFor(dw,&rw);t.level=r.rmsDb;th.level=rh.rmsDb;tw.level=rw.rmsDb;
-    std::vector<float> rendered;PrefixCache cache;std::vector<std::array<float,62>> keys;
+    std::vector<float> rendered;PrefixCache cache;std::vector<std::array<float,67>> keys;
     auto loss=[&](const Recipe& c,Segment s,const Target& target,const Profile& ref,PrefixCache* pc,float* env){const auto p=measure(a,s,&c,cancel,true,&rendered,pc);const float e=pairedEnvelopeError(rendered,b.stereo.data()+2*s.begin,s.end-s.begin,a.rate);if(env)*env=e;return referenceLoss(p,target,&ref)+.65f*e;};
     o.trainBefore=o.trainAfter=loss(anchor,tr,t,r,nullptr,nullptr);o.holdBefore=o.holdAfter=loss(anchor,ho,th,rh,nullptr,&o.envelopeBefore);o.envelopeAfter=o.envelopeBefore;
     const float oldWide=loss(anchor,wide,tw,rw,nullptr,nullptr);

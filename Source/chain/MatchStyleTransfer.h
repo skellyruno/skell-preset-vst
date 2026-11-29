@@ -31,7 +31,7 @@ inline Optimization optimizeStyleTransfer(const Audio& a,const Audio& b,const st
     if(!usableSegment(d1)||!usableSegment(d2)||!usableSegment(r1)||!usableSegment(r2)||stopped())return o;
     o.dryScore=transferLoss(d1,r1,d1);o.dryHoldout=transferLoss(d2,r2,d2);
     PrefixCache prefix;std::vector<float> pcm;
-    struct Entry {std::array<float,62> key;float score,output;};std::vector<Entry> cache;cache.reserve(transferBudget);
+    struct Entry {std::array<float,67> key;float score,output;};std::vector<Entry> cache;cache.reserve(transferBudget);
     auto evaluate=[&](Recipe& c){
         if(stopped()||o.tested>=transferBudget)return 1.e6f;
         ++o.tested;if(progress)progress->store(o.tested,std::memory_order_relaxed);

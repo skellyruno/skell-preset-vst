@@ -349,7 +349,7 @@ int main(int argc, char** argv) {
         options.scenes.push_back({"obsidian-factory-noise-70",818,482,0,1,false});
         // Dedicated verified captures for every native effect visualization.
         // No mock UI: each scene switches the actual rack module/editor.
-        const std::array<std::pair<const char*,int>,46> effectScenes {{
+        const std::array<std::pair<const char*,int>,47> effectScenes {{
             {"empty",SkellPresetAudioProcessor::Empty},
             {"eq",SkellPresetAudioProcessor::EQ},
             {"studio-eq",SkellPresetAudioProcessor::StudioEQFX},
@@ -395,7 +395,8 @@ int main(int argc, char** argv) {
             {"skelldizer",SkellPresetAudioProcessor::SkelldizerFX},
             {"phase-rotation",SkellPresetAudioProcessor::PhaseRotationFX},
             {"match-polish",SkellPresetAudioProcessor::MatchPolishFX},
-            {"native-flangus",SkellPresetAudioProcessor::NativeFlangusFX}
+            {"native-flangus",SkellPresetAudioProcessor::NativeFlangusFX},
+            {"recording-leveler",SkellPresetAudioProcessor::LevelerFX}
         }};
         for(const auto& effect:effectScenes) {
             options.scenes.push_back({juce::String("obsidian-effect-")+effect.first+"-70",818,482,0,1,false});
@@ -927,6 +928,16 @@ int main(int argc, char** argv) {
             for(int i=0;i<48000*6;++i){const float x=.12f*std::sin(6.283185307179586*220.*i/48000.);analyzer.push(&x,&x,1);}profile=analyzer.result();
             processor.clearRackToEmpty();skellpreset::liveMatch::Recipe recipe;recipe.selectiveDeess=.6f;
             if(processor.applyLiveMatch(profile,nullptr,&recipe).failed()||processor.slotType(2)!=SkellPresetAudioProcessor::MatchPolishFX||std::abs(processor.getSlotParam(2,3)-.6f)>.001f){std::fprintf(stderr,"Auto Mix selective rack mapping failed\n");++failures;}
+            processor.clearRackToEmpty();juce::MemoryBlock oldEmpty;processor.getStateInformation(oldEmpty);
+            recipe.leveler.wet=1.f;recipe.leveler.p=skellpreset::dsp::RecordingLeveler::controls(6.f,-2.f,65.f);
+            if(processor.applyLiveMatch(profile,nullptr,&recipe).failed()||processor.slotType(3)!=SkellPresetAudioProcessor::LevelerFX||processor.getLatencySamples()!=0){std::fprintf(stderr,"Recording Leveler rack mapping failed\n");++failures;}
+            juce::MemoryBlock levelState;processor.getStateInformation(levelState);processor.clearRackToEmpty();processor.setStateInformation(levelState.getData(),(int)levelState.getSize());
+            if(processor.slotType(3)!=SkellPresetAudioProcessor::LevelerFX){std::fprintf(stderr,"Recording Leveler state recall failed\n");++failures;}
+            if(auto legacy=juce::AudioProcessor::getXmlFromBinary(oldEmpty.getData(),(int)oldEmpty.getSize())){
+                for(int i=legacy->getNumChildElements()-1;i>=0;--i){auto* child=legacy->getChildElement(i);if(child->getStringAttribute("id").endsWith("_fxExt15"))legacy->removeChildElement(child,true);}
+                juce::MemoryBlock bytes;juce::AudioProcessor::copyXmlToBinary(*legacy,bytes);processor.setStateInformation(bytes.getData(),(int)bytes.getSize());
+                if(processor.slotType(3)!=SkellPresetAudioProcessor::Empty){std::fprintf(stderr,"Legacy state retained Leveler\n");++failures;}
+            }else ++failures;
             processor.clearRackToEmpty();processor.applyMatchPolish(settings);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
             if(!shot("polish-effect-100.png",1168,688)||!shot("polish-effect-70.png",818,482))++failures;
         }

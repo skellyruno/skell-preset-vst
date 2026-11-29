@@ -92,7 +92,7 @@ inline LeadResult refineLeadMix(const Audio& a,const Recipe& incumbent,const Aud
     o.trainBefore=o.trainAfter=score(anchorTrain,dr,rt);o.holdBefore=o.holdAfter=score(anchorHold,dh,rh);o.wideBefore=o.wideAfter=score(anchorWide,dw,rh);
     o.spaceBefore=o.spaceAfter=anchorHold.space.side;o.centerBefore=o.centerAfter=anchorHold.space.centerError;
     if(o.trainBefore>=1.e5f||o.holdBefore>=1.e5f||o.wideBefore>=1.e5f||stop())return o;
-    PrefixCache cache;std::vector<std::array<float,62>> keys;keys.reserve(leadRefinementBudget);
+    PrefixCache cache;std::vector<std::array<float,67>> keys;keys.reserve(leadRefinementBudget);
     auto offer=[&](Recipe r){if(stop()||o.tested>=leadRefinementBudget)return;r.delay.wet=0.f;if(centerOnly)r=leadCore(r);const auto key=trialKey(r);++o.tested;if(progress)progress->store(offset+o.tested,std::memory_order_relaxed);if(std::find(keys.begin(),keys.end(),key)!=keys.end()){++o.cacheHits;return;}keys.push_back(key);
         const auto p=leadStats(a,tr,&r,cancel,&cache);const float v=score(p,dr,rt);if(v+.008f<o.trainAfter){o.recipe=r;o.trainAfter=v;}};
     // Stage 1: direct-centered alternatives and small wet returns, then tone.
@@ -131,7 +131,7 @@ inline LeadResult refineLeadSpace(const Audio& a,const Audio& b,const Recipe& in
     };
     o.trainBefore=o.trainAfter=loss(prior,prior,ref,d);o.holdBefore=o.holdAfter=loss(ph,ph,heldRef,dh);o.wideBefore=o.wideAfter=loss(pw,pw,heldRef,dw);o.spaceBefore=o.spaceAfter=ph.space.side;o.centerBefore=o.centerAfter=ph.space.centerError;
     if(o.trainBefore>=1.e5f||o.holdBefore>=1.e5f||o.wideBefore>=1.e5f||stop())return o;
-    PrefixCache cache;std::vector<std::array<float,62>> keys;
+    PrefixCache cache;std::vector<std::array<float,67>> keys;
     auto offer=[&](Recipe c){if(stop()||o.tested>=48)return;c.delay.wet=0;const auto key=trialKey(c);++o.tested;if(progress)progress->store(offset+o.tested,std::memory_order_relaxed);if(std::find(keys.begin(),keys.end(),key)!=keys.end()){++o.cacheHits;return;}keys.push_back(key);
         // Match only the incumbent's training level; never the reference's
         // peak or later phrase. An increased level cannot win by itself.

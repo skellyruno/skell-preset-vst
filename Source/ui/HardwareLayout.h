@@ -12,6 +12,7 @@ inline bool dynamics(int type) noexcept {
 }
 inline bool space(int type) noexcept {return type==6 || type==7 || type==9 || type==18 || type==24 || type==38;}
 inline juce::Rectangle<int> control(int type,int index) noexcept {
+    if(type==48)return {70+index*258,203,220,246};
     if(limiter(type))return {42+index*222,203,202,246};
     // Saturator: two large dials flanking a real transfer-curve screen.
     if(saturator(type))return {230+index*260,368,182,135};
@@ -51,7 +52,7 @@ inline juce::Rectangle<int> control(int type,int index) noexcept {
     return {36+(index%2)*654,164+(index/2)*177,180,172};
 }
 inline bool visible(int type,int index) noexcept {
-    return type!=0 && type!=12 && !(limiter(type) && index==3) &&
+    return type!=0 && type!=12 && !((limiter(type)||type==48) && index==3) &&
         // Classic faces retain their historical parameters for preset and host
         // compatibility, but do not expose controls that the DSP does not read.
         !(type==5 && index>1) && !(type==6 && index>1) &&
