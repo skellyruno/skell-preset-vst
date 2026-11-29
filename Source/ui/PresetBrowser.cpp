@@ -63,7 +63,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     addAndMakeVisible(thumbnailView);addAndMakeVisible(listView);
     for(auto* button:{&showcaseView,&showcasePrevious,&showcaseNext,&showcaseLoad,&showcaseFavorite,&closeBrowser})addAndMakeVisible(*button);
     closeBrowser.setTooltip("Close preset browser");closeBrowser.onClick=[this]{setVisible(false);if(onClose)onClose();};
-    showcaseView.setTooltip("Browse artwork, then explicitly load a sound or open a collection");
+    showcaseView.setTooltip("Click artwork to load a preset or open a collection");
     showcaseView.onClick=[this]{setShowcase(true);};
     showcasePrevious.onClick=[this]{moveShowcase(-1);};showcaseNext.onClick=[this]{moveShowcase(1);};
     showcaseLoad.onClick=[this]{activateShowcase();};
@@ -187,7 +187,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     genreButton.setTooltip("Add this genre to the selected preset. Multiple tags are allowed. Choose Uncategorized to clear all genre assignments.");
     addCategoryButton.setTooltip("Add a new category to the user library; no audio or preset ZIP changes.");
     genreButton.setEnabled(false);
-    requestLibraryScan();
+    // Initial scan on first browser opening.
     loadFavorites();
     loadArtists();
     loadCustomCategories();
@@ -598,7 +598,7 @@ void PresetBrowser::focusCard(int index){
     keyboardCard=juce::jlimit(0,count-1,index);
     if(keyboardCard<scroll)scroll=keyboardCard;
     if(keyboardCard>=scroll+pageCapacity())scroll=keyboardCard-pageCapacity()+1;
-    hoveredCard=-1;hoveredStar=-1;if(showcaseMode)resized();repaint();
+    hoveredCard=-1;hoveredStar=-1;repaint();
 }
 bool PresetBrowser::showVocalTabs() const {
     return !detailsOpen && ((bank==2 && artistFilter.getSelectedId()>1) ||
@@ -621,7 +621,8 @@ juce::Rectangle<int> PresetBrowser::constrainWindow(juce::Rectangle<int> r) cons
 }
 void PresetBrowser::dockTo(juce::Rectangle<int> workspace){
     usableBounds=workspace;
-    if(workspace!=getBounds())setBounds(workspace);
+    const auto popup=workspace.withTrimmedLeft(juce::jmax(0,workspace.getWidth()-790)).withHeight(juce::jmin(530,workspace.getHeight()));
+    if(popup!=getBounds())setBounds(popup);
 }
 void PresetBrowser::resized(){
     search.setBounds(50,48,getWidth()-163,42);
@@ -650,6 +651,7 @@ void PresetBrowser::resized(){
     for(auto* b:{&showcasePrevious,&showcaseNext,&showcaseLoad,&showcaseFavorite}){b->setVisible(exhibition);b->setColour(juce::TextButton::buttonColourId,b==&showcaseLoad?Theme::green.withAlpha(.22f):Theme::panelAlt);b->setColour(juce::TextButton::textColourOffId,Theme::white);}
     showcasePrevious.setVisible(false);showcaseNext.setVisible(false);
     if(exhibition){const int n=showcaseSelection(),count=resultCount();showcasePrevious.setEnabled(showcaseIndex(-1,count,n)>=0);showcaseNext.setEnabled(showcaseIndex(1,count,n)>=0);showcaseLoad.setEnabled(n>=0&&!chooserActive&&!loadInFlight&&!saveInFlight);showcaseLoad.setButtonText(directoryMode()==DirectoryMode::none?"LOAD PRESET":directoryMode()==DirectoryMode::artists?"OPEN ARTIST":"OPEN COLLECTION");showcaseFavorite.setVisible(directoryMode()==DirectoryMode::none);const auto entries=directoryMode()==DirectoryMode::none?filtered():std::vector<int>{};showcaseFavorite.setEnabled(n>=0&&n<(int)entries.size()&&!chooserActive);showcaseFavorite.setButtonText(n>=0&&n<(int)entries.size()&&isFavorite(entries[(size_t)n])?"FAVORITED":"FAVORITE");}
+    showcaseLoad.setVisible(false);showcaseFavorite.setVisible(false);
     thumbnailView.setColour(juce::TextButton::buttonColourId,!listMode&&!showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
     listView.setColour(juce::TextButton::buttonColourId,listMode&&!showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
     thumbnailView.setColour(juce::TextButton::textColourOffId,!listMode&&!showcaseMode?Theme::green:Theme::muted);
@@ -2600,7 +2602,7 @@ void PresetBrowser::mouseDrag(const juce::MouseEvent& e){
 void PresetBrowser::mouseUp(const juce::MouseEvent&){
     if(!showcaseDragging)return;
     showcaseDragging=false;
-    if(!showcaseMoved&&showcasePressCard>=0){showcaseOffset=0;focusCard(showcasePressCard);}
+    if(!showcaseMoved&&showcasePressCard>=0){showcaseOffset=0;focusCard(showcasePressCard);activateShowcase();}
     showcasePressCard=-1;showcaseIdle=6;startTimerHz(60);
 }
 void PresetBrowser::mouseMove(const juce::MouseEvent& e){
@@ -2633,7 +2635,7 @@ void PresetBrowser::mouseMove(const juce::MouseEvent& e){
     hoveredBank=nextBank;hoveredAdlibs=nextAdlibs;
     repaint();
     setTooltip(nextStar>=0?"Toggle favorite without changing the loaded sound.":
-               next>=0?(showcaseMode?"Select artwork without loading; use the explicit action button.":directory?"Open this group without changing the loaded sound.":"Load this preset; your current sound can be undone."):
+               next>=0?(showcaseMode?"Click to load this preset or open its collection.":directory?"Open this group without changing the loaded sound.":"Load this preset; your current sound can be undone."):
                nextAdlibs?"Browse factory and manually classified Adlib presets.":
                nextBank>=0?"Browse this library category.":
                "Click a category, choose a genre or search for a saved sound.");

@@ -600,7 +600,10 @@ void SkellPresetAudioProcessor::setReal(const juce::String& id,float v) {
         name="Custom Rack";
         state.state.setProperty("presetName",name,nullptr);
     }
-    if(auto* p=state.getParameter(id))p->setValueNotifyingHost(p->convertTo0to1(v));
+    if(auto* p=state.getParameter(id)){
+        const float target=p->convertTo0to1(v);
+        if(p->getValue()!=target)p->setValueNotifyingHost(target);
+    }
 }
 float SkellPresetAudioProcessor::getSlotParam(int slot,int param) const noexcept {
     return value(slotPrefix(slot)+"p"+juce::String(param+1));

@@ -98,12 +98,27 @@ def main():
     p.add_argument('output',type=Path)
     p.add_argument('--pack',action='store_true',help='Pack a validated canonical JSON for a subsequent release')
     p.add_argument('--previous',type=Path,help='Previously published JSON; reject rollback or lost revision history')
+    p.add_argument('--artwork',type=Path,help='Verified build-only artwork rows; leave published preset data unchanged')
     args=p.parse_args()
+    if args.pack and args.artwork:
+        p.error('--artwork is for build-only JSON')
     if args.pack:
         bank=check(json.loads(args.source.read_bytes()))
         result=lzma.compress(json.dumps(bank,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
     else:
         bank=unpack(args.source) if args.source.suffix=='.xz' else check(json.loads(args.source.read_bytes()))
+        if args.artwork:
+            rows=json.loads(args.artwork.read_bytes())
+            if not isinstance(rows,list) or len(rows)>128:
+                raise ValueError('invalid artwork list')
+            known={row['artistId']:row['artist'] for row in bank['entries']}
+            seen=set()
+            for row in rows:
+                aid=row['artistId'];raw=base64.b64decode(row['payload'],validate=True)
+                if aid in seen or known.get(aid)!=row['artist'] or not 24<=len(raw)<=1024*1024 or hashlib.sha256(raw).hexdigest()!=row['sha256'] or raw[:8]!=b'\x89PNG\r\n\x1a\n':
+                    raise ValueError('invalid owner artwork')
+                seen.add(aid)
+            bank['artwork']=rows
         result=json.dumps(bank,ensure_ascii=False,separators=(',',':')).encode('utf-8')
     if args.previous:
         preserve(bank, json.loads(args.previous.read_bytes()))

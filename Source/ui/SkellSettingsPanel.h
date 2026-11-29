@@ -5,13 +5,14 @@
 class SkellSettingsPanel final : public juce::Component {
 public:
     std::function<void(int)> onSizeChange;
-    std::function<void()> onClose;
+    std::function<void()> onClose,onToggleRack;
+    void setRackHidden(bool hidden){rackToggle.setButtonText(hidden?"Show effect rack":"Hide effect rack");}
     SkellSettingsPanel(){
         setWantsKeyboardFocus(true);
         resize.addItem("70%",1);resize.addItem("85%",2);resize.addItem("100%",3);resize.addItem("125%",4);
         resize.setName("Interface size");
         resize.onChange=[this]{if(onSizeChange)onSizeChange(resize.getSelectedId());close();};
-        addAndMakeVisible(resize);
+        addAndMakeVisible(resize);addAndMakeVisible(rackToggle);rackToggle.onClick=[this]{if(onToggleRack)onToggleRack();};
         applyTheme();
     }
     void applyTheme(){
@@ -25,7 +26,7 @@ public:
         setVisible(true);toFront(true);if(isShowing())resize.grabKeyboardFocus();
     }
     void close(){setVisible(false);if(onClose)onClose();}
-    void resized() override {resize.setBounds(12,42,getWidth()-24,34);}
+    void resized() override {resize.setBounds(12,42,getWidth()-24,34);rackToggle.setBounds(12,88,getWidth()-24,34);}
     void paint(juce::Graphics& g) override{
         Theme::panelBox(g,getLocalBounds().toFloat(),8.f,true);
         Theme::fittedText(g,"RESIZE",{12,9,getWidth()-24,25},15.f,Theme::white,true);
@@ -42,4 +43,5 @@ public:
     }
 private:
     juce::ComboBox resize;
+    juce::TextButton rackToggle;
 };

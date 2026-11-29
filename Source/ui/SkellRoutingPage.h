@@ -131,8 +131,8 @@ public:
         Theme::fittedText(g,"Keep your vocal clear while delay or reverb plays.",{24,57,getWidth()-48,23},13.f,Theme::muted);
         g.setColour(Theme::stroke);g.drawHorizontalLine(88,24.f,(float)getWidth()-24.f);
         Theme::panelBox(g,{18.f,103.f,268.f,408.f},8.f);
-        Theme::text(g,"2. SOURCE (OPTIONAL)",{30,111,244,25},14.f,Theme::white,true);
-        Theme::text(g,"1. CHOOSE AN EFFECT",{318,106,getWidth()-342,24},14.f,Theme::white,true);
+        Theme::text(g,"SOURCE",{30,111,244,25},14.f,Theme::white,true);
+        Theme::text(g,"EFFECT",{318,106,getWidth()-342,24},14.f,Theme::white,true);
         if(valid(target)){
             const bool linked=isConnected(target);
             const bool same=linked && source.getSelectedId()==committedSource(target);
@@ -148,7 +148,7 @@ public:
             if(fill>0.f){g.setColour(Theme::green);g.fillRoundedRectangle(meter.withWidth(fill),4.f);}
             Theme::fittedText(g,"Linked effects reduce their wet signal.",{30,430,244,24},12.f,Theme::muted);
         }else{
-            Theme::fittedText(g,"Choose an effect on the right.",{30,190,244,35},13.f,Theme::muted);
+            Theme::fittedText(g,"Select an effect to link.",{30,190,244,35},13.f,Theme::muted);
         }
         int linkedCount=0,eligible=0,occupied=0;
         for(int i=0;i<processor.activeSlotCount();++i){
@@ -162,9 +162,9 @@ public:
         if(summaryY+56<getHeight()-22){
             Theme::fittedText(g,juce::String(linkedCount)+" of "+juce::String(eligible)+" effects linked",
                 {318,summaryY,getWidth()-344,25},14.f,Theme::white,true);
-            Theme::fittedText(g,"Select any effect to see or change its link.",{318,summaryY+27,getWidth()-344,21},12.f,Theme::muted);
+            Theme::fittedText(g,"Click an effect to change its link.",{318,summaryY+27,getWidth()-344,21},12.f,Theme::muted);
         }
-        Theme::fittedText(g,"DAW sidechain needs a host input. External plugins are not supported here.",
+        Theme::fittedText(g,"External source requires a DAW sidechain input.",
             {24,getHeight()-37,getWidth()-48,22},11.f,Theme::muted);
     }
     bool testConnectionForTest(int id){

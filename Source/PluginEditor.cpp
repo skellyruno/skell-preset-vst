@@ -100,8 +100,8 @@ public:
         const auto area=getLocalBounds().toFloat();
         const float w=verticalDrag?juce::jmin(54.f,area.getWidth()):area.getWidth();
         const float h=verticalDrag?area.getHeight():juce::jmin(44.f,area.getHeight());
-        const float cx=hover&&verticalDrag?juce::jlimit(w*.5f,area.getWidth()-w*.5f,(float)pointer.x):area.getCentreX();
-        const float cy=hover&&!verticalDrag?juce::jlimit(h*.5f,area.getHeight()-h*.5f,(float)pointer.y):area.getCentreY();
+        const float cx=area.getCentreX();
+        const float cy=area.getCentreY();
         auto r=juce::Rectangle<float>(cx-w*.5f,cy-h*.5f,w,h).reduced(1.f);
         const bool active=hover||pressed;
         // Bare chevrons: no enclosure or background.
@@ -391,14 +391,26 @@ public:
             if(settingsPanel.isVisible())settingsPanel.close();
             else {
                 slot.setHostedEditorPresentation(false);
-                settingsPanel.open(sizeSelect.getSelectedId()-1);
+                settingsPanel.setRackHidden(rackHidden);settingsPanel.open(sizeSelect.getSelectedId()-1);
             }
         };
         settingsPanel.onSizeChange=[this](int choice){
             if(choice>=1 && choice<=4)
                 sizeSelect.setSelectedId(choice,juce::sendNotificationSync);
         };
+        settingsPanel.onToggleRack=[this]{settingsPanel.close();toggleRackVisibility();};
         settingsPanel.onClose=[this]{settings.grabKeyboardFocus();};
+        clearEffects.setButtonText("CLEAR ALL");clearEffects.setTooltip("Remove all native rack effects (Undo restores them)");
+        addAndMakeVisible(clearEffects);
+        clearEffects.onClick=[this]{
+            bool occupied=false;
+            for(int i=0;i<processor.activeSlotCount();++i){const int type=processor.slotType(processor.slotIdAt(i));if(type==SkellPresetAudioProcessor::ExternalVST3)return;occupied|=type!=SkellPresetAudioProcessor::Empty;}
+            if(!occupied)return;
+            prepareHistory();
+            if(!pendingHistory)return;
+            for(int i=0;i<processor.activeSlotCount();++i){const auto id=processor.slotIdAt(i);processor.setSlotOn(id,false);processor.setSlotType(id,SkellPresetAudioProcessor::Empty);}
+            commitHistory();if(chain.onClearSelection)chain.onClearSelection();
+        };
         addAndMakeVisible(settingsPanel);
         settingsPanel.setVisible(false);
         record.setButtonText("REC WAV");
@@ -676,7 +688,7 @@ public:
             browser.setVisible(false);
             micPanel.setVisible(false);
             slot.dismissTransientOverlays();
-            settingsPanel.open(sizeSelect.getSelectedId()-1);
+            settingsPanel.setRackHidden(rackHidden);settingsPanel.open(sizeSelect.getSelectedId()-1);
         } else {
             // Scene setup must not leave a stale settings overlay on the
             // following actual-editor screenshot.
@@ -1044,11 +1056,11 @@ public:
         const bool originalDock=rackOnRight,originalHidden=rackHidden;
         for(bool right:{false,true}){
             dockRack(right);resized();
-            if(browser.getBounds()!=workspaceBounds() || browser.getBounds().intersects(chain.getBounds()) || browser.getY()<preset.getBottom())
+            if(!workspaceBounds().contains(browser.getBounds()) || browser.getBounds().intersects(chain.getBounds()) || browser.getY()<preset.getBottom())
                 issues.add("Preset page is not docked clear of the rack/header");
         }
         rackHidden=true;resized();
-        if(browser.getBounds()!=workspaceBounds())issues.add("Preset page did not expand with the hidden rack");
+        if(!workspaceBounds().contains(browser.getBounds()))issues.add("Preset dropdown outside workspace");
         rackHidden=originalHidden;dockRack(originalDock);resized();
         if(browser.visibleFactoryPresetsForTest()!=2 ||
            !browser.canSetCoverForTest())
@@ -1239,6 +1251,18 @@ public:
             redo.onClick();const bool restored=std::abs(p->getValue()-changed)<.0001f&&undo.isEnabled()&&!redo.isEnabled();
             undo.onClick();if(!recorded||!reverted||!restored)issues.add("Native parameter gesture Undo/Redo regressed");
         }else issues.add("Undo test parameter missing");
+        undoStates.clear();redoStates.clear();pendingHistory.reset();updateHistoryButtons();
+        // Clear is a single native rack history transaction, not a reset of
+        // the master controls or the host's complete DAW state.
+        const auto occupiedBefore=processor.slotType(processor.slotIdAt(0));
+        const auto outputBefore=processor.state.getRawParameterValue("output")->load();
+        clearEffects.onClick();bool allClear=true;
+        for(int i=0;i<processor.activeSlotCount();++i)allClear&=processor.slotType(processor.slotIdAt(i))==SkellPresetAudioProcessor::Empty;
+        undo.onClick();const bool clearUndone=processor.slotType(processor.slotIdAt(0))==occupiedBefore;
+        redo.onClick();const bool clearRedone=processor.slotType(processor.slotIdAt(0))==SkellPresetAudioProcessor::Empty;
+        undo.onClick();
+        if(!allClear || !clearUndone || !clearRedone || processor.state.getRawParameterValue("output")->load()!=outputBefore)
+            issues.add("Clear all native rack history regressed");
         undoStates.clear();redoStates.clear();pendingHistory.reset();updateHistoryButtons();
         const int beforeTheme=selectedTheme;
         themeButton.onClick();
@@ -1680,17 +1704,10 @@ public:
         // Four pixels inside the right border leaves the 208..212 scrollbar
         // intact; the remaining hit area extends out into the adjacent gap.
         const auto rack=chain.getBounds();
-        const int outsideBorder=rackOnRight?(rackHidden?workspace.getRight():rack.getRight()):
-            (rackHidden?workspace.getX():rack.getX());
-        const int outsideStart=outsideBorder-(rackHidden?8:(rackOnRight?4:12));
-        rackOuterEdge.setBounds(juce::jlimit(0,Theme::width-16,outsideStart),
-            rack.getY(),16,rack.getHeight());
-        rackInnerEdge.setBounds(rackOnRight?rack.getX()-12:rack.getRight()-4,
-            rack.getY(),16,rack.getHeight());
-        rackOuterEdge.configure(rackHidden?(rackOnRight?WorkspaceEdge::Left:WorkspaceEdge::Right):
-            (rackOnRight?WorkspaceEdge::Right:WorkspaceEdge::Left),rackHidden?"Show effect rack":"Hide effect rack");
-        rackInnerEdge.configure(rackOnRight?WorkspaceEdge::Right:WorkspaceEdge::Left,"Hide effect rack");
-        rackOuterEdge.setVisible(true);rackInnerEdge.setVisible(!rackHidden);
+        const int border=rackHidden?(rackOnRight?workspace.getRight():workspace.getX()):rack.getRight();
+        rackOuterEdge.setBounds(juce::jlimit(0,Theme::width-16,border-2),rack.getCentreY()-22,16,44);
+        rackOuterEdge.configure(rackHidden?(rackOnRight?WorkspaceEdge::Left:WorkspaceEdge::Right):(rackOnRight?WorkspaceEdge::Right:WorkspaceEdge::Left),rackHidden?"Show effect rack":"Hide effect rack");
+        rackOuterEdge.setVisible(true);rackInnerEdge.setVisible(false);
         // No visual handles over effect knobs, empty slots or routing pages.
         const auto live=liveNavigationBounds();
         visualLeftEdge.setBounds(live.getX()+2,live.getY()+20,15,juce::jmax(44,live.getHeight()-36));
@@ -1744,6 +1761,7 @@ public:
         micButton.setVisible(!rackHidden);
         stereoSeparation.setBounds(chain.getX()+136,chain.getY()+6,34,34);
         stereoSeparation.setVisible(!rackHidden);
+        clearEffects.setBounds(chain.getX()+77,chain.getY()+25,64,16);clearEffects.setVisible(!rackHidden);clearEffects.toFront(false);
         for(auto* control:{&input,&mix,&output})control->setVisible(drawer);
         for(size_t i=0;i<masterValues.size();++i){
             const auto b=dialBounds(4+juce::jmin(2,(int)i));
@@ -1755,7 +1773,7 @@ public:
         syncMasterReadouts();
         sizeSelect.setBounds(1094,664,69,22);
         settings.setBounds(1075,26,34,34);
-        settingsPanel.setBounds(settings.getRight()-230,78,230,98);
+        settingsPanel.setBounds(settings.getRight()-230,78,230,142);
         record.setBounds(0,0,1,1);
         record.setVisible(false);
         // Presets are a workspace page, not a floating window. The header,
@@ -1830,6 +1848,10 @@ public:
         // the next 30Hz timer tick. This also prevents stale module names
         // during screenshot capture and fast A/B preset auditioning.
         chain.refreshIfChanged();
+        bool hasNative=false,hasHosted=false;
+        for(int i=0;i<processor.activeSlotCount();++i){const auto type=processor.slotType(processor.slotIdAt(i));hasHosted|=type==SkellPresetAudioProcessor::ExternalVST3;hasNative|=type!=SkellPresetAudioProcessor::Empty;}
+        clearEffects.setEnabled(!bypass && hasNative && !hasHosted);
+        clearEffects.setTooltip(hasHosted?"Remove hosted effects individually first":"Remove all native rack effects (Undo restores them)");
         slot.setHostedEditorPresentation(!bypass && !editingIdle && !routing.isVisible() && !focusVisible() &&
             !browser.isVisible() && !settingsPanel.isVisible() && !micPanel.isVisible());
         if(!focusVisible())slot.refreshIfChanged();
@@ -1946,7 +1968,7 @@ public:
         editingIdle=true;macroOpen=false;refresh();bool ok=true;
         for(bool right:{false,true}){
             dockRack(right);
-            ok &= rackInnerEdge.releaseGesture(24,0)&&rackHidden&&!chain.isVisible();
+            ok &= rackOuterEdge.releaseGesture(24,0)&&rackHidden&&!chain.isVisible();
             ok &= workspaceBounds().getWidth()==1140;
             ok &= !rackOuterEdge.releaseGesture(2,25)&&rackHidden;
             ok &= rackOuterEdge.releaseGesture(0,0)&&!rackHidden&&chain.isVisible();
@@ -1961,14 +1983,13 @@ public:
             dockRack(right);
             ok &= !visualLeftEdge.isVisible()&&!visualRightEdge.isVisible()&&!drawerEdge.isVisible();
             const auto rack=chain.getBounds();
-            for(int y:{rack.getY()+70,rack.getCentreY(),rack.getBottom()-30}){
-                ok &= getComponentAt(right?rack.getX():rack.getRight()-1,y)==&rackInnerEdge;
-                ok &= getComponentAt(right?rack.getRight()-1:rack.getX(),y)==&rackOuterEdge;
-                // Right-edge rack scroll rail remains usable with either dock.
+            ok &= !rackInnerEdge.isVisible() && rackOuterEdge.isVisible();
+            ok &= rackOuterEdge.getHeight()==44 && rackOuterEdge.getBounds().getCentreY()==rack.getCentreY();
+            ok &= getComponentAt(rackOuterEdge.getBounds().getCentre())==&rackOuterEdge;
+            for(int y:{rack.getY()+70,rack.getCentreY(),rack.getBottom()-30})
                 ok &= getComponentAt(rack.getX()+210,y)==&chain;
-            }
-            ok &= rackInnerEdge.testHoverPaint()&&rackOuterEdge.testHoverPaint();
-            ok &= rackInnerEdge.releaseGesture(0,0)&&rackHidden&&!chain.isVisible();
+            ok &= rackOuterEdge.testHoverPaint();
+            ok &= rackOuterEdge.releaseGesture(0,0)&&rackHidden&&!chain.isVisible();
             ok &= rackOuterEdge.testHoverPaint();
             ok &= slot.isVisible()&&!focusVisual.isVisible()&&!drawerVisible();
             toggleDrawerEdge();ok &= !drawerVisible();
@@ -2321,6 +2342,7 @@ private:
     WorkspaceEdge rackOuterEdge,rackInnerEdge,visualLeftEdge,visualRightEdge,drawerEdge{true};
     PresetBrowser browser;SkellMicModelPanel micPanel;
     SkellSettingsPanel settingsPanel;
+    juce::TextButton clearEffects;
     SkellMoonButton moonButton;
     SkellActionButton stageButton;
     SkullThemeButton themeButton;

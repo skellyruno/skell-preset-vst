@@ -41,13 +41,13 @@ jobs:
 
   artwork-cache:
     # Only public, owner-requested artwork. Never upload the private preset bank.
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/studio-dynamics-delay-ui-20261121'
+    if: github.repository == 'skellyruno/skell-preset-vst'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -65,7 +65,8 @@ jobs:
           root = Path(os.environ['RUNNER_TEMP'])/'public-artist-artwork'
           root.mkdir(parents=True, exist_ok=True)
           rows = prepare_artwork(root, {'artists': {'skellyruno': {'name': 'skellyruno'}}}, required=True)
-          # Include source and normalized hash, not the redundant inline bytes.
+          (root/'artwork.json').write_text(json.dumps(rows,separators=(',',':')))
+          # Keep provenance separately for release audit.
           (root/'provenance.json').write_text(json.dumps([{k:v for k,v in row.items() if k!='payload'} for row in rows], indent=2))
           print('Verified public artist image cached:', rows[0]['sha256'], rows[0]['source']['kind'])
           PY
@@ -121,8 +122,8 @@ jobs:
           retention-days: 7
 
   quick4-linux-local-runner:
-    needs: quick4-source-cache
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/studio-dynamics-delay-ui-20261121'
+    needs: [quick4-source-cache, artwork-cache]
+    if: ${{ !cancelled() && needs.quick4-source-cache.result == 'success' && needs.artwork-cache.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' }}
     runs-on: ubuntu-latest
     container: debian:13
     timeout-minutes: 45
@@ -137,6 +138,10 @@ jobs:
         with:
           name: Quick4-offline-source-cache
           path: cache
+      - uses: actions/download-artifact@v4
+        with:
+          name: skellyruno-public-artist-artwork-cache
+          path: artist-artwork
       - name: Build exact native renderer for local execution only
         shell: bash
         env:
@@ -146,7 +151,9 @@ jobs:
           root="$PWD/offline"
           mkdir -p "$root"
           tar -xzf cache/quick4-source-cache.tar.gz -C "$root"
+          python3 "$root/plugin/tools/materialize_artist_bank.py" "$root/plugin/catalog/artist-bank.json" "$root/artist-bank-build.json" --artwork "$PWD/artist-artwork/artwork.json"
           cmake -S "$root/plugin" -B "$root/build" -G Ninja \
+            -DSKELL_ARTIST_BANK_FILE="$root/artist-bank-build.json" \
             -DCMAKE_BUILD_TYPE=Release -DSKELL_PRESET_BUILD_UI_RENDERER=ON \
             -DSKELL_PRESET_TEST_SHARED_SKELLAY=ON \
             -DJUCE_PATH="$root/juce" -DSKELLCORE_PATH="$root/core/SkellCore" \
@@ -174,7 +181,8 @@ jobs:
 
   windows-vst3:
     runs-on: windows-latest
-    needs: portable-tests
+    needs: [portable-tests, artwork-cache]
+    if: ${{ !cancelled() && needs.portable-tests.result == 'success' && (needs.artwork-cache.result == 'success' || needs.artwork-cache.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v5
       # Cache only external immutable FetchContent sources/build helpers, not
@@ -186,6 +194,18 @@ jobs:
           key: skellpreset-windows-fetchcontent-${{ hashFiles('CMakeLists.txt', 'SkellCore/CMakeLists.txt') }}
           restore-keys: |
             skellpreset-windows-fetchcontent-
+      - uses: actions/download-artifact@v4
+        if: needs.artwork-cache.result == 'success'
+        with:
+          name: skellyruno-public-artist-artwork-cache
+          path: artist-artwork
+      - name: Prepare embedded artist portrait bank
+        if: needs.artwork-cache.result == 'success'
+        shell: pwsh
+        run: |
+          & python tools/materialize_artist_bank.py catalog/artist-bank.json "$env:RUNNER_TEMP/artist-bank-build.json" --artwork artist-artwork/artwork.json
+          if ($LASTEXITCODE -ne 0) { throw 'Artist artwork bank validation failed' }
+          "SKELL_ARTIST_BANK_FILE=$env:RUNNER_TEMP/artist-bank-build.json" >> $env:GITHUB_ENV
       - name: Configure JUCE 8 and SkellCore
         run: cmake -S . -B build -A x64 -DSKELL_PRESET_ALCHEMIST_RENDERER=ON -DSKELL_PRESET_BUILD_UI_RENDERER=ON -DSKELL_PRESET_TEST_SHARED_SKELLAY=ON
       # Build the user-testable VST3 before unrelated heavy JUCE renderer,

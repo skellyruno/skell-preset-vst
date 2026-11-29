@@ -8,6 +8,13 @@
 class SkellHubRadar {
 public:
     SkellHubRadar(){
+        const auto& assets=sharedAssets();skull=assets.skull;ring=assets.ring;centre=assets.centre;
+    }
+private:
+    struct Assets {juce::Image ring,centre,skull;};
+    static const Assets& sharedAssets(){
+        static const Assets assets=[] {
+        Assets a;auto& skull=a.skull;auto& ring=a.ring;auto& centre=a.centre;
 #if defined(SKELL_MATCH_HUB_ART)
         const auto logo=juce::ImageFileFormat::loadFrom(SkellHubMatchArtData::skellyskull_png,SkellHubMatchArtData::skellyskull_pngSize);
         if(logo.isValid()){
@@ -36,7 +43,11 @@ public:
             }
         }
 #endif
+        return a;
+        }();
+        return assets;
     }
+public:
     bool usesOriginalArt() const noexcept {return ring.isValid()&&centre.isValid()&&skull.isValid();}
     void drawBrand(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(skull.isValid()){g.setColour(Theme::green);g.drawImageWithin(skull,b.getX(),b.getY(),b.getWidth(),b.getHeight(),juce::RectanglePlacement::centred,true);}

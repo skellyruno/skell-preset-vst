@@ -8,7 +8,7 @@ namespace skellpreset::stage {
 // coordinate system. Pose, ink plates and interactive mic share that space.
 class Performer {
     using P=juce::Point<float>; using Path=juce::Path; using C=juce::Colour;
-    const C bone{0xffc9c9ae}, ink{0xff18221e}, edge{0xff85958b};
+    const C bone{0xffd3d1c8}, ink{0xff15191c}, edge{0xff8e969b};
     static Path poly(std::initializer_list<P> points){Path p;if(points.size()<3)return p;const auto* v=points.begin();const size_t count=points.size();auto before=[&](size_t i){return v[i]+(v[(i+count-1)%count]-v[i])*.23f;};auto after=[&](size_t i){return v[i]+(v[(i+1)%count]-v[i])*.23f;};p.startNewSubPath(before(0));for(size_t i=0;i<count;++i){p.lineTo(before(i));p.quadraticTo(v[i],after(i));}p.closeSubPath();return p;}
     static void stroke(juce::Graphics& g,const Path& p,float w,C colour){g.setColour(colour);g.strokePath(p,juce::PathStrokeType(w,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
     void fill(juce::Graphics& g,const Path& p,C colour)const{
@@ -97,10 +97,10 @@ class Performer {
     void skullArt(juce::Graphics& g)const{
         // Rounded cranial vault, asymmetric temporal fossa and cheek arch.
         Path cr;cr.startNewSubPath(170,43);cr.cubicTo(162,33,166,17,178,9);cr.cubicTo(187,2,200,1,211,6);cr.cubicTo(222,10,229,19,230,30);cr.quadraticTo(234,35,232,40);cr.lineTo(228,43);cr.quadraticTo(235,48,230,53);cr.lineTo(224,55);cr.lineTo(214,52);cr.lineTo(208,48);cr.cubicTo(202,46,198,53,191,54);cr.cubicTo(182,53,174,49,170,43);cr.closeSubPath();plate(g,cr);
-        Path temple;temple.startNewSubPath(169,32);temple.cubicTo(173,29,174,23,177,19);temple.lineTo(180,22);temple.cubicTo(176,29,179,35,184,36);temple.cubicTo(190,33,194,28,194,20);temple.quadraticTo(198,16,201,21);temple.cubicTo(202,30,194,37,190,43);temple.quadraticTo(185,52,179,46);temple.cubicTo(172,45,169,41,169,32);temple.closeSubPath();fill(g,temple,ink);
-        Path orbit;orbit.startNewSubPath(206,22);orbit.cubicTo(211,17,221,17,221,24);orbit.cubicTo(221,30,217,34,211,34);orbit.cubicTo(204,33,203,27,206,22);orbit.closeSubPath();fill(g,orbit,ink);
+        Path temple;temple.startNewSubPath(174,34);temple.cubicTo(175,27,181,23,185,26);temple.cubicTo(180,32,181,38,187,39);temple.cubicTo(193,36,195,31,197,27);temple.quadraticTo(201,32,196,39);temple.cubicTo(190,47,180,49,176,42);temple.quadraticTo(174,39,174,34);temple.closeSubPath();fill(g,temple,edge.darker(.50f));
+        Path orbit;orbit.startNewSubPath(206,22);orbit.cubicTo(209,18,217,18,222,23);orbit.cubicTo(224,29,219,35,212,35);orbit.cubicTo(205,34,203,28,206,22);orbit.closeSubPath();fill(g,orbit,ink);
         Path nasal;nasal.startNewSubPath(228,30);nasal.quadraticTo(224,31,222,36);nasal.quadraticTo(219,42,224,44);nasal.lineTo(230,40);nasal.quadraticTo(229,35,228,30);nasal.closeSubPath();fill(g,nasal,ink);
-        Path cheek;cheek.startNewSubPath(187,42);cheek.cubicTo(196,34,202,35,210,37);cheek.quadraticTo(215,39,211,44);cheek.cubicTo(206,46,200,43,197,49);cheek.quadraticTo(191,51,187,47);cheek.closeSubPath();fill(g,cheek,ink);
+        Path cheek;cheek.startNewSubPath(189,42);cheek.cubicTo(196,38,202,37,210,38);cheek.quadraticTo(213,41,209,43);cheek.cubicTo(204,44,199,44,196,49);cheek.quadraticTo(191,50,189,46);cheek.closeSubPath();fill(g,cheek,edge.darker(.35f));
         hole(g,{{214,45},{217,42},{220,47},{223,45},{229,50},{223,51},{217,49}});
         Path suture;suture.startNewSubPath(178,13);suture.quadraticTo(183,8,190,7);suture.lineTo(188,10);suture.quadraticTo(184,9,178,13);fill(g,suture,ink);
         hole(g,{{173,39},{177,37},{180,40},{177,43}});hole(g,{{182,46},{185,44},{187,47},{184,49}});
@@ -137,12 +137,24 @@ public:
     void draw(juce::Graphics& g,float x,float y,float scale,float activity,float phase,float vocal=-1.f)const{
         const float react=juce::jlimit(0.f,1.f,activity),voice=juce::jlimit(0.f,1.f,vocal<0.f?react:vocal);juce::Graphics::ScopedSaveState state(g);g.addTransform(juce::AffineTransform::scale(scale).translated(x,y));
         g.setGradientFill(juce::ColourGradient(ink.withAlpha(.85f),151,365,ink.withAlpha(0.f),151,377,false));g.fillEllipse(128,359,146,15);
-        cache(body,{112,43,170,329},[this](auto& art){bodyArt(art);});cache(arm,{10,5,147,87},[this](auto& art){armArt(art);});cache(head,{162,0,78,62},[this](auto& art){skullArt(art);});cache(jaw,{184,40,48,42},[this](auto& art){jawArt(art);});
+        const auto& layers=sharedLayers();const auto& body=layers.body;const auto& arm=layers.arm;const auto& head=layers.head;const auto& jaw=layers.jaw;
         g.addTransform(bodyLean(react,phase));cableAndStand(g,react,phase);blit(g,body,112,43);
         {juce::Graphics::ScopedSaveState armPose(g);g.addTransform(juce::AffineTransform::rotation(.06f*react*std::sin(phase*.68f),145,68));blit(g,arm,10,5);}
         {juce::Graphics::ScopedSaveState skullPose(g);g.addTransform(juce::AffineTransform::rotation(-.02f+.04f*react*std::sin(phase*.73f),193,53));blit(g,head,162,0);g.addTransform(juce::AffineTransform::rotation(.17f+.27f*std::sqrt(voice),193,46));blit(g,jaw,184,40);}
         microphone(g,react);
     }
-private:mutable juce::Image body,arm,head,jaw;
+private:
+    struct Layers {juce::Image body,arm,head,jaw;};
+    static const Layers& sharedLayers(){
+        static const Layers layers=[] {
+            const Performer artist;Layers a;
+            cache(a.body,{112,43,170,329},[&](auto& g){artist.bodyArt(g);});
+            cache(a.arm,{10,5,147,87},[&](auto& g){artist.armArt(g);});
+            cache(a.head,{162,0,78,62},[&](auto& g){artist.skullArt(g);});
+            cache(a.jaw,{184,40,48,42},[&](auto& g){artist.jawArt(g);});
+            return a;
+        }();
+        return layers;
+    }
 };
 } // namespace skellpreset::stage

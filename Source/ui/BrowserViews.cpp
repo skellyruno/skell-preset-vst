@@ -193,7 +193,7 @@ bool PresetBrowser::testViewSwitchForTest() {
         }
         ok=ok&&processor.loadedFactoryPresetIndex()==originalProgram;
     }
-    ok=ok&&showcaseLoad.isVisible()&&!showcaseCardBounds(0).intersects(showcaseCardBounds(1))&&getLocalBounds().contains(showcaseLoad.getBounds());
+    ok=ok&&!showcaseLoad.isVisible()&&!showcaseCardBounds(0).intersects(showcaseCardBounds(1));
     // Circular artwork navigation is symmetric only when there are three unique cards.
     ok=ok&&!showcaseCardBounds(-2).intersects(showcaseCardBounds(-1))&&!showcaseCardBounds(2).intersects(showcaseCardBounds(1))&&showcaseIndex(-2,5,0)==3&&showcaseIndex(2,5,4)==1&&showcaseIndex(-1,3,0)==2&&showcaseIndex(1,3,2)==0&&showcaseIndex(-1,2,0)==-1&&showcaseIndex(1,1,0)==-1&&showcaseIndex(0,0,-1)==-1;
     setListView(savedMode,false);if(savedShowcase)setShowcase(true);keyboardCard=oldFocus;scroll=oldScroll;resized();
