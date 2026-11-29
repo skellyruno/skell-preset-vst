@@ -4,6 +4,7 @@
 #include "MatchMotionEvidence.h"
 #include "StudioNativeDSP.h"
 #include "ModulationFX.h"
+#include "StudioChorusDSP.h"
 #include "VoxRackFX.h"
 #include "ImportedVocalFX.h"
 #include "AdvancedVocalDSP.h"
@@ -41,7 +42,7 @@ public:
         const auto cp=compControls(r);comp.set(-48.f+cp[0]*42.f,1.f+cp[1]*11.f,2.f+cp[2]*98.f,20.f+cp[3]*480.f,(cp[4]-.5f)*24.f);comp.prepare(rate);
         if(r.selectiveDeess>0.f){selective.prepare(rate);selective.set({{.5f,.5f,0.f,r.selectiveDeess}});}
         deess.prepare(rate);const auto& ds=r.deessControls;deess.set(3500.f+ds[0]*8000.f,-53.f+ds[1]*39.f,2.f+ds[2]*20.f,35.f+ds[3]*245.f);
-        if(r.mod.wet>0.f){const auto& p=r.mod.p;if(r.modulation==1){chorus.prepare(rate);chorus.set(.08f+3.9f*p[0],1.f+10.f*p[1],2.f+3.f*p[2],p[3]);chorus.reset();chorus.phase=std::fmod(startFrame*(double)chorus.rate/rate,1.);}else if(r.modulation==2){flanger.prepare(rate);flanger.set(.05f+4.95f*p[0],.3f+9.f*p[1],(p[2]*2.f-1.f)*.82f,p[3]);flanger.reset();flanger.phase=std::fmod(startFrame*(double)flanger.rate/rate,1.);}}
+        if(r.mod.wet>0.f){const auto& p=r.mod.p;if(r.modulation==1){chorus.prepare(rate);chorus.set(.08f+3.9f*p[0],1.f+10.f*p[1],2.f+3.f*p[2],p[3]);chorus.advanceInitialSilence(startFrame);}else if(r.modulation==2){flanger.prepare(rate);flanger.set(.05f+4.95f*p[0],.3f+9.f*p[1],(p[2]*2.f-1.f)*.82f,p[3]);flanger.reset();flanger.phase=std::fmod(startFrame*(double)flanger.rate/rate,1.);}}
         if(r.delay.wet>0.f){const auto& p=r.delay.p;delay.prepare(rate);delay.configure((int)(rate*(.055+.85*p[0])),p[1]*.8f,500.f+17500.f*p[2]);delay.reset();}
         if(r.room.wet>0.f){const auto& p=r.room.p;room.prepare(rate);room.set(p[0],p[1],200.f*p[2],20.f+980.f*p[3]);room.reset();}
         if(r.rider.wet>0.f){const auto& controls=r.rider.p;rider.prepare(rate);rider.set(controls[0],-26.f+14.f*controls[1],3.f+12.f*controls[2],controls[3]);}
@@ -75,7 +76,7 @@ public:
     }
     std::array<float,2> process(float l,float r) noexcept {return processTail(processCore(l,r));}
 private:
-    dsp::VocalChorus chorus;dsp::VocalFlanger flanger;dsp::Delay delay;dsp::VoxRackRoom room;
+    studio::Chorus chorus;dsp::VocalFlanger flanger;dsp::Delay delay;dsp::VoxRackRoom room;
     dsp::AdlibDoubler doubler;dsp::VocalWidth width;
     dsp::VocalRider rider;dsp::DynamicHarshness harshness;float satDrive=1.f,satBlend=1.f,satDenom=1.f;
     Recipe recipe;studio::ParametricEQ eq;dsp::Gate gate;dsp::Compressor comp;dsp::SplitDeEsser deess;PolishDSP selective;float out=1.f;

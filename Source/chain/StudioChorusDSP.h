@@ -56,6 +56,15 @@ public:
         }
     }
     const Values& raw() const noexcept {return applied_;}
+    // Worker-only seek on a freshly prepared, silent engine. Equivalent to
+    // processing this many zero frames at the configured controls, without
+    // replaying an arbitrarily long silent prefix. Unsigned wrap is the LFO
+    // accumulator's normal behavior. Never use to skip non-silent history.
+    void advanceInitialSilence(std::uint64_t frames) noexcept {
+        for(std::size_t k=0;k<phase_.size();++k)
+            phase_[k]+=static_cast<std::uint32_t>(frames*work_.step[k]);
+        write_=(write_+static_cast<std::size_t>(frames&mask))&mask;
+    }
     // Preset's existing four automated controls: rate Hz, depth ms,
     // voice richness, stereo width. Map to the three Studio LFOs.
     // The global slot wet knob remains the output dry/wet control.

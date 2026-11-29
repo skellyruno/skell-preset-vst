@@ -309,3 +309,7 @@ add_executable(SkellPresetMatchPolishTest test_match_polish.cpp)
 target_compile_features(SkellPresetMatchPolishTest PRIVATE cxx_std_17)
 target_include_directories(SkellPresetMatchPolishTest PRIVATE ../SkellCore/include)
 add_test(NAME SkellPresetMatchPolishTest COMMAND SkellPresetMatchPolishTest)
+
+add_executable(SkellPresetMatchChorusParityTest test_match_chorus_parity.cpp)
+target_compile_features(SkellPresetMatchChorusParityTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetMatchChorusParityTest COMMAND SkellPresetMatchChorusParityTest)
