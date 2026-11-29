@@ -5,7 +5,7 @@ on:
   push:
     branches: [feature/studio-dynamics-delay-ui-20261121, main]
     paths:
-      - 'catalog/artist-bank-source.xz'
+      - 'catalog/artist-bank.json'
       - 'tools/materialize_artist_bank.py'
       - '.github/workflows/publish-artist-bank.yml'
 permissions:
@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          source=catalog/artist-bank-source.xz
+          source=catalog/artist-bank.json
           output="$RUNNER_TEMP/artist-bank.json"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

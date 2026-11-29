@@ -234,6 +234,21 @@ bool applyPublicUpdate(const juce::File& root,const juce::String& json){
     }
     return true; // the new library snapshot may contain newly installed entries
 }
+juce::String fetchPublicBankJson(){
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_USE_CURL
+    int status=0;
+    const juce::URL endpoint("https://raw.githubusercontent.com/skellyruno/skell-preset-vst/artist-presets/catalog/artist-bank.json");
+    auto stream=endpoint.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+        .withConnectionTimeoutMs(2500).withNumRedirectsToFollow(0).withStatusCode(&status));
+    if(!stream || status!=200 || stream->getTotalLength()>maxBankBytes)return {};
+    juce::MemoryBlock response;
+    stream->readIntoMemoryBlock(response,(size_t)maxBankBytes+1);
+    if(response.getSize()==0 || response.getSize()>(size_t)maxBankBytes)return {};
+    return juce::String::fromUTF8(static_cast<const char*>(response.getData()),(int)response.getSize());
+#else
+    return {};
+#endif
+}
 bool refreshPublicBank(const juce::File& root){
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_USE_CURL
     // A single attempt per five minutes per process; no repeated downloads for
@@ -247,15 +262,8 @@ bool refreshPublicBank(const juce::File& root){
         if(attempted && now-lastAttempt<std::chrono::minutes(5))return false;
         attempted=true;lastAttempt=now;
     }
-    int status=0;
-    const juce::URL endpoint("https://raw.githubusercontent.com/skellyruno/skell-preset-vst/artist-presets/catalog/artist-bank.json");
-    auto stream=endpoint.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
-        .withConnectionTimeoutMs(2500).withNumRedirectsToFollow(0).withStatusCode(&status));
-    if(!stream || status!=200 || stream->getTotalLength()>maxBankBytes)return false;
-    juce::MemoryBlock response;
-    stream->readIntoMemoryBlock(response,(size_t)maxBankBytes+1);
-    if(response.getSize()==0 || response.getSize()>(size_t)maxBankBytes)return false;
-    return applyPublicUpdate(root,juce::String::fromUTF8(static_cast<const char*>(response.getData()),(int)response.getSize()));
+    const auto json=fetchPublicBankJson();
+    return json.isNotEmpty() && applyPublicUpdate(root,json);
 #else
     (void)root; // offline Linux builds intentionally do not link a TLS backend
     return false;

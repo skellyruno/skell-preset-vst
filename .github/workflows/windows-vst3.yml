@@ -258,6 +258,14 @@ jobs:
         run: cmake --build build --config Release --parallel 3
       - name: Validate native preset ZIP import/export and security
         run: ctest --test-dir build -C Release --output-on-failure -E SkellPresetRealRackStress
+      - name: Validate native public artist catalog HTTPS
+        shell: pwsh
+        run: |
+          $bank = Get-ChildItem build -Recurse -File -Filter 'Skell-Preset Artist Bank Tests.exe' | Select-Object -First 1
+          if (-not $bank) { $bank = Get-ChildItem build -Recurse -File -Filter 'SkellArtistBankTests.exe' | Select-Object -First 1 }
+          if (-not $bank) { throw 'Native artist bank test executable missing' }
+          & $bank.FullName --live-public
+          if ($LASTEXITCODE -ne 0) { throw "Live public artist catalog failed: $LASTEXITCODE" }
       - name: Stress compiled full rack and print CPU/latency metrics
         run: ctest --test-dir build -C Release --verbose -R SkellPresetRealRackStress
       - name: Prove external VST3 load and audio with owned test fixture

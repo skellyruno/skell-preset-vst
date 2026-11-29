@@ -349,7 +349,7 @@ int main(int argc, char** argv) {
         options.scenes.push_back({"obsidian-factory-noise-70",818,482,0,1,false});
         // Dedicated verified captures for every native effect visualization.
         // No mock UI: each scene switches the actual rack module/editor.
-        const std::array<std::pair<const char*,int>,45> effectScenes {{
+        const std::array<std::pair<const char*,int>,46> effectScenes {{
             {"empty",SkellPresetAudioProcessor::Empty},
             {"eq",SkellPresetAudioProcessor::EQ},
             {"studio-eq",SkellPresetAudioProcessor::StudioEQFX},
@@ -394,7 +394,8 @@ int main(int argc, char** argv) {
             {"mic-modeling",SkellPresetAudioProcessor::MicModelFX},
             {"skelldizer",SkellPresetAudioProcessor::SkelldizerFX},
             {"phase-rotation",SkellPresetAudioProcessor::PhaseRotationFX},
-            {"match-polish",SkellPresetAudioProcessor::MatchPolishFX}
+            {"match-polish",SkellPresetAudioProcessor::MatchPolishFX},
+            {"native-flangus",SkellPresetAudioProcessor::NativeFlangusFX}
         }};
         for(const auto& effect:effectScenes) {
             options.scenes.push_back({juce::String("obsidian-effect-")+effect.first+"-70",818,482,0,1,false});

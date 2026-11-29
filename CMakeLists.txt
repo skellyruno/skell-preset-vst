@@ -131,15 +131,15 @@ endif()
 # An explicit verified bank file can override the checked-in snapshot.
 set(SKELL_ARTIST_BANK_FILE "$ENV{SKELL_ARTIST_BANK_FILE}" CACHE FILEPATH "Native artist bank JSON override")
 option(SKELL_REQUIRE_ARTIST_BANK "Require a native artist bank" ON)
-if(NOT SKELL_ARTIST_BANK_FILE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/catalog/artist-bank-source.xz")
+if(NOT SKELL_ARTIST_BANK_FILE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/catalog/artist-bank.json")
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     set(SKELL_ARTIST_BANK_FILE "${CMAKE_CURRENT_BINARY_DIR}/default_artist_bank.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/catalog/artist-bank-source.xz"
+        "${CMAKE_CURRENT_SOURCE_DIR}/catalog/artist-bank.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/materialize_artist_bank.py")
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/materialize_artist_bank.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/catalog/artist-bank-source.xz" "${SKELL_ARTIST_BANK_FILE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/catalog/artist-bank.json" "${SKELL_ARTIST_BANK_FILE}"
         RESULT_VARIABLE SKELL_BANK_RESULT)
     if(NOT SKELL_BANK_RESULT EQUAL 0)
         message(FATAL_ERROR "Invalid bundled artist catalog")
@@ -315,6 +315,9 @@ if(SKELL_PRESET_ALCHEMIST_RENDERER)
         COMMAND SkellPresetAlchemistRender --smoke-mono)
     add_test(NAME SkellPresetVocalPreviewSmoke
         COMMAND SkellPresetAlchemistRender --preview-smoke)
+    if(SKELL_ARTIST_BANK_FILE)
+        add_test(NAME SkellPresetArtistGainSmoke COMMAND SkellPresetAlchemistRender --artist-gain-smoke)
+    endif()
     add_test(NAME SkellPresetNativeSoundMatchTrialSmoke
         COMMAND SkellPresetAlchemistRender --native-trials-smoke)
     # Serial 5/10/20-instance workload of the real native processor with

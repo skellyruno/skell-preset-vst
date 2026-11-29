@@ -30,7 +30,9 @@ SyncResult syncEmbedded(const juce::File& libraryRoot);
 // Apply a newer, completely validated data-only catalog and cache it for
 // offline use. Never change the loaded processor state or local edited files.
 bool applyPublicUpdate(const juce::File& libraryRoot,const juce::String& bankJson);
-// Bounded HTTPS GET, fixed public GitHub URL, rate-limited per host process.
+// Bounded HTTPS GET from the fixed public GitHub URL (worker/test only).
+juce::String fetchPublicBankJson();
+// Rate-limited per host process.
 // Call only after posting the offline library snapshot to the editor.
 bool refreshPublicBank(const juce::File& libraryRoot);
 } // namespace skellpreset::artistbank

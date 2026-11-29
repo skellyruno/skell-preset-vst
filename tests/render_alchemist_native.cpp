@@ -8,6 +8,7 @@
 #include "../Source/chain/AlchemistNativePreset.h"
 #include "../Source/chain/NativeSoundMatchTrials.h"
 #include "../Source/chain/ABMetrics.h"
+#include "../Source/chain/ArtistBank.h"
 #include "NativeVocalPreview.h"
 #include "NativeVocalAudition.h"
 #include "../Source/chain/VocalStarterChains.h"
@@ -848,7 +849,9 @@ int masterSignalSmoke(){
     const auto personalFile=juce::File::getSpecialLocation(juce::File::tempDirectory)
         .getChildFile("skell-master-qa-"+juce::Uuid().toString()+".skellpreset");
     struct DeleteFixture {juce::File file;~DeleteFixture(){file.deleteFile();}} cleanup{personalFile};
-    if(p->exportPreset(personalFile).failed() || restored->importPreset(personalFile).failed())return 96;
+    if(p->exportPreset(personalFile).failed())return 96;
+    setProcessorParameter(*restored,"delta",1.f); // stale difference-only monitor must not leak into an imported preset
+    if(restored->importPreset(personalFile).failed() || restored->state.getRawParameterValue("delta")->load()>.5f)return 96;
     const float expected=.1f*(1.f+.37f*(std::pow(10.f,6.f/20.f)-1.f))*std::pow(10.f,-3.f/20.f);
     for(int mode:{0,1}){
         setProcessorParameter(*restored,"mode",(float)mode);
@@ -2045,6 +2048,59 @@ int vocalPreviewSmoke() {
     std::puts("PASS: native preview, latency alignment, matched audition WAVs, HTML player, no overwrite and explicit tail");
     return 0;
 }
+// No audition normalization or gain compensation: exercise the packaged
+// catalog through exactly the processor path used by the plugin. The signal
+// is a deterministic voiced fixture, not the artist's original recording.
+int artistGainSmoke() {
+    const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("SkellArtistGainQA-"+juce::Uuid().toString());
+    struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{root};
+    const auto bank=skellpreset::artistbank::syncEmbedded(root);
+    if(bank.error.isNotEmpty() || bank.installed<39 || bank.conflicts!=0)return 1;
+    const auto files=root.getChildFile("Presets").findChildFiles(juce::File::findFiles,false,"*.skellpreset");
+    if(files.size()!=bank.installed)return 2;
+    for(const auto& file:files){
+        skellpreset::package::Document document;
+        if(skellpreset::package::read(file,document).failed())return 3;
+        auto p=std::make_unique<SkellPresetAudioProcessor>();
+        setProcessorParameter(*p,"delta",1.f);
+        if(p->importPreset(file).failed())return 4;
+        auto levelsMatch=[&](SkellPresetAudioProcessor& proc){
+            return std::abs(proc.state.getRawParameterValue("input")->load()-document.inputDb)<.002f &&
+                std::abs(proc.state.getRawParameterValue("output")->load()-document.outputDb)<.002f &&
+                std::abs(proc.state.getRawParameterValue("mix")->load()-document.mix)<.002f &&
+                proc.state.getRawParameterValue("delta")->load()<.5f;
+        };
+        if(!levelsMatch(*p))return 5;
+        juce::MemoryBlock saved;p->getStateInformation(saved);
+        auto restored=std::make_unique<SkellPresetAudioProcessor>();
+        restored->setStateInformation(saved.getData(),(int)saved.getSize());
+        if(!levelsMatch(*restored))return 6;
+        restored.reset();
+        constexpr double sr=48000.;constexpr int blockSize=256,blocks=188;
+        skellpreset::preview::PreviewTransport transport;transport.rate=sr;transport.bpm=120.;
+        p->setPlayHead(&transport);p->prepareToPlay(sr,blockSize);
+        juce::AudioBuffer<float> audio(2,blockSize);juce::MidiBuffer midi;
+        skellpreset::preview::Metrics dry,wet;
+        for(int b=0;b<blocks;++b){
+            for(int n=0;n<blockSize;++n){
+                const double t=(b*blockSize+n)/sr;
+                const float x=(float)((.65+.35*std::sin(2.*juce::MathConstants<double>::pi*3.*t)) *
+                    (.04*std::sin(2.*juce::MathConstants<double>::pi*180.*t)+.015*std::sin(2.*juce::MathConstants<double>::pi*540.*t)));
+                audio.setSample(0,n,x);audio.setSample(1,n,x);
+            }
+            if(!skellpreset::preview::measure(dry,audio,0,blockSize))return 7;
+            transport.sample=b*blockSize;p->processBlock(audio,midi);
+            if(!skellpreset::preview::measure(wet,audio,0,blockSize))return 8;
+        }
+        p->releaseResources();
+        std::printf("ARTIST_GAIN %s input=%+.3f output=%+.3f mix=%.3f rms_delta=%+.3f peak=%+.3f dBFS\n",
+            file.getFileName().toRawUTF8(),document.inputDb,document.outputDb,document.mix,
+            skellpreset::audition::db(wet.rms())-skellpreset::audition::db(dry.rms()),skellpreset::audition::db(wet.peak));
+    }
+    std::printf("PASS: %d artist preset gains preserved by native import and host state recall; unnormalized synthetic audio rendered\n",files.size());
+    return 0;
+}
 int monoSmoke() {
     const auto temp=juce::File::getSpecialLocation(juce::File::tempDirectory);
     const auto input=temp.getNonexistentChildFile("SkellPresetMonoSmoke",".wav",false);
@@ -3041,6 +3097,7 @@ int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI initialiser;
     if(argc==2 && juce::String(argv[1])=="--phase-state-smoke")return phaseStateSmoke();
     if(argc==2 && juce::String(argv[1])=="--preview-smoke")return vocalPreviewSmoke();
+    if(argc==2 && juce::String(argv[1])=="--artist-gain-smoke")return artistGainSmoke();
     if(argc>=5 && argc<=7 && (juce::String(argv[1])=="--preview-starter" || juce::String(argv[1])=="--preview-preset" ||
                                 juce::String(argv[1])=="--audition-starter" || juce::String(argv[1])=="--audition-preset")){
         const bool starter=juce::String(argv[1]).endsWith("-starter");

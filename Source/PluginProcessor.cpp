@@ -2033,6 +2033,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
     else if(index==skellpreset::alchemist_serial_dynamics_blend_trial::factoryIndex)
         loadNativeStages(skellpreset::alchemist_serial_dynamics_blend_trial::stages);
     setReal("mode",1);setReal("mix",1);setReal("input",0);setReal("output",0);
+    setReal("delta",0.f); // explicit preset selection restores normal monitoring
     // Every factory program restores the output stage to verified neutral.
     // No factory carries an invented separation value.
     setReal("stereoSeparation",0);
@@ -2235,6 +2236,9 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     activeSlots.store(doc.activeSlotCount,std::memory_order_release);
     state.state.setProperty("rackSlots",doc.activeSlotCount,nullptr);
     setReal("input",doc.inputDb);setReal("mix",doc.mix);setReal("output",doc.outputDb);
+    // Native packages do not serialize Delta. Match their normal offline playback.
+    // Full DAW state recall remains untouched and still restores Delta.
+    setReal("delta",0.f);
     setReal("mode",(float)doc.mode);
     setReal("micPreOn",doc.micPreOn?1.f:0.f);
     setReal("micPreInput",(float)doc.micPreInput);

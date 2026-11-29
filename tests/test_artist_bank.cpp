@@ -24,6 +24,14 @@ int main(int argc,char** argv){
     struct Cleanup{juce::File file;~Cleanup(){file.deleteRecursively();}} cleanup{root};
     try{
         require(root.createDirectory().wasOk(),"fixture directory");
+        if(argc==2 && juce::String::fromUTF8(argv[1])=="--live-public"){
+            const auto json=artistbank::fetchPublicBankJson();
+            require(json.isNotEmpty(),"public HTTPS fetch failed");
+            const auto received=artistbank::sync(root,json);
+            require(received.error.isEmpty() && received.conflicts==0 && received.installed>=39,"public HTTPS catalog validation failed");
+            std::cout<<"PASS: native HTTPS downloaded and validated "<<received.installed<<" artist presets\n";
+            return 0;
+        }
         auto a=root.getChildFile("a.skellpreset"),b=root.getChildFile("b.skellpreset");package::Document doc;doc.name="QA Artist Main";doc.slots[0].type=4;doc.slots[0].enabled=true;
         require(package::write(a,doc).wasOk(),"fixture package A");doc.outputDb=-2;require(package::write(b,doc).wasOk(),"fixture package B");
         const auto one=bank(a,1),two=bank(b,2,digest(a));auto lib=root.getChildFile("library");
