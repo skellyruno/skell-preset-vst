@@ -3,6 +3,8 @@
 #include <juce_cryptography/juce_cryptography.h>
 #include <set>
 #include <vector>
+#include <chrono>
+#include <mutex>
 #if defined(SKELL_EMBEDDED_ARTIST_BANK)
 #include "SkellArtistBankData.h"
 #endif
@@ -165,11 +167,98 @@ SyncResult sync(const juce::File& root,const juce::String& json) {
     }
     return out;
 }
-SyncResult syncEmbedded(const juce::File& root){
+namespace {
+constexpr juce::int64 maxBankBytes=8*1024*1024;
+juce::String embeddedJson(){
 #if defined(SKELL_EMBEDDED_ARTIST_BANK)
-    return sync(root,juce::String::fromUTF8(SkellArtistBankData::skell_artist_bank_json,SkellArtistBankData::skell_artist_bank_jsonSize));
+    return juce::String::fromUTF8(SkellArtistBankData::skell_artist_bank_json,SkellArtistBankData::skell_artist_bank_jsonSize);
 #else
-    return sync(root,{});
+    return {};
+#endif
+}
+juce::String cachedJson(const juce::File& root){
+    const auto file=root.getChildFile("PublicArtistBank.json");
+    if(root.isSymbolicLink() || file.isSymbolicLink() || !file.existsAsFile() || file.getSize()<=0 || file.getSize()>maxBankBytes)return {};
+    return file.loadFileAsString();
+}
+bool preservesCatalog(const juce::String& next,const juce::String& previous){
+    if(previous.isEmpty())return true;
+    const auto old=juce::JSON::parse(previous).getProperty("entries",{});
+    const auto candidate=juce::JSON::parse(next).getProperty("entries",{});
+    const auto* earlier=old.getArray();const auto* later=candidate.getArray();
+    if(!earlier || !later || earlier->size()>later->size() || later->size()>maxEntries)return false;
+    std::map<juce::String,juce::var> byId;
+    for(const auto& row:*later)byId.emplace(row.getProperty("id",{}).toString(),row);
+    for(const auto& row:*earlier){
+        const auto found=byId.find(row.getProperty("id",{}).toString());
+        if(found==byId.end() || found->second.getProperty("artistId",{}).toString()!=row.getProperty("artistId",{}).toString())return false;
+        const auto history=found->second.getProperty("history",{});
+        const auto priorHistory=row.getProperty("history",{});
+        const auto* hashes=history.getArray();const auto* prior=priorHistory.getArray();
+        if(!hashes || !prior || hashes->size()>256)return false;
+        for(const auto& h:*prior)if(!hashes->contains(h))return false;
+    }
+    return true;
+}
+int generationOf(const juce::String& json){
+    if(json.isEmpty() || json.getNumBytesAsUTF8()>maxBankBytes)return 0;
+    const auto bank=juce::JSON::parse(json);
+    const auto gen=bank.getProperty("generation",0);
+    return bank.isObject() && (int)bank.getProperty("schema",0)==1 && gen.isInt() ? juce::jmax(0,(int)gen) : 0;
+}
+}
+SyncResult syncEmbedded(const juce::File& root){
+    const auto bundled=embeddedJson(),cached=cachedJson(root);
+    if(generationOf(cached)>generationOf(bundled)){
+        auto result=sync(root,cached);
+        if(result.error.isEmpty())return result;
+    }
+    return sync(root,bundled);
+}
+bool applyPublicUpdate(const juce::File& root,const juce::String& json){
+    const int generation=generationOf(json);
+    const auto bundled=embeddedJson(),cached=cachedJson(root);
+    if(generation<=juce::jmax(generationOf(bundled),generationOf(cached)) ||
+       !preservesCatalog(json,bundled) || !preservesCatalog(json,cached))return false;
+    // sync validates ALL entries and archives before touching the library.
+    // Per-preset generations, immutable backups and local-edit checks remain
+    // authoritative even if two different host processes update concurrently.
+    auto result=sync(root,json);
+    if(result.error.isNotEmpty())return false;
+    {
+        LibraryMutationLock lock(root);
+        if(lock.acquired() && !root.isSymbolicLink() && generation>generationOf(cachedJson(root))){
+            if(!atomicWrite(root.getChildFile("PublicArtistBank.json"),juce::MemoryBlock(json.toRawUTF8(),json.getNumBytesAsUTF8())))
+                juce::Logger::writeToLog("Skell public catalog: cache could not be saved");
+        }
+    }
+    return true; // the new library snapshot may contain newly installed entries
+}
+bool refreshPublicBank(const juce::File& root){
+#if JUCE_WINDOWS || JUCE_MAC || JUCE_USE_CURL
+    // A single attempt per five minutes per process; no repeated downloads for
+    // every rack instance, no tokens, uploads, audio or customer identifiers.
+    static std::mutex attemptMutex;
+    static std::chrono::steady_clock::time_point lastAttempt;
+    static bool attempted=false;
+    {
+        std::lock_guard<std::mutex> lock(attemptMutex);
+        const auto now=std::chrono::steady_clock::now();
+        if(attempted && now-lastAttempt<std::chrono::minutes(5))return false;
+        attempted=true;lastAttempt=now;
+    }
+    int status=0;
+    const juce::URL endpoint("https://raw.githubusercontent.com/skellyruno/skell-preset-vst/artist-presets/catalog/artist-bank.json");
+    auto stream=endpoint.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+        .withConnectionTimeoutMs(2500).withNumRedirectsToFollow(0).withStatusCode(&status));
+    if(!stream || status!=200 || stream->getTotalLength()>maxBankBytes)return false;
+    juce::MemoryBlock response;
+    stream->readIntoMemoryBlock(response,(size_t)maxBankBytes+1);
+    if(response.getSize()==0 || response.getSize()>(size_t)maxBankBytes)return false;
+    return applyPublicUpdate(root,juce::String::fromUTF8(static_cast<const char*>(response.getData()),(int)response.getSize()));
+#else
+    (void)root; // offline Linux builds intentionally do not link a TLS backend
+    return false;
 #endif
 }
 } // namespace skellpreset::artistbank

@@ -390,7 +390,7 @@ void PresetBrowser::requestLibraryScan() {
     const auto previousArtists=artistArtwork;
     juce::Component::SafePointer<PresetBrowser> safe(this);
     juce::Thread::launch([safe,revision,folder,previous,previousArtists] {
-        // Worker only: populate the private bundled artist presets before the
+        // Worker only: populate the bundled artist presets before the
         // ordinary snapshot. Existing personal metadata remains authoritative.
         skellpreset::artistbank::SyncResult bank;
         {
@@ -415,6 +415,10 @@ void PresetBrowser::requestLibraryScan() {
             }
             if(safe->libraryScanQueued)safe->requestLibraryScan();
         });
+        // Post the offline result first. Network latency must never delay the
+        // initial list, hold the library mutex or touch the active audio chain.
+        if(skellpreset::artistbank::refreshPublicBank(folder.getParentDirectory()))
+            juce::MessageManager::callAsync([safe]{if(safe && !safe->preferencesReadOnly)safe->requestLibraryScan();});
     });
 }
 

@@ -3,6 +3,9 @@
 #include <juce_cryptography/juce_cryptography.h>
 #include <iostream>
 #include <stdexcept>
+#if defined(SKELL_EMBEDDED_ARTIST_BANK)
+#include "SkellArtistBankData.h"
+#endif
 using namespace skellpreset;
 namespace {
 void require(bool good,const char* message){if(!good)throw std::runtime_error(message);}
@@ -54,6 +57,33 @@ int main(int argc,char** argv){
         require(artistbank::sync(unowned,two).conflicts==1&&digest(localPath)==digest(a),"unmanaged collision survives");
         auto malformed=two.replace(digest(b),juce::String::repeatedString("0",64));auto invalid=root.getChildFile("invalid");require(artistbank::sync(invalid,malformed).error.isNotEmpty()&&!invalid.exists(),"validate before writes");
         if(argc>1){const bool embedded=juce::String::fromUTF8(argv[1])=="--embedded";const auto privateBank=embedded?juce::String{}:juce::File(juce::String::fromUTF8(argv[1])).loadFileAsString();auto target=root.getChildFile("private");auto apply=[&]{return embedded?artistbank::syncEmbedded(target):artistbank::sync(target,privateBank);};auto result=apply();require(result.error.isEmpty()&&result.conflicts==0&&result.installed>0&&result.metadata.size()==(size_t)result.installed,"private catalog native load");require(apply().current==result.installed,"private repeat");int mains=0,adlibs=0;for(const auto& item:result.metadata){mains+=item.second.type=="main";adlibs+=item.second.type=="adlib";}std::cout<<"Private native bank: "<<result.installed<<" packages, "<<mains<<" main, "<<adlibs<<" adlib\n";}
-        std::cout<<"PASS: install, byte identity, idempotence, upgrade, history, downgrade protection, local edit, unmanaged collision, malformed bank\n";return 0;
+        // Test actual public-update and offline-cache code without network.
+        const auto publicRoot=root.getChildFile("public");
+#if defined(SKELL_EMBEDDED_ARTIST_BANK)
+        const auto bundled=artistbank::syncEmbedded(publicRoot);
+        require(bundled.error.isEmpty()&&bundled.installed>0,"public offline baseline");
+        auto initial=juce::JSON::parse(juce::String::fromUTF8(SkellArtistBankData::skell_artist_bank_json,SkellArtistBankData::skell_artist_bank_jsonSize));
+#else
+        auto initial=juce::JSON::parse(one);
+#endif
+        const int initialGeneration=(int)initial.getProperty("generation",0);
+        auto next=initial.clone();auto* nextObject=next.getDynamicObject();
+        nextObject->setProperty("generation",initialGeneration+1);
+        auto rows=next.getProperty("entries",{}).clone();
+        auto fixture=juce::JSON::parse(two).getProperty("entries",{});
+        auto item=fixture.getArray()->getReference(0).clone();
+        item.getDynamicObject()->setProperty("id","remote_update_main");
+        rows.getArray()->add(item);nextObject->setProperty("entries",rows);
+        const auto nextText=juce::JSON::toString(next,true);
+        require(artistbank::applyPublicUpdate(publicRoot,nextText),"public release update");
+        require(!artistbank::applyPublicUpdate(publicRoot,nextText),"same generation rejected");
+        auto reread=artistbank::syncEmbedded(publicRoot);
+        require(reread.error.isEmpty()&&reread.metadata.size()==(size_t)rows.getArray()->size(),"cached release offline recall");
+        auto incomplete=next.clone();incomplete.getDynamicObject()->setProperty("generation",initialGeneration+2);
+        incomplete.getDynamicObject()->setProperty("entries",juce::Array<juce::var>{item});
+        require(!artistbank::applyPublicUpdate(publicRoot,juce::JSON::toString(incomplete,true)),"reject disappearing preset ids");
+        require(!artistbank::applyPublicUpdate(publicRoot,"{bad json"),"malformed remote rejected");
+        require(!artistbank::applyPublicUpdate(publicRoot,juce::JSON::toString(initial,true)),"public downgrade rejected");
+        std::cout<<"PASS: install, byte identity, idempotence, upgrade, history, downgrade protection, local edit, unmanaged collision, malformed bank, public update and offline recall\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
