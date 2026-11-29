@@ -8,13 +8,15 @@
 #include <map>
 #include <memory>
 #include <vector>
-class PresetBrowser final:public juce::Component,public juce::SettableTooltipClient {
+class PresetBrowser final:public juce::Component,public juce::SettableTooltipClient,private juce::Timer {
 public:
     explicit PresetBrowser(SkellPresetAudioProcessor&);
     void paint(juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override {if(onVisibilityChanged)onVisibilityChanged();}
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
     void dockTo(juce::Rectangle<int> workspace);
     void mouseMove(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
@@ -71,6 +73,12 @@ private:
     juce::TextButton thumbnailView{"GRID"},listView{"LIBRARY"},showcaseView{"SHOWCASE"},closeBrowser{"X"};
     juce::TextButton showcasePrevious{"<"},showcaseNext{">"},showcaseLoad{"LOAD"},showcaseFavorite{"FAVORITE"};
     bool showcaseMode=false;
+    float showcaseOffset=0.f;
+    int showcaseLastX=0,showcasePressCard=-1,showcaseIdle=0;
+    bool showcaseDragging=false,showcaseMoved=false;
+    void scrollShowcase(float);
+    void timerCallback() override;
+    juce::Rectangle<int> animatedShowcaseBounds(int) const;
     void setShowcase(bool enabled);
     int showcaseSelection() const;
     int showcaseIndex(int offset,int count,int selected) const noexcept;

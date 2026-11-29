@@ -137,13 +137,16 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
         if(processor.slotType(slot)==SkellPresetAudioProcessor::Empty)return;
         const auto* current=processor.state.getRawParameterValue(
             "s"+juce::String(slot+1)+"_on");
+        if(onBeforeNativeEdit)onBeforeNativeEdit();
         processor.setSlotOn(slot,!(current && current->load()>.5f));
+        if(onAfterNativeEdit)onAfterNativeEdit();
         graphSnapshotValid=false;
         refreshIfChanged();
     };
     slotPower.setWantsKeyboardFocus(true);
     addAndMakeVisible(slotPower);
     modulePicker.onSelect=[this](int type){
+        if(onBeforeNativeEdit)onBeforeNativeEdit();
         const bool wasEmpty=processor.slotType(slot)==SkellPresetAudioProcessor::Empty;
         processor.setSlotType(slot,type);
         // New blank instances must make an inserted effect audible. Preserve
@@ -152,6 +155,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
             processor.setSlotOn(slot,false);
         else if(wasEmpty)
             processor.setSlotOn(slot,true);
+        if(onAfterNativeEdit)onAfterNativeEdit();
         moduleBox.setSelectedId(type+1,juce::dontSendNotification);
         graphSnapshotValid=false;
         refreshIfChanged();
@@ -465,7 +469,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     }
     moduleBox.onChange=[this] {
         const int next=moduleBox.getSelectedId()-1;
-        if(next>=0)processor.setSlotType(slot,next);
+        if(next>=0){if(onBeforeNativeEdit)onBeforeNativeEdit();processor.setSlotType(slot,next);if(onAfterNativeEdit)onAfterNativeEdit();}
         graphSnapshotValid=false;
         refreshIfChanged();
         repaint();

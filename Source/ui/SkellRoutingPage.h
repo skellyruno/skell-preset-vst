@@ -10,8 +10,8 @@ class SkellRoutingPage final:public juce::Component {
     using P=SkellPresetAudioProcessor;
 public:
     explicit SkellRoutingPage(P& p):processor(p){
-        source.addItem("VOCAL - AFTER MIC",1);source.addItem("VOCAL - BEFORE MIC",2);
-        source.addItem("EFFECT INPUT",3);source.addItem("DAW SIDECHAIN",4);
+        source.addItem("Your vocal (default)",1);source.addItem("Raw microphone",2);
+        source.addItem("Effect input",3);source.addItem("External DAW input",4);
         source.setSelectedId(1,juce::dontSendNotification);
         source.setTooltip("Choose the signal that ducks the effect. Link or update to apply.");
         addAndMakeVisible(source);source.onChange=[this]{refresh();};
@@ -78,12 +78,12 @@ public:
             auto& b=targets[(size_t)id];int position=-1;
             for(int n=0;n<processor.activeSlotCount();++n)if(processor.slotIdAt(n)==id){position=n;break;}
             const int type=processor.slotType(id);
-            const bool show=position>=0 && type!=P::Empty;
+            const bool show=position>=0 && valid(id);
             if(b.isVisible()!=show){b.setVisible(show);changed=true;}
             if(!show)continue;
             const auto name=processor.moduleDisplayName(type);
             const juce::String label=juce::String(position+1).paddedLeft('0',2)+"  "+name+
-                (valid(id)?(isConnected(id)?"  [LINKED]":""):"  [N/A]");
+                (isConnected(id)?"  [LINKED]":"");
             if(b.getButtonText()!=label){b.setButtonText(label);changed=true;}
             const bool eligible=valid(id);
             if(b.isEnabled()!=eligible){b.setEnabled(eligible);changed=true;}
@@ -112,7 +112,7 @@ public:
         const int preview=source.getSelectedId();
         changed|=paintTarget!=target || paintPreview!=preview || paintCommitted!=committed || paintLinked!=linked;
         paintTarget=target;paintPreview=preview;paintCommitted=committed;paintLinked=linked;
-        const auto label=linked?(pending?"UPDATE SOURCE":"UNLINK EFFECT"):"LINK EFFECT";
+        const auto label=linked?(pending?"UPDATE SOURCE":"REMOVE SIDECHAIN"):"ADD SIDECHAIN";
         if(connect.getButtonText()!=label){connect.setButtonText(label);changed=true;}
         source.setEnabled(available);
         // A stable page needs no repaint; live metering invalidates only its own region.
@@ -128,11 +128,11 @@ public:
         Theme::selectFor(processor.state);
         Theme::panelBox(g,getLocalBounds().toFloat(),9.f);
         Theme::fittedText(g,"SIDECHAIN",{24,18,530,36},26.f,Theme::white,true);
-        Theme::fittedText(g,"Use one signal to lower an effect while it plays.",{24,57,getWidth()-48,23},13.f,Theme::muted);
+        Theme::fittedText(g,"Keep your vocal clear while delay or reverb plays.",{24,57,getWidth()-48,23},13.f,Theme::muted);
         g.setColour(Theme::stroke);g.drawHorizontalLine(88,24.f,(float)getWidth()-24.f);
         Theme::panelBox(g,{18.f,103.f,268.f,408.f},8.f);
-        Theme::text(g,"SIGNAL",{30,111,244,25},14.f,Theme::white,true);
-        Theme::text(g,"CHOOSE EFFECT",{318,106,getWidth()-342,24},14.f,Theme::white,true);
+        Theme::text(g,"2. SOURCE (OPTIONAL)",{30,111,244,25},14.f,Theme::white,true);
+        Theme::text(g,"1. CHOOSE AN EFFECT",{318,106,getWidth()-342,24},14.f,Theme::white,true);
         if(valid(target)){
             const bool linked=isConnected(target);
             const bool same=linked && source.getSelectedId()==committedSource(target);
@@ -153,7 +153,7 @@ public:
         int linkedCount=0,eligible=0,occupied=0;
         for(int i=0;i<processor.activeSlotCount();++i){
             const int id=processor.slotIdAt(i);
-            if(processor.slotType(id)==P::Empty)continue;
+            if(!valid(id))continue;
             ++occupied;
             if(valid(id)){++eligible;if(isConnected(id))++linkedCount;}
         }
@@ -175,7 +175,7 @@ public:
         selectTarget(id);source.setSelectedId(4,juce::dontSendNotification);
         const bool unchanged=read(suffix)==oldOn && read(prefix+"duckExternal")==oldExternal;
         apply(true,false);const bool linked=isConnected(id) && read(prefix+"duckExternal")>.5f;
-        const bool unlinkLabel=connect.getButtonText()=="UNLINK EFFECT";
+        const bool unlinkLabel=connect.getButtonText()=="REMOVE SIDECHAIN";
         source.setSelectedId(2,juce::dontSendNotification);refresh();
         const bool previewSafe=isConnected(id) && read(prefix+"duckExternal")>.5f &&
             connect.getButtonText()=="UPDATE SOURCE";
@@ -214,7 +214,7 @@ private:
     juce::Rectangle<int> targetBounds(int position) const{
         int count=0,displayIndex=0;
         for(int i=0;i<processor.activeSlotCount();++i){
-            if(processor.slotType(processor.slotIdAt(i))==P::Empty)continue;
+            if(!valid(processor.slotIdAt(i)))continue;
             if(i<position)++displayIndex;
             ++count;
         }

@@ -10,7 +10,10 @@ int main(){
         Capture c;Profile p;bool done=false;c.start();
         std::vector<float> b(257,0.f);
         for(int n=0;n<rate*20/257+1;++n)c.push(b.data(),nullptr,257,rate);
-        if(!c.read(p,done)||!done||p.valid())return 1;
+        if(!c.read(p,done)||done||p.valid()||p.elapsed!=0.f)return 1;
+        // Long leading silence must not consume the actual capture budget.
+        for(int n=0;n<rate*7/257+1;++n){for(int i=0;i<257;++i)b[i]=.12f*std::sin(6.283185307179586*220.*(n*257+i)/rate);c.push(b.data(),nullptr,257,rate);}
+        if(!c.read(p,done)||!done||!p.valid())return 17;
         c.cancel();if(c.read(p,done))return 2;
         c.start();if(c.read(p,done))return 3;
         int frame=0;

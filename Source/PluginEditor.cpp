@@ -127,7 +127,7 @@ void setParam(SkellPresetAudioProcessor& p,const juce::String& id,float physical
 }
 }
 
-class SkellPresetAudioProcessorEditor::Canvas final:public juce::Component,private juce::Timer {
+class SkellPresetAudioProcessorEditor::Canvas final:public juce::Component,private juce::Timer,private juce::AudioProcessorParameter::Listener {
 public:
     Canvas(SkellPresetAudioProcessorEditor& owner,SkellPresetAudioProcessor& p)
     : outer(owner),processor(p),chain(p),slot(p),idle(p),routing(p),browser(p),micPanel(p),skin(std::make_unique<skellcore::ui::LookAndFeel>(skellcore::ui::Theme::neon())) {
@@ -199,8 +199,8 @@ public:
         undo.setButtonText(juce::String::charToString(0x21B6));
         redo.setButtonText(juce::String::charToString(0x21B7));
         undo.setTitle("Undo");redo.setTitle("Redo");
-        undo.setTooltip("Undo preset load, native rack removal or routing (Ctrl+Z). Hosted VST3 state excluded.");
-        redo.setTooltip("Redo preset load, native rack removal or routing (Ctrl+Y or Ctrl+Shift+Z)");
+        undo.setTooltip("Undo your last native edit (Ctrl+Z). Hosted plugin internals excluded.");
+        redo.setTooltip("Redo your last native edit (Ctrl+Y or Ctrl+Shift+Z)");
         style(undo);style(redo);
         addAndMakeVisible(undo);addAndMakeVisible(redo);
         undo.onClick=[this]{if(matchPanel.isVisible())closeMatch();restoreHistory(undoStates,redoStates);};
@@ -442,6 +442,8 @@ public:
         };
         chain.onBeforeRemove=[this]{if(matchPanel.isVisible())closeMatch();prepareHistory();};
         chain.onAfterRemove=[this]{commitHistory();};
+        slot.onBeforeNativeEdit=[this]{if(matchPanel.isVisible())closeMatch();prepareHistory();};
+        slot.onAfterNativeEdit=[this]{commitHistory();};
         browser.onBeforeLoad=[this]{if(matchPanel.isVisible())closeMatch();prepareHistory();};
         browser.onLoadFailed=[this]{pendingHistory.reset();updateHistoryButtons();};
         browser.onLoaded=[this]{
@@ -459,7 +461,9 @@ public:
         micPanel.onClose=[this]{micButton.repaint();};
         setTheme((int)processor.state.state.getProperty("uiTheme",0),false);
         addMouseListener(this,true); // Outside clicks on child panels dismiss the overlay.
-        resized();refresh();startTimerHz(30);
+        resized();refresh();
+        for(auto* parameter:processor.getParameters())parameter->addListener(this);
+        startTimerHz(30);
     }
     void syncMasterReadouts(){
         const std::array<juce::Slider*,3> sliders{{&input,&mix,&output}};
@@ -513,7 +517,7 @@ public:
         return {Theme::green,Theme::panel,Theme::white,Theme::muted,
                 juce::Colour(0xd9000000)};
     }
-    ~Canvas()override {stopTimer();closeMatch();matchPool.removeAllJobs(true,-1);processor.closeHostedVST3Editors();setLookAndFeel(nullptr);}
+    ~Canvas()override {stopTimer();for(auto* parameter:processor.getParameters())parameter->removeListener(this);closeMatch();matchPool.removeAllJobs(true,-1);processor.closeHostedVST3Editors();setLookAndFeel(nullptr);}
     struct BypassShade final:juce::Component {
         void paint(juce::Graphics& g)override {
             g.setColour(Theme::bg.withAlpha(.57f));g.fillRoundedRectangle(getLocalBounds().toFloat(),10.f);
@@ -757,11 +761,11 @@ public:
         return type!=SkellPresetAudioProcessor::Empty && type!=SkellPresetAudioProcessor::ExternalVST3;
     }
     bool focusVisible()const noexcept{
-        return !editingIdle&&!routing.isVisible()&&nativeVisualAvailable()&&(rackHidden||macroOpen);
+        return false; // Native effect faces never expand into the stage.
     }
-    bool drawerVisible()const noexcept{return !routing.isVisible()&&macroOpen&&(editingIdle||nativeVisualAvailable());}
+    bool drawerVisible()const noexcept{return !routing.isVisible()&&macroOpen&&editingIdle;}
     bool visualNavigationVisible()const noexcept{
-        return !routing.isVisible()&&(editingIdle||focusVisible());
+        return !routing.isVisible()&&editingIdle;
     }
     juce::Rectangle<int> liveNavigationBounds()const noexcept{
         return focusVisible()?focusVisual.getBounds():idle.getBounds();
@@ -781,7 +785,7 @@ public:
     }
     void toggleDrawerEdge(){
         if(routing.isVisible()||browser.isVisible()||settingsPanel.isVisible()||micPanel.isVisible())return;
-        if(!editingIdle&&!nativeVisualAvailable())return;
+        if(!editingIdle)return;
         macroOpen=!macroOpen;slot.dismissTransientOverlays();refresh();
     }
     void updateFocusVisual(){
@@ -863,8 +867,8 @@ public:
             if(edge->isVisible()&&!canvasBounds.contains(edge->getBounds()))
                 issues.add("Workspace edge outside canvas");
         for(const auto* edge:{&visualLeftEdge,&visualRightEdge,&drawerEdge}){
-            if(edge->isVisible()!=visualNavigationVisible())
-                issues.add("Visual arrow leaked onto a non-live editor");
+            if(edge->isVisible())
+                issues.add("Removed visual navigation arrow is still visible");
             if(edge->isVisible()&&!liveNavigationBounds().contains(edge->getBounds()))
                 issues.add("Visual arrow outside live visualization");
         }
@@ -1226,6 +1230,15 @@ public:
         const bool newLoadClearsRedo=!redo.isEnabled();
         if(!loadedDeuce || !undoRecalled || !redoRecalled || !newLoadClearsRedo)
             issues.add("Header Undo/Redo does not restore native factory preset state");
+        undoStates.clear();redoStates.clear();pendingHistory.reset();updateHistoryButtons();
+        if(auto* p=processor.state.getParameter("micPreInput")){
+            const float before=p->getValue(),after=before>.5f?.25f:.75f;
+            p->beginChangeGesture();p->setValueNotifyingHost(after);p->endChangeGesture();flushGestureHistory();
+            const float changed=p->getValue();const bool recorded=undo.isEnabled()&&!redo.isEnabled()&&std::abs(changed-before)>.0001f;
+            undo.onClick();const bool reverted=std::abs(p->getValue()-before)<.0001f&&redo.isEnabled()&&!undo.isEnabled();
+            redo.onClick();const bool restored=std::abs(p->getValue()-changed)<.0001f&&undo.isEnabled()&&!redo.isEnabled();
+            undo.onClick();if(!recorded||!reverted||!restored)issues.add("Native parameter gesture Undo/Redo regressed");
+        }else issues.add("Undo test parameter missing");
         undoStates.clear();redoStates.clear();pendingHistory.reset();updateHistoryButtons();
         const int beforeTheme=selectedTheme;
         themeButton.onClick();
@@ -1679,7 +1692,6 @@ public:
         rackInnerEdge.configure(rackOnRight?WorkspaceEdge::Right:WorkspaceEdge::Left,"Hide effect rack");
         rackOuterEdge.setVisible(true);rackInnerEdge.setVisible(!rackHidden);
         // No visual handles over effect knobs, empty slots or routing pages.
-        const bool visualNav=visualNavigationVisible();
         const auto live=liveNavigationBounds();
         visualLeftEdge.setBounds(live.getX()+2,live.getY()+20,15,juce::jmax(44,live.getHeight()-36));
         visualRightEdge.setBounds(live.getRight()-17,live.getY()+20,15,juce::jmax(44,live.getHeight()-36));
@@ -1688,7 +1700,7 @@ public:
         drawerEdge.setBounds(live.getX()+18,live.getBottom()-14,live.getWidth()-36,14);
         drawerEdge.configure(drawerVisible()?WorkspaceEdge::Down:WorkspaceEdge::Up,"Click or drag vertically: sound controls");
         for(auto* edge:{&visualLeftEdge,&visualRightEdge,&drawerEdge}){
-            edge->setVisible(visualNav);edge->setContextHover(false);
+            edge->setVisible(false);edge->setContextHover(false);
         }
         moonButton.setBounds(idle.moonBounds().translated(idle.getX(),idle.getY()));
         moonButton.setVisible(editingIdle);moonButton.expanded=drawerVisible();
@@ -1824,6 +1836,7 @@ public:
         resized();updateFocusVisual();repaint();
     }
     void timerCallback() override{
+        flushGestureHistory();
         updateVisualHover();
         processor.refreshHostedLatency();
         if(micPanel.isVisible())micPanel.refreshIfChanged();
@@ -1937,13 +1950,9 @@ public:
             ok &= workspaceBounds().getWidth()==1140;
             ok &= !rackOuterEdge.releaseGesture(2,25)&&rackHidden;
             ok &= rackOuterEdge.releaseGesture(0,0)&&!rackHidden&&chain.isVisible();
-            ok &= visualLeftEdge.releaseGesture(22,0)&&routing.isVisible();
             ok &= !visualLeftEdge.isVisible()&&!visualRightEdge.isVisible()&&!drawerEdge.isVisible();
-            closeRouting();ok &= !routing.isVisible();
-            ok &= !drawerEdge.releaseGesture(0,26)&&!drawerVisible();
-            ok &= drawerEdge.releaseGesture(0,-26)&&drawerVisible();
-            ok &= !drawerEdge.releaseGesture(0,-26)&&drawerVisible();
-            ok &= drawerEdge.releaseGesture(0,26)&&!drawerVisible();
+            toggleDrawerEdge();ok &= drawerVisible();
+            toggleDrawerEdge();ok &= !drawerVisible();
         }
         editingIdle=false;macroOpen=false;refresh();
         // Check hit testing on the physical rack borders while an ordinary
@@ -1961,12 +1970,8 @@ public:
             ok &= rackInnerEdge.testHoverPaint()&&rackOuterEdge.testHoverPaint();
             ok &= rackInnerEdge.releaseGesture(0,0)&&rackHidden&&!chain.isVisible();
             ok &= rackOuterEdge.testHoverPaint();
-            if(nativeVisualAvailable()){
-                ok &= focusVisual.isVisible()&&!slot.isVisible()&&drawerEdge.isVisible();
-                ok &= drawerEdge.testHoverPaint()&&visualLeftEdge.testHoverPaint()&&visualRightEdge.testHoverPaint();
-                ok &= drawerEdge.releaseGesture(0,-26)&&focusVisual.isVisible()&&drawerVisible();
-                ok &= drawerEdge.releaseGesture(0,26)&&focusVisual.isVisible()&&!drawerVisible();
-            }
+            ok &= slot.isVisible()&&!focusVisual.isVisible()&&!drawerVisible();
+            toggleDrawerEdge();ok &= !drawerVisible();
             ok &= rackOuterEdge.releaseGesture(0,0)&&slot.isVisible()&&!focusVisual.isVisible();
         }
         dockRack(savedDock);editingIdle=savedIdle;macroOpen=savedMacro;refresh();
@@ -2041,7 +2046,37 @@ private:
     struct HistorySnapshot {
         juce::MemoryBlock state;
         juce::File selectedPreset;
+        struct Value {int index;float normalized;};
+        std::vector<Value> values;
     };
+    std::vector<HistorySnapshot::Value> gestureValues;
+    std::vector<int> activeGestures;
+    bool historyRestoring=false;
+    void parameterValueChanged(int,float) override {}
+    void parameterGestureChanged(int index,bool starting) override {
+        // Hosts may deliver parameter callbacks on the audio thread. Never
+        // allocate, journal automation playback or touch widgets there.
+        auto* mm=juce::MessageManager::getInstanceWithoutCreating();
+        if(!mm||!mm->isThisTheMessageThread()||historyRestoring||pendingHistory)return;
+        const auto& parameters=processor.getParameters();
+        if(!juce::isPositiveAndBelow(index,parameters.size()))return;
+        if(starting){
+            if(activeGestures.empty())flushGestureHistory();
+            // A real local UI gesture begins with the old normalized value.
+            if(std::none_of(gestureValues.begin(),gestureValues.end(),[index](const auto& v){return v.index==index;}))
+                gestureValues.push_back({index,parameters[index]->getValue()});
+            if(std::find(activeGestures.begin(),activeGestures.end(),index)==activeGestures.end())activeGestures.push_back(index);
+        }else activeGestures.erase(std::remove(activeGestures.begin(),activeGestures.end(),index),activeGestures.end());
+    }
+    void flushGestureHistory(){
+        if(!activeGestures.empty()||gestureValues.empty()||historyRestoring||pendingHistory)return;
+        HistorySnapshot edit;
+        const auto& parameters=processor.getParameters();
+        for(const auto& v:gestureValues)if(juce::isPositiveAndBelow(v.index,parameters.size())&&std::abs(parameters[v.index]->getValue()-v.normalized)>1.e-7f)edit.values.push_back(v);
+        gestureValues.clear();
+        if(edit.values.empty())return;
+        pushHistory(undoStates,std::move(edit));redoStates.clear();updateHistoryButtons();
+    }
     static constexpr size_t historyLimit=12;
     std::vector<HistorySnapshot> undoStates,redoStates;
     std::unique_ptr<HistorySnapshot> pendingHistory;
@@ -2081,7 +2116,7 @@ private:
         if(matchPolish){HistorySnapshot snapshot;if(!processor.canPolishInput()||!makeSnapshot(snapshot)){matchPanel.update(SkellMatchPanel::Problem,"Insert a fresh empty Skell Preset after your existing vocal effects. Your current rack is unchanged.",0,0,false);return;}matchPolishStart=std::move(snapshot);}
         matchListening=true;matchStarted=juce::Time::getMillisecondCounterHiRes();
         if(!processor.startLiveMatch()){matchListening=false;matchPanel.update(SkellMatchPanel::Problem,"Not enough memory for local analysis. Close other plugins and retry.",0.f,0.f,false);return;}
-        matchPanel.update(SkellMatchPanel::Listening,matchPolish?juce::String("Play your already mixed vocal. Only small, verified corrections will be added."):juce::String(skellpreset::liveMatch::guideFor(matchPanel.selectedStyle()).name)+" auto mix. Play an isolated vocal; your rack is unchanged until validation.",0.f,0.f,false);
+        matchPanel.update(SkellMatchPanel::Listening,matchPolish?juce::String("Sing into your monitored mic or play your mixed vocal. Small corrections only."):juce::String("Sing or speak into your monitored mic, or play a dry vocal. No transport required."),0.f,0.f,false);
     }
     struct MatchOptimizationResult {std::atomic<bool> cancel{false},done{false};std::atomic<int> progress{0};skellpreset::liveMatch::Optimization result;skellpreset::liveMatch::Profile target;skellpreset::liveMatch::MixStyle style=skellpreset::liveMatch::MixStyle::Balanced;bool reference=false,refinement=false,polish=false;skellpreset::liveMatch::PolishResult polishResult;skellpreset::liveMatch::MixIntent intent;skellpreset::liveMatch::Profile beat;std::optional<skellpreset::liveMatch::Recipe> previous;HistorySnapshot rackAtStart;};
     void finishMatch(const skellpreset::liveMatch::Profile& profile,bool reference,std::shared_ptr<skellpreset::liveMatch::Audio> audio={},const skellpreset::liveMatch::MixIntent* refinement=nullptr){
@@ -2158,7 +2193,7 @@ private:
         if(!matchPanel.isVisible())return;
         if(matchOptimization){
             if(matchOptimization->done.load(std::memory_order_acquire)){auto job=std::move(matchOptimization);if(!job->cancel.load(std::memory_order_relaxed))applyOptimizedMatch(*job);}
-            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Comparing native tone and space candidates: "+juce::String(n)+". Checking held-out phrase before applying.",std::min(.95f,n/(float)(matchOptimization->polish?18:matchOptimization->reference?skellpreset::liveMatch::referenceBudget+skellpreset::liveMatch::mixRefinementBudget:skellpreset::liveMatch::autoMixBudget)),0.f,true);}
+            else {const int n=matchOptimization->progress.load(std::memory_order_relaxed);matchPanel.update(SkellMatchPanel::Refining,"Analyzing locally: "+juce::String(n)+" candidates checked. Usually 10–20 seconds after capture.",std::min(.95f,n/(float)(matchOptimization->polish?18:matchOptimization->reference?skellpreset::liveMatch::referenceBudget+skellpreset::liveMatch::mixRefinementBudget:skellpreset::liveMatch::autoMixBudget)),0.f,true);}
             return;
         }
         if(matchFile&&matchFile->done.load(std::memory_order_acquire)){auto completed=std::move(matchFile);if(!completed->cancel.load(std::memory_order_relaxed)){
@@ -2166,17 +2201,17 @@ private:
             else finishMatch(completed->profile,completed->reference,completed->audio);}return;}
         if(!matchListening)return;
         skellpreset::liveMatch::Profile profile;bool done=false;
-        processor.readLiveMatch(profile,done);
+        const bool receiving=processor.readLiveMatch(profile,done);
         if(done){
             std::shared_ptr<skellpreset::liveMatch::Audio> audio;
             if(profile.valid())try{audio=std::make_shared<skellpreset::liveMatch::Audio>();if(!processor.copyLiveMatchAudio(*audio))audio.reset();}catch(const std::bad_alloc&){audio.reset();}
             finishMatch(profile,false,std::move(audio));return;
         }
         const auto seconds=(juce::Time::getMillisecondCounterHiRes()-matchStarted)*.001;
-        if(seconds>45.){processor.cancelLiveMatch();matchListening=false;matchPanel.update(SkellMatchPanel::Problem,"No usable vocal input. Play audio in your DAW or choose Dry File.",0.f,0.f,false);return;}
+        if(seconds>45.){processor.cancelLiveMatch();matchListening=false;matchPanel.update(SkellMatchPanel::Problem,receiving?"Not enough audible vocal. Raise mic gain or choose Dry File.":"No input from the host. Enable your mixer mic input and monitoring, or choose Dry File.",0.f,0.f,false);return;}
         const bool more=seconds>6.&&profile.active<4.f;
-        matchPanel.update(more?SkellMatchPanel::More:SkellMatchPanel::Listening,
-            more?"Need more audio — keep the isolated vocal playing.":juce::String(profile.active,1)+" / 4.0 s of audible input. Your rack is unchanged.",
+        const auto guidance=!receiving?juce::String("Waiting for DAW input. Enable mic monitoring or play a clip."):profile.elapsed==0.f?juce::String("Mic armed — start singing or speaking."):juce::String(profile.active,1)+" / 4.0 s audible. "+(more?"Keep singing or speaking.":"Collecting your vocal.");
+        matchPanel.update(more?SkellMatchPanel::More:SkellMatchPanel::Listening,guidance,
             std::min(profile.active/4.f,profile.elapsed/6.f),processor.getInputPeak(),false);
     }
     void chooseMatchFile(bool reference,bool beat=false){
@@ -2236,6 +2271,7 @@ private:
         stack.push_back(std::move(snapshot));
     }
     void prepareHistory() {
+        flushGestureHistory();
         pendingHistory.reset();
         HistorySnapshot snapshot;
         if(makeSnapshot(snapshot))
@@ -2243,6 +2279,8 @@ private:
     }
     void commitHistory() {
         if(!pendingHistory)return;
+        HistorySnapshot after;
+        if(makeSnapshot(after)&&after.state==pendingHistory->state&&after.selectedPreset==pendingHistory->selectedPreset){pendingHistory.reset();return;}
         pushHistory(undoStates,std::move(*pendingHistory));
         pendingHistory.reset();
         redoStates.clear();
@@ -2250,9 +2288,18 @@ private:
     }
     void restoreHistory(std::vector<HistorySnapshot>& from,
                         std::vector<HistorySnapshot>& to) {
+        flushGestureHistory();
         if(from.empty())return;
         HistorySnapshot current;
+        if(!from.back().values.empty()){
+            const auto& parameters=processor.getParameters();
+            for(const auto& v:from.back().values)if(juce::isPositiveAndBelow(v.index,parameters.size()))current.values.push_back({v.index,parameters[v.index]->getValue()});
+            juce::ScopedValueSetter<bool> restoring(historyRestoring,true);
+            for(const auto& v:from.back().values)if(juce::isPositiveAndBelow(v.index,parameters.size())){auto* p=parameters[v.index];p->beginChangeGesture();p->setValueNotifyingHost(v.normalized);p->endChangeGesture();}
+            from.pop_back();pushHistory(to,std::move(current));updateHistoryButtons();refresh();return;
+        }
         if(!makeSnapshot(current))return;
+        juce::ScopedValueSetter<bool> restoring(historyRestoring,true);
         auto target=std::move(from.back());
         from.pop_back();
         // These snapshots were produced by getStateInformation itself.

@@ -149,8 +149,7 @@ public:
         for(int i=0;i<3;++i)for(int j=0;j<2;++j)g.fillEllipse(294.f+i*5,18.f+j*5,2.f,2.f);
         g.setColour(Theme::stroke.withAlpha(.72f));g.drawLine(13.f,40.f,587.f,40.f,.8f);
         const bool active=phase==Listening||phase==More||phase==Refining||phase==Reading;
-        if(active)orb.draw(g,{20.f,50.f,210.f,210.f},rotation,smoothedEnergy,fraction,phase==Refining);
-        else radar.draw(g,{29.f,59.f,192.f,192.f},rotation,false);
+        radar.draw(g,{29.f,59.f,192.f,192.f},rotation,active);
         if(phase==Done||phase==Problem){
             const float x=201.f,y=232.f;g.setColour(Theme::bg);g.fillEllipse(x-12,y-12,24,24);g.setColour(tint);g.drawEllipse(x-12,y-12,24,24,1.3f);
             if(phase==Done){juce::Path check;check.startNewSubPath(x-5,y);check.lineTo(x-1,y+4);check.lineTo(x+6,y-5);g.strokePath(check,juce::PathStrokeType(1.9f));}
@@ -170,7 +169,7 @@ public:
             Theme::fittedText(g,"YOUR CURRENT RACK STAYS UNTIL VALIDATION",{263,270,313,17},9.5f,Theme::muted,true,juce::Justification::centred);return;
         }
         Theme::fittedText(g,active?"ANALYZING SIGNAL":phase==Done?"MATCH COMPLETE":"INPUT REQUIRED",{14,267,222,22},11.f,tint,true,juce::Justification::centred);
-        const char* title=phase==Done?(polishing?"Polish complete":"Your preset is ready"):phase==Problem?"More information needed":phase==Refining?"Refining your preset":phase==Reading?"Analyzing vocal file":phase==More?"Keep playing your vocals":polishing?"Listening to your mix":"Listening to your dry vocals";
+        const char* title=phase==Done?(polishing?"Polish complete":"Your preset is ready"):phase==Problem?"More information needed":phase==Refining?"Refining your preset":phase==Reading?"Analyzing vocal file":phase==More?"Keep singing or speaking":polishing?"Listening to your mix":"Listening to your dry vocals";
         g.setColour(Theme::white);g.setFont(Theme::font(20.f,true));g.drawFittedText(title,{263,50,313,46},juce::Justification::centredLeft,2,.84f);
         g.setColour(Theme::white);g.setFont(Theme::font(13.5f));g.drawFittedText(message,{263,102,313,54},juce::Justification::topLeft,4,.84f);
         Theme::fittedText(g,phase==Done?"COMPLETE":phase==Problem?"CHECK INPUT":phase==Refining?"VALIDATING":phase==Reading?"READING FILE":"CAPTURING",{263,162,158,18},10.5f,tint,true);
@@ -198,7 +197,7 @@ private:
     juce::Rectangle<int> scaled(juce::Rectangle<int> b) const noexcept {return b.toFloat().transformedBy(juce::AffineTransform::scale(getWidth()/600.f,getHeight()/304.f)).toNearestInt();}
     void advanceAnimation(float seconds){
         const float dt=juce::jmax(0.f,seconds);
-        rotation=std::fmod(rotation+dt*juce::MathConstants<float>::twoPi/18.f,juce::MathConstants<float>::twoPi);
+        rotation=std::fmod(rotation+dt*juce::MathConstants<float>::twoPi/8.f,juce::MathConstants<float>::twoPi);
         smoothedEnergy+=(energy-smoothedEnergy)*(1.f-std::exp(-dt*9.f));
         repaint(scaled({18,48,214,214}));
     }
@@ -208,7 +207,7 @@ private:
             juce::jlimit(limits.getY(),juce::jmax(limits.getY(),limits.getBottom()-getHeight()),p.y));
     }
     void syncAnimation(){
-        if(isShowing()&&(phase==Listening||phase==More||phase==Reading||phase==Refining)){lastTime=juce::Time::getMillisecondCounterHiRes();startTimerHz(30);}
+        if(isShowing()){if(!isTimerRunning()){lastTime=juce::Time::getMillisecondCounterHiRes();startTimerHz(30);}}
         else stopTimer();
     }
     void timerCallback()override{

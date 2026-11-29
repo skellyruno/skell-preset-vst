@@ -13,20 +13,23 @@ public:
         auto bounds=getLocalBounds().toFloat().reduced(.65f);
         if(bounds.isEmpty())return;
         if(getButtonText()=="STAGE_HOME") {
-            // Transparent accessible wordmark hit area; no Stage button face.
-            if(over || hasKeyboardFocus(true)){
-                g.setColour(Theme::muted.withAlpha(.48f));
-                g.drawLine(2.f,bounds.getBottom()-1.f,bounds.getRight()-2.f,bounds.getBottom()-1.f,1.f);
+            // The wordmark remains a transparent stage shortcut; hover must
+            // not draw an unexplained underline across the tagline.
+            if(hasKeyboardFocus(true)&&!over){
+                g.setColour(Theme::muted.withAlpha(.35f));
+                g.drawRoundedRectangle(bounds,4.f,.7f);
             }
             return;
         }
         const bool enabled=isEnabled();
         const auto caption=getButtonText();
         if(getComponentID()=="header-control"){
-            const auto r=skellpreset::header::face(g,getLocalBounds().toFloat(),enabled,over,down,getToggleState(),hasKeyboardFocus(true));
+            const bool history=caption.length()==1&&(caption[0]==0x21B6||caption[0]==0x21B7);
+            const auto r=skellpreset::header::face(g,getLocalBounds().toFloat(),enabled,enabled&&over,enabled&&down,history?enabled:getToggleState(),enabled&&hasKeyboardFocus(true));
             const float cx=r.getCentreX(),cy=r.getCentreY();
             g.setColour(enabled?(getToggleState()?Theme::green:Theme::white):Theme::muted.withAlpha(.45f));
-            if(caption.length()==1&&(caption[0]==0x21B6||caption[0]==0x21B7)){
+            if(history){
+                g.setColour(enabled?Theme::green:Theme::muted.withAlpha(.28f));
                 const float d=caption[0]==0x21B7?-1.f:1.f;
                 juce::Path path;path.startNewSubPath(cx-d,cy-6);path.lineTo(cx-5*d,cy-2);path.lineTo(cx-d,cy+2);
                 path.startNewSubPath(cx-5*d,cy-2);path.lineTo(cx+2*d,cy-2);path.cubicTo(cx+8*d,cy-2,cx+8*d,cy+6,cx+1*d,cy+6);path.lineTo(cx-d,cy+6);

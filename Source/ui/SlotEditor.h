@@ -102,6 +102,7 @@ class SlotEditor final:public juce::Component {
 public:
     explicit SlotEditor(SkellPresetAudioProcessor& p);
     ~SlotEditor() override;
+    std::function<void()> onBeforeNativeEdit,onAfterNativeEdit;
     std::function<void()> onBackgroundClick; // legacy callback; home is reached by Escape or canvas gap
     static juce::Rectangle<int> homeReturnBounds() noexcept {return {};}
     bool testHomeReturnHitZonesForTest() const noexcept {return homeReturnBounds().isEmpty();}

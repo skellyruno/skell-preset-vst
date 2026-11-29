@@ -195,7 +195,9 @@ void ChainPanel::toggleSlotPower(int physicalSlot) {
        processor.slotType(physicalSlot)==SkellPresetAudioProcessor::Empty)return;
     const auto* value=processor.state.getRawParameterValue(
         "s"+juce::String(physicalSlot+1)+"_on");
+    if(onBeforeRemove)onBeforeRemove();
     processor.setSlotOn(physicalSlot,!(value && value->load()>.5f));
+    if(onAfterRemove)onAfterRemove();
     visualSnapshotValid=false;
     repaint();
 }
@@ -491,10 +493,10 @@ void ChainPanel::paint(juce::Graphics& g) {
     g.setColour(Theme::panelAlt);g.fillRoundedRectangle(dock,5.f);
     g.setColour(Theme::stroke.withAlpha(.7f));
     g.drawRoundedRectangle(dock,5.f,.85f);
-    Theme::text(g,"SIDECHAIN",{18,dockTop+3,116,17},11.f,Theme::white,true);
+    Theme::text(g,links?"SIDECHAIN":"ADD SIDECHAIN",{18,dockTop+3,116,17},11.f,Theme::white,true);
     const auto linkButton=juce::Rectangle<float>(137.f,(float)dockTop+3.f,62.f,19.f);
     g.setColour(Theme::stroke.withAlpha(.58f));g.fillRoundedRectangle(linkButton,4.f);
-    Theme::text(g,"LINKS",{137,dockTop+3,62,19},10.f,Theme::green,true,juce::Justification::centred);
+    Theme::text(g,links?"EDIT":"+ ADD",{137,dockTop+3,62,19},10.f,Theme::green,true,juce::Justification::centred);
     Theme::fittedText(g,juce::String(links)+(links==1?" LINKED EFFECT":" LINKED EFFECTS"),{18,dockTop+23,181,18},10.f,links?Theme::green:Theme::muted,true);
     // Reordering remains available through gestures and the context menu.
     // The visible FX movement/status strip is intentionally removed.
@@ -599,8 +601,10 @@ void ChainPanel::selectContextAction(int index) {
         movePhysicalSlot(physical,position+1);
     if(index==4)toggleSlotPower(physical);
     if(index==5) {
+        if(onBeforeRemove)onBeforeRemove();
         processor.setSlotOn(physical,false);
         processor.setSlotType(physical,SkellPresetAudioProcessor::Empty);
+        if(onAfterRemove)onAfterRemove();
     }
     if(index==6){removeEffectAt(position);return;}
     if(index==7){if(onRoutingRequest)onRoutingRequest(physical);return;}
@@ -629,7 +633,9 @@ void ChainPanel::removeEffectAt(int position) {
 void ChainPanel::addModule() {
     // A new slot is real: a preallocated DSP engine plus stable s11..s16
     // automation parameters. The UI scrolls to reveal it.
+    if(onBeforeRemove)onBeforeRemove();
     const int slot=processor.appendRackSlot();
+    if(onAfterRemove)onAfterRemove();
     if(slot<0)return;
     scrollOffset=juce::jmax(0,processor.activeSlotCount()-visibleRows);
     selected=slot;
@@ -811,7 +817,7 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         return;
     }
     if(e.x>=10 && e.x<=206 && e.y>=dockTop && e.y<dockTop+45) {
-        setTooltip("Open sidechain routing: choose a source and target, then Connect");
+        setTooltip("Add sidechain: choose the effect you want your vocal to duck.");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
         return;
     }
@@ -875,7 +881,9 @@ bool ChainPanel::movePhysicalSlot(int physical,int destination){
         if(processor.slotIdAt(i)==physical){from=i;break;}
     if(from<0 || destination<0 || destination>=processor.activeSlotCount() ||
        from==destination)return false;
+    if(onBeforeRemove)onBeforeRemove();
     processor.reorderSlot(from,destination);
+    if(onAfterRemove)onAfterRemove();
     selectPhysical(physical);
     moveNotice=juce::String("FX ")+juce::String(from+1)+"  "+
         (destination<from?"UP":"DOWN")+"  "+juce::String(destination+1);

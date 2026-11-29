@@ -147,8 +147,21 @@ public:
     void push(const float* l,const float* r,int count,double rate) noexcept {
         const auto n=command.load(std::memory_order_acquire);
         if(!(n&1u)||finished.load(std::memory_order_acquire)==n||!std::isfinite(rate)||rate<8000.||rate>192000.)return;
-        if(n!=seen||rate!=lastRate){seen=n;lastRate=rate;lastWindow=0;analyzer.prepare(rate);finished.store(0,std::memory_order_release);published.store(0,std::memory_order_release);}
+        if(n!=seen||rate!=lastRate){seen=n;lastRate=rate;lastWindow=0;waiting=true;analyzer.prepare(rate);finished.store(0,std::memory_order_release);published.store(0,std::memory_order_release);}
         if(analyzer.finished())return;
+        if(waiting){
+            if(!l||count<=0)return;
+            // Arm independently of transport, but start the capture clock only
+            // when actual input arrives. Silence cannot exhaust the 20 s budget.
+            double energy=0.;bool invalid=false;
+            for(int i=0;i<count;++i){const float a=l[i],b=r?r[i]:a;if(!std::isfinite(a)||!std::isfinite(b)){invalid=true;break;}energy+=(double)a*a+(double)b*b;}
+            if(!invalid&&energy/(2.*count)<1.e-5){
+                const std::array<float,11> idle{{0,0,-120,0,-120,-120,0,0,0,-120,0}};
+                for(size_t k=0;k<idle.size();++k)values[k].store(idle[k],std::memory_order_relaxed);
+                published.store(n,std::memory_order_release);return;
+            }
+            waiting=false;
+        }
         const auto before=analyzer.frameCount();
         analyzer.push(l,r,count);
         const auto after=std::min<std::uint64_t>(analyzer.frameCount(),maxFrames);
@@ -172,7 +185,7 @@ private:
     static_assert(std::atomic<float>::is_always_lock_free,"Match snapshots require lock-free float atomics");
     static constexpr size_t maxFrames=192000u*20u;
     std::unique_ptr<float[]> pcm;size_t completedFrames=0;double completedRate=48000.;
-    Analyzer analyzer;unsigned seen=0,lastWindow=0;double lastRate=0;
+    Analyzer analyzer;unsigned seen=0,lastWindow=0;double lastRate=0;bool waiting=true;
     std::atomic<unsigned> command{0},published{0},finished{0};
     std::array<std::atomic<float>,11> values{};
 };

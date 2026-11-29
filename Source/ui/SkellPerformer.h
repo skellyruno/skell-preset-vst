@@ -8,10 +8,14 @@ namespace skellpreset::stage {
 // coordinate system. Pose, ink plates and interactive mic share that space.
 class Performer {
     using P=juce::Point<float>; using Path=juce::Path; using C=juce::Colour;
-    const C bone{0xfff3f0e8}, ink{0xff111614}, edge{0xffb7bcb5};
+    const C bone{0xffc9c9ae}, ink{0xff18221e}, edge{0xff85958b};
     static Path poly(std::initializer_list<P> points){Path p;if(points.size()<3)return p;const auto* v=points.begin();const size_t count=points.size();auto before=[&](size_t i){return v[i]+(v[(i+count-1)%count]-v[i])*.23f;};auto after=[&](size_t i){return v[i]+(v[(i+1)%count]-v[i])*.23f;};p.startNewSubPath(before(0));for(size_t i=0;i<count;++i){p.lineTo(before(i));p.quadraticTo(v[i],after(i));}p.closeSubPath();return p;}
     static void stroke(juce::Graphics& g,const Path& p,float w,C colour){g.setColour(colour);g.strokePath(p,juce::PathStrokeType(w,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
-    void fill(juce::Graphics& g,const Path& p,C colour)const{g.setColour(colour);g.fillPath(p);}
+    void fill(juce::Graphics& g,const Path& p,C colour)const{
+        if(colour==bone){const auto b=p.getBounds();juce::ColourGradient material(bone.brighter(.16f),b.getX(),b.getY(),edge.darker(.29f),b.getRight(),b.getBottom(),false);material.addColour(.38,bone);g.setGradientFill(material);}
+        else g.setColour(colour);
+        g.fillPath(p);
+    }
     void plate(juce::Graphics& g,const Path& p)const{fill(g,p,bone);stroke(g,p,.72f,ink);}
     void hole(juce::Graphics& g,std::initializer_list<P> points)const{fill(g,poly(points),ink);}
     // Broad, irregular bone silhouette with ink-cut marrow and flared ends.
@@ -118,7 +122,14 @@ class Performer {
         const float sway=4.f*activity*std::sin(phase*.6f);Path cable;cable.startNewSubPath(254,66);cable.cubicTo(307,90,323+sway,154,294+sway,200);cable.cubicTo(275,228,245,247,220,261);cable.cubicTo(194,277,194,311,202,332);stroke(g,cable,3.2f,ink);stroke(g,cable,1.6f,edge);
         Path mount;mount.startNewSubPath(242,60);mount.lineTo(236,75);stroke(g,mount,4.f,ink);stroke(g,mount,2.f,edge);Path stand;stand.startNewSubPath(235,89);stand.lineTo(201,337);stroke(g,stand,4.f,ink);stroke(g,stand,2.2f,edge);g.setColour(ink);g.fillEllipse(177,336,49,12);g.setColour(edge);g.drawEllipse(177,336,49,12,1.4f);
     }
-    static void cache(juce::Image& image,juce::Rectangle<int> area,const std::function<void(juce::Graphics&)>& paint){if(image.isValid())return;image=juce::Image(juce::Image::ARGB,area.getWidth()*2,area.getHeight()*2,true);juce::Graphics art(image);art.addTransform(juce::AffineTransform::translation(-(float)area.getX(),-(float)area.getY()).scaled(2.f));paint(art);}
+    static void cache(juce::Image& image,juce::Rectangle<int> area,const std::function<void(juce::Graphics&)>& paint){
+        if(image.isValid())return;
+        image=juce::Image(juce::Image::ARGB,area.getWidth()*2,area.getHeight()*2,true);
+        {juce::Graphics art(image);art.addTransform(juce::AffineTransform::translation(-(float)area.getX(),-(float)area.getY()).scaled(2.f));paint(art);}
+        // Fine deterministic grain, baked once into the pose layers, never
+        // regenerated on the timer or audio thread. Preserve alpha/ink cuts.
+        for(int y=0;y<image.getHeight();++y)for(int x=0;x<image.getWidth();++x){const auto c=image.getPixelAt(x,y);if(c.getAlpha()<240||c.getBrightness()<.35f)continue;const unsigned h=(unsigned)x*73856093u^(unsigned)y*19349663u;const float grain=((float)((h^(h>>13))&255u)/255.f-.5f)*.11f;image.setPixelAt(x,y,c.withMultipliedBrightness(1.f+grain));}
+    }
     static void blit(juce::Graphics& g,const juce::Image& image,float x,float y){g.setOpacity(1.f);g.drawImageTransformed(image,juce::AffineTransform::scale(.5f).translated(x,y));}
 public:
     static juce::AffineTransform bodyLean(float activity,float phase) noexcept {const float lean=(.012f*std::sin(phase*.41f)+.028f*std::sin(phase*.71f))*juce::jlimit(0.f,1.f,activity);return juce::AffineTransform::rotation(lean,151.f,365.f);}

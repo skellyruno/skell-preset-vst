@@ -5,7 +5,7 @@
 #include "../chain/AlchemistNativePreset.h"
 
 void PresetBrowser::setListView(bool list,bool persist) {
-    const bool wasShowcase=showcaseMode;const auto previousDirectory=directoryMode();showcaseMode=false;
+    const bool wasShowcase=showcaseMode;const auto previousDirectory=directoryMode();showcaseMode=false;stopTimer();showcaseOffset=0;showcaseDragging=false;
     if(wasShowcase&&directoryMode()!=previousDirectory){scroll=0;keyboardCard=-1;}
     if(listMode==list&&!wasShowcase)return;
     const int anchor=keyboardCard>=0?keyboardCard:scroll;
@@ -185,7 +185,12 @@ bool PresetBrowser::testViewSwitchForTest() {
     const int originalProgram=processor.loadedFactoryPresetIndex();
     setShowcase(true);const int center=showcaseSelection();
     if(center>=0){ok=ok&&resultAt(showcaseCardBounds(0).getCentre())==center;
-        if(center+1<resultCount()){moveShowcase(1);ok=ok&&showcaseSelection()==center+1;}
+        if(center+1<resultCount()){
+            const auto originalBounds=showcaseCardBounds(0);
+            scrollShowcase(.4f);ok=ok&&showcaseSelection()==center&&animatedShowcaseBounds(0)!=originalBounds;
+            scrollShowcase(.6f);ok=ok&&showcaseSelection()==center+1&&std::abs(showcaseOffset)<.001f;
+            moveShowcase(-1);ok=ok&&showcaseSelection()==center;
+        }
         ok=ok&&processor.loadedFactoryPresetIndex()==originalProgram;
     }
     ok=ok&&showcaseLoad.isVisible()&&!showcaseCardBounds(0).intersects(showcaseCardBounds(1))&&getLocalBounds().contains(showcaseLoad.getBounds());
@@ -204,7 +209,7 @@ void PresetBrowser::rememberRecent(int entry) {
 }
 
 void PresetBrowser::setShowcase(bool enabled){
-    const auto previousDirectory=directoryMode();showcaseMode=enabled;
+    const auto previousDirectory=directoryMode();showcaseMode=enabled;stopTimer();showcaseOffset=0;showcaseDragging=false;
     if(previousDirectory!=directoryMode()){keyboardCard=-1;scroll=0;}
     hoveredCard=hoveredStar=-1;browserWheelCarry=0;resized();repaint();
 }
@@ -214,7 +219,33 @@ int PresetBrowser::showcaseIndex(int offset,int count,int selected) const noexce
     if(count>=3)return (selected+offset+count)%count;
     const int index=selected+offset;return index>=0&&index<count?index:-1;
 }
-void PresetBrowser::moveShowcase(int delta){const int n=showcaseIndex(delta,resultCount(),showcaseSelection());if(n>=0)focusCard(n);}
+void PresetBrowser::moveShowcase(int delta){scrollShowcase((float)delta);showcaseIdle=0;startTimerHz(60);}
+void PresetBrowser::scrollShowcase(float delta){
+    if(!std::isfinite(delta)||resultCount()<2)return;
+    showcaseOffset+=juce::jlimit(-3.f,3.f,delta);
+    while(std::abs(showcaseOffset)>=1.f){
+        const int step=showcaseOffset>0?1:-1;
+        const int n=showcaseIndex(step,resultCount(),showcaseSelection());
+        if(n<0){showcaseOffset=0;break;}
+        focusCard(n);showcaseOffset-=(float)step;
+    }
+    if(showcaseIndex(showcaseOffset>0?1:-1,resultCount(),showcaseSelection())<0)showcaseOffset=0;
+    repaint();
+}
+void PresetBrowser::timerCallback(){
+    if(!showcaseMode||!isShowing()){stopTimer();showcaseOffset=0;return;}
+    if(showcaseDragging||showcaseIdle++<6)return;
+    if(std::abs(showcaseOffset)>=.5f){const int step=showcaseOffset>0?1:-1;const int n=showcaseIndex(step,resultCount(),showcaseSelection());if(n>=0){focusCard(n);showcaseOffset-=step;}}
+    showcaseOffset*=.78f;
+    if(std::abs(showcaseOffset)<.005f){showcaseOffset=0;stopTimer();}
+    repaint();
+}
+juce::Rectangle<int> PresetBrowser::animatedShowcaseBounds(int d) const {
+    const auto a=showcaseCardBounds(d),b=showcaseCardBounds(d+(showcaseOffset>0?-1:1));
+    const float t=std::abs(showcaseOffset);
+    const auto blend=[t](int x,int y){return juce::roundToInt(x+(y-x)*t);};
+    return {blend(a.getX(),b.getX()),blend(a.getY(),b.getY()),blend(a.getWidth(),b.getWidth()),blend(a.getHeight(),b.getHeight())};
+}
 void PresetBrowser::activateShowcase(){
     if(!showcaseMode||detailsOpen||chooserActive||loadInFlight||saveInFlight)return;
     const int n=showcaseSelection();if(n<0)return;
@@ -250,7 +281,7 @@ void PresetBrowser::paintShowcase(juce::Graphics& g,const std::vector<int>& entr
     juce::String title,subtitle;
     for(int d:{-2,2,-1,1,0}){
         if(std::abs(d)==2&&count<5)continue;
-        const int i=showcaseIndex(d,count,n);if(i<0)continue;const auto rect=showcaseCardBounds(d);const auto area=rect.toFloat();juce::Image cover;juce::String label;int seed=0;
+        const int i=showcaseIndex(d,count,n);if(i<0)continue;const auto rect=animatedShowcaseBounds(d);const auto area=rect.toFloat();juce::Image cover;juce::String label;int seed=0;
         if(directory){const auto& card=cards[(size_t)i];label=card.label;seed=card.id;cover=artworkForUser(card.artIndex).portrait;if(directoryMode()==DirectoryMode::artists){const auto found=artistArtwork.find(skellpreset::artistart::key(card.label));if(found!=artistArtwork.end())cover=found->second.portrait;}}
         else {const int entry=entries[(size_t)i];seed=entry<0?-entry:entry+1;label=entry<0?userDisplayName(-entry-1):processor.getProgramName(entry);cover=entry<0?artworkForUser(-entry-1).portrait:entry==skellpreset::alchemist::factoryIndex?alchemistArtwork:juce::Image{};}
         g.setColour(juce::Colours::black.withAlpha(.50f));g.fillRoundedRectangle(area.translated(0.f,5.f).expanded(d==0?4.f:2.f),12.f);
@@ -271,5 +302,5 @@ void PresetBrowser::paintShowcase(juce::Graphics& g,const std::vector<int>& entr
     const int footer=getHeight()-(showVocalTabs()?65:25);
     const int marks=juce::jmin(count,9);const int activeMark=count<=9?n:juce::roundToInt((float)n*(marks-1)/(float)(count-1));
     for(int mark=0;mark<marks;++mark){g.setColour(mark==activeMark?Theme::green:Theme::muted.withAlpha(.34f));g.fillRoundedRectangle((float)(mid-marks*11/2+mark*11),(float)footer-8.f,mark==activeMark?8.f:5.f,3.f,1.5f);}
-    Theme::fittedText(g,juce::String(n+1)+" / "+juce::String(count)+"  |  BROWSE WITHOUT LOADING",{18,footer,width,16},10.f,Theme::muted,false,juce::Justification::centred);
+    Theme::fittedText(g,juce::String(n+1)+" / "+juce::String(count)+"  |  DRAG OR SCROLL TO BROWSE",{18,footer,width,16},10.f,Theme::muted,false,juce::Justification::centred);
 }

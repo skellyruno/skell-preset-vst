@@ -131,7 +131,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     };
     applyTheme();
     search.onTextChange=[this]{
-        scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;
+        scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;showcaseOffset=0;showcaseDragging=false;stopTimer();
         clearSearchButton.setEnabled(search.getText().isNotEmpty());
         resized();repaint();
     };
@@ -161,7 +161,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     sortPicker.setSelectedId(1,juce::dontSendNotification);
     sortPicker.setTooltip("Change display order, never rename presets or modify audio.");
     sortPicker.onChange=[this]{
-        scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;if(showcaseMode)resized();repaint();
+        scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;showcaseOffset=0;showcaseDragging=false;stopTimer();if(showcaseMode)resized();repaint();
     };
     addAndMakeVisible(categoryEditor);
     for(auto* button:{&importButton,&exportButton,&saveAsButton,&artworkButton,
@@ -574,7 +574,7 @@ void PresetBrowser::showDetails(bool openDetails) {
 void PresetBrowser::chooseBank(int index){
     if(index<0 || index>=banks.size())return;
     bank=index;mainAdlibs=false;
-    scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;
+    scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;showcaseOffset=0;showcaseDragging=false;stopTimer();
     // Factory Main Vocals are not hidden by a previous user genre filter.
     genreFilter.setSelectedId(1,juce::dontSendNotification);
     artistTierFilter.setSelectedId(1,juce::dontSendNotification);
@@ -584,7 +584,7 @@ void PresetBrowser::chooseBank(int index){
 }
 void PresetBrowser::chooseAdlibs(){
     bank=0;mainAdlibs=true;
-    scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;
+    scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;showcaseOffset=0;showcaseDragging=false;stopTimer();
     genreFilter.setSelectedId(1,juce::dontSendNotification);
     resized();repaint();
 }
@@ -644,6 +644,7 @@ void PresetBrowser::resized(){
     showcaseLoad.setBounds(mid-89,foot,178,34);showcaseFavorite.setBounds(mid+96,foot,85,34);
     if(exhibition)sortPicker.setBounds(18,getHeight()-77,142,29);
     for(auto* b:{&showcasePrevious,&showcaseNext,&showcaseLoad,&showcaseFavorite}){b->setVisible(exhibition);b->setColour(juce::TextButton::buttonColourId,b==&showcaseLoad?Theme::green.withAlpha(.22f):Theme::panelAlt);b->setColour(juce::TextButton::textColourOffId,Theme::white);}
+    showcasePrevious.setVisible(false);showcaseNext.setVisible(false);
     if(exhibition){const int n=showcaseSelection(),count=resultCount();showcasePrevious.setEnabled(showcaseIndex(-1,count,n)>=0);showcaseNext.setEnabled(showcaseIndex(1,count,n)>=0);showcaseLoad.setEnabled(n>=0&&!chooserActive&&!loadInFlight&&!saveInFlight);showcaseLoad.setButtonText(directoryMode()==DirectoryMode::none?"LOAD PRESET":directoryMode()==DirectoryMode::artists?"OPEN ARTIST":"OPEN COLLECTION");showcaseFavorite.setVisible(directoryMode()==DirectoryMode::none);const auto entries=directoryMode()==DirectoryMode::none?filtered():std::vector<int>{};showcaseFavorite.setEnabled(n>=0&&n<(int)entries.size()&&!chooserActive);showcaseFavorite.setButtonText(n>=0&&n<(int)entries.size()&&isFavorite(entries[(size_t)n])?"FAVORITED":"FAVORITE");}
     thumbnailView.setColour(juce::TextButton::buttonColourId,!listMode&&!showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
     listView.setColour(juce::TextButton::buttonColourId,listMode&&!showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
@@ -1235,7 +1236,7 @@ void PresetBrowser::refreshArtistChoices(){
     artistFilter.setSelectedId(selected,juce::dontSendNotification);
 }
 void PresetBrowser::resetResults(){
-    scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;
+    scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;showcaseOffset=0;showcaseDragging=false;stopTimer();
     categoryCountsDirty=true;resized();repaint();
 }
 PresetBrowser::DirectoryMode PresetBrowser::directoryMode() const {
@@ -1306,7 +1307,7 @@ juce::Rectangle<int> PresetBrowser::directoryCardBounds(int position) const {
 }
 int PresetBrowser::resultAt(juce::Point<int> p) const {
     if(detailsOpen)return -1;
-    if(showcaseMode){const int n=showcaseSelection(),count=resultCount();for(int d=count>=5?-2:-1;d<=(count>=5?2:1);++d){const int index=showcaseIndex(d,count,n);if(index>=0&&showcaseCardBounds(d).contains(p))return index;}return -1;}
+    if(showcaseMode){const int n=showcaseSelection(),count=resultCount();for(int d=count>=5?-2:-1;d<=(count>=5?2:1);++d){const int index=showcaseIndex(d,count,n);if(index>=0&&animatedShowcaseBounds(d).contains(p))return index;}return -1;}
     if(directoryMode()==DirectoryMode::none && listMode)
         return presetCardHitForTest(false,p.x,p.y,getWidth(),visibleRows())?scroll+(p.y-110)/61:-1;
     for(int i=0;i<pageCapacity();++i)
@@ -2568,8 +2569,9 @@ void PresetBrowser::mouseDown(const juce::MouseEvent&e) {
             }
     }
     const int hit=resultAt(e.getPosition());
+    if(showcaseMode&&!detailsOpen&&e.y>=145&&e.y<showcaseCardBounds(0).getBottom()){showcaseDragging=true;showcaseMoved=false;showcaseLastX=e.x;showcasePressCard=hit;grabKeyboardFocus();return;}
     if(!e.mods.isPopupMenu() && hit>=0){
-        if(showcaseMode){focusCard(hit);resized();grabKeyboardFocus();return;}
+        if(showcaseMode){showcaseDragging=true;showcaseMoved=false;showcaseLastX=e.x;showcasePressCard=hit;grabKeyboardFocus();return;}
         if(directoryMode()!=DirectoryMode::none){
             grabKeyboardFocus();activateDirectoryRow(hit);return;
         }
@@ -2585,6 +2587,17 @@ void PresetBrowser::mouseDown(const juce::MouseEvent&e) {
             // Star clicks never change the loaded preset or DSP settings.
         }
     }
+}
+void PresetBrowser::mouseDrag(const juce::MouseEvent& e){
+    if(!showcaseDragging)return;
+    if(!showcaseMoved&&std::abs(e.getDistanceFromDragStartX())<4)return;
+    showcaseMoved=true;scrollShowcase((showcaseLastX-e.x)/180.f);showcaseLastX=e.x;
+}
+void PresetBrowser::mouseUp(const juce::MouseEvent&){
+    if(!showcaseDragging)return;
+    showcaseDragging=false;
+    if(!showcaseMoved&&showcasePressCard>=0){showcaseOffset=0;focusCard(showcasePressCard);}
+    showcasePressCard=-1;showcaseIdle=6;startTimerHz(60);
 }
 void PresetBrowser::mouseMove(const juce::MouseEvent& e){
     int nextBank=-1;
@@ -2629,9 +2642,9 @@ void PresetBrowser::mouseExit(const juce::MouseEvent&){
     setMouseCursor(juce::MouseCursor::NormalCursor);
 }
 void PresetBrowser::mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel){
-    if(detailsOpen || e.x<197 || e.y<102 || e.y>getHeight()-48 ||
+    if(detailsOpen || e.x<(showcaseMode?18:197) || e.y<102 || e.y>getHeight()-48 ||
        !std::isfinite(wheel.deltaY) || wheel.deltaY==0.f)return;
-    if(showcaseMode){browserWheelCarry=juce::jlimit(-1.f,1.f,(browserWheelCarry*wheel.deltaY<0?0.f:browserWheelCarry)+wheel.deltaY);if(std::abs(browserWheelCarry)>=.18f){moveShowcase(browserWheelCarry<0?1:-1);browserWheelCarry=0.f;}return;}
+    if(showcaseMode){scrollShowcase(-wheel.deltaY*6.f);showcaseIdle=0;startTimerHz(60);return;}
     const int maxScroll=std::max(0,resultCount()-pageCapacity());
     // One row per traditional wheel tick, so categories do not jump past
     // results; trackpads use small accumulated deltas on the message thread.
