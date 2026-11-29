@@ -313,3 +313,7 @@ add_test(NAME SkellPresetMatchPolishTest COMMAND SkellPresetMatchPolishTest)
 add_executable(SkellPresetMatchChorusParityTest test_match_chorus_parity.cpp)
 target_compile_features(SkellPresetMatchChorusParityTest PRIVATE cxx_std_17)
 add_test(NAME SkellPresetMatchChorusParityTest COMMAND SkellPresetMatchChorusParityTest)
+
+add_executable(SkellPresetMatchRackGridTest test_match_rack_grid.cpp)
+target_compile_features(SkellPresetMatchRackGridTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetMatchRackGridTest COMMAND SkellPresetMatchRackGridTest)

@@ -16,6 +16,24 @@
 namespace skellpreset::liveMatch {
 // Shared normalized control mapping: the scorer and rack writer use the
 // same frequency/gain/Q, compressor and de-esser settings.
+// Rack float parameters use JUCE's 0.001 legal-value grid. Match must
+// score the value that will actually be stored, not a continuous surrogate.
+inline float rackValue(float x,float lo=0.f,float hi=1.f) noexcept {
+    constexpr float step=.001f;
+    return std::clamp(lo+step*std::floor((x-lo)/step+.5f),lo,hi);
+}
+inline float modulationRackUnit(float x) noexcept {return rackValue(x);}
+// Output is a symmetric dB grid. Center at zero so unity stays exact;
+// JUCE's offset-origin float arithmetic can differ by a few micro-dB.
+inline float rackOutputDb(float x) noexcept {
+    constexpr float step=.001f;
+    return std::clamp(step*std::floor(x/step+.5f),-24.f,24.f);
+}
+inline EffectChoice rackEffect(EffectChoice e) noexcept {
+    e.wet=rackValue(e.wet);
+    for(auto& p:e.p)p=rackValue(p);
+    return e;
+}
 struct EqControls {
     std::array<float,16> p{};
     std::array<float,8> q{};
@@ -34,23 +52,23 @@ struct EqControls {
 inline std::array<float,5> compControls(const Recipe& r) noexcept {
     return {(r.threshold+48.f)/42.f,(r.ratio-1.f)/11.f,(std::clamp(r.attackMs,2.f,100.f)-2.f)/98.f,(std::clamp(r.releaseMs,20.f,500.f)-20.f)/480.f,.5f+r.makeup/24.f};
 }
-// Same 0.001 normalized interval as the rack's APVTS parameters. Small
-// rate rounding errors otherwise accumulate into audible LFO phase drift.
-inline float modulationRackUnit(float x) noexcept {
-    constexpr float step=.001f;
-    return std::clamp(step*std::floor(std::clamp(x,0.f,1.f)/step+.5f),0.f,1.f);
-}
 class NativeCandidate {
 public:
-    NativeCandidate(double rate,const Recipe& r,size_t startFrame=0):recipe(r) {
-        const EqControls c(r);eq.prepare(rate);eq.set(c.p,c.q,c.kind,c.on);
+    NativeCandidate(double rate,const Recipe& requested,size_t startFrame=0):recipe(requested) {
+        for(auto* e:{&recipe.mod,&recipe.delay,&recipe.room,&recipe.rider,&recipe.harshness,&recipe.saturation,&recipe.doubler,&recipe.width})*e=rackEffect(*e);
+        for(auto& p:recipe.deessControls)p=rackValue(p);
+        // A selected Polish slot that rounds to zero must not turn into a
+        // different legacy de-esser merely because of parameter snapping.
+        if(requested.selectiveDeess>0.f)recipe.deess=false;
+        recipe.selectiveDeess=rackValue(recipe.selectiveDeess);
+        const auto& r=recipe;
+        EqControls c(r);for(auto& v:c.p)v=rackValue(v);for(auto& v:c.q)v=rackValue(v);eq.prepare(rate);eq.set(c.p,c.q,c.kind,c.on);
         gate.prepare(rate);gate.threshold=-65.f;gate.release=160.f;gate.holdMs=55.f;gate.attackMs=4.f;gate.hysteresisDb=3.f;
-        const auto cp=compControls(r);comp.set(-48.f+cp[0]*42.f,1.f+cp[1]*11.f,2.f+cp[2]*98.f,20.f+cp[3]*480.f,(cp[4]-.5f)*24.f);comp.prepare(rate);
+        auto cp=compControls(r);for(auto& v:cp)v=rackValue(v);comp.set(-48.f+cp[0]*42.f,1.f+cp[1]*11.f,2.f+cp[2]*98.f,20.f+cp[3]*480.f,(cp[4]-.5f)*24.f);comp.prepare(rate);
         if(r.selectiveDeess>0.f){selective.prepare(rate);selective.set({{.5f,.5f,0.f,r.selectiveDeess}});}
         deess.prepare(rate);const auto& ds=r.deessControls;deess.set(3500.f+ds[0]*8000.f,-53.f+ds[1]*39.f,2.f+ds[2]*20.f,35.f+ds[3]*245.f);
-        recipe.mod.wet=modulationRackUnit(r.mod.wet);
         if(recipe.mod.wet>0.f){
-            auto p=r.mod.p;for(auto& v:p)v=modulationRackUnit(v);
+            const auto& p=r.mod.p;
             if(r.modulation==1){chorus.prepare(rate);chorus.set(.08f+3.9f*p[0],1.f+10.f*p[1],2.f+3.f*p[2],p[3]);chorus.advanceInitialSilence(startFrame);}
             else if(r.modulation==2){flanger.prepare(rate);flanger.set(.05f+4.95f*p[0],.3f+9.f*p[1],(p[2]*2.f-1.f)*.82f,p[3]);flanger.advanceInitialSilence(startFrame);}
         }
@@ -61,7 +79,7 @@ public:
         if(r.saturation.wet>0.f){satDrive=dsp::dbToGain(r.saturation.p[0]*24.f);satBlend=.5f+r.saturation.p[1];satDenom=std::max(.5f,satDrive*.6f);}
         if(r.doubler.wet>0.f){doubler.prepare(rate);doubler.reset();}
         if(r.width.wet>0.f){const auto& controls=r.width.p;width.prepare(rate);width.set(2.f*controls[0],60.f+340.f*controls[1],2.f*controls[2]-1.f,controls[3]);}
-        out=dsp::dbToGain(r.output);
+        out=dsp::dbToGain(rackOutputDb(r.output));
     }
     std::array<float,2> processCore(float l,float r) noexcept {
         const float g=1.f+.55f*(gate.processGain(std::max(std::abs(l),std::abs(r)))-1.f);
@@ -163,7 +181,7 @@ inline Profile measure(const Audio& a,Segment s,const Recipe* r,const std::atomi
 // rather than running all upstream stateful DSP twice. Worker storage is reused.
 inline Profile measureScaled(const std::vector<float>& rendered,double rate,float output,const std::atomic<bool>* cancel=nullptr,bool detailed=true) noexcept {
     if(!std::isfinite(rate)||rate<8000.||rate>192000.||!std::isfinite(output)||rendered.size()%2)return {};
-    Analyzer analyzer;analyzer.prepare(rate,detailed);const float gain=dsp::dbToGain(output);
+    Analyzer analyzer;analyzer.prepare(rate,detailed);const float gain=dsp::dbToGain(rackOutputDb(output));
     for(size_t i=0;i+1<rendered.size();i+=2){
         if((i&4095u)==0&&cancel&&cancel->load(std::memory_order_relaxed))return {};
         const float l=rendered[i]*gain,r=rendered[i+1]*gain;analyzer.push(&l,&r,1);
@@ -421,8 +439,15 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
                     const float heldCandidate=pairedEchoRatio(a,rendered.data(),hold.begin,hold.end,echo.seconds);
                     const auto heldAnchorProfile=measure(a,hold,&anchor,cancel,true,&rendered);
                     const float heldAnchor=usableSegment(heldAnchorProfile)?pairedEchoRatio(a,rendered.data(),hold.begin,hold.end,echo.seconds):-1.f;
-                    if(!referencePass(finalHold,*rh)||o.holdoutFinal+.025f>=anchorHoldout||
-                       echoRatioError(heldCandidate,heldTarget)+.025f>=echoRatioError(heldAnchor,heldTarget)){
+                    // A verified paired return may improve the actual echo
+                    // while the generic spectral/envelope score moves slightly.
+                    // Retain the hard reference gates, cap that tradeoff, and
+                    // require the SAME combined objective used on training.
+                    const float heldError=echoRatioError(heldCandidate,heldTarget);
+                    const float oldError=echoRatioError(heldAnchor,heldTarget);
+                    if(!referencePass(finalHold,*rh)||heldError>=1.e5f||oldError>=1.e5f||
+                       o.holdoutFinal>anchorHoldout+.25f||heldError+.025f>=oldError||
+                       o.holdoutFinal+.45f*heldError+.025f>=anchorHoldout+.45f*oldError){
                         o.recipe=anchor;o.final=anchorScore;o.holdoutFinal=anchorHoldout;o.accepted=anchorAccepted;finalHold=anchorProfile;
                     }else qualifiedEcho=true;
                 }
