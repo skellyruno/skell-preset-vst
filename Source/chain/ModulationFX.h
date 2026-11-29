@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace skellpreset::dsp {
@@ -135,6 +136,26 @@ struct VocalFlanger {
         depthMs=modulation_detail::bound(depth,0.f,10.f);
         feedback=modulation_detail::bound(feedbackAmount,-.85f,.85f);
         spread=modulation_detail::bound(stereo,0.f,1.f);
+    }
+    // Match-only silent seek on a freshly prepared flanger. Match the
+    // rack's initial parameter glide before advancing the steady LFO.
+    // The history and feedback are still zero; no audio samples are skipped.
+    void advanceInitialSilence(std::uint64_t frames) noexcept {
+        const auto total=frames;
+        while(frames){
+            const std::array<float,4> old{smRate,smDepth,smFeedback,smSpread};
+            smRate+=(rate-smRate)*glide;
+            smDepth+=(depthMs-smDepth)*glide;
+            smFeedback+=(feedback-smFeedback)*glide;
+            smSpread+=(spread-smSpread)*glide;
+            if(old==std::array<float,4>{smRate,smDepth,smFeedback,smSpread}){
+                phase+=static_cast<double>(frames)*smRate/sr;
+                phase-=std::floor(phase);break;
+            }
+            phase+=smRate/sr;phase-=std::floor(phase);--frames;
+        }
+        for(auto& history:line)if(!history.data.empty())
+            history.head=(history.head+static_cast<std::size_t>(total%history.data.size()))%history.data.size();
     }
     std::array<float,2> process(float l,float r) noexcept {
         smRate+=(rate-smRate)*glide;
