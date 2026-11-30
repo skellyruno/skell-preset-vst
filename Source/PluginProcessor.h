@@ -181,6 +181,8 @@ public:
     float getInputPeak() const noexcept {return inputPeak.load();}
     float getOutputPeak() const noexcept {return outputPeak.load();}
     float getSlotPeak(int slot) const noexcept {return slotPeaks[(size_t)juce::jlimit(0,slotCount-1,slot)].load();}
+    // Diagnostic scope history is collected only for the currently requested
+    // visual slot; use getSlotVisual for generation-checked current frames.
     template<size_t N> void getSlotScope(int slot,std::array<float,N>& input,std::array<float,N>& output) const noexcept {
         const auto i=(size_t)juce::jlimit(0,slotCount-1,slot);
         slotInputScope[i].snapshot(input);slotOutputScope[i].snapshot(output);

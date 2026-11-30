@@ -1309,8 +1309,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             if(c.type==Empty)continue;
             auto& e=engines[(size_t)s];
             const auto& source=c.parallelReturn?sidechainWork:rackWork;
-            slotInputScope[(size_t)s].push(source.getReadPointer(0),source.getReadPointer(1),frames);
             const bool captureVisual=s==visualSlot;
+            if(captureVisual)slotInputScope[(size_t)s].push(source.getReadPointer(0),source.getReadPointer(1),frames);
             if(captureVisual)slotVisual.captureInput(source.getReadPointer(0),source.getReadPointer(1),frames,c.type==StudioPitchFormantFX,rate);
             if(c.type==ExternalVST3) {
                 auto* plugin=hostedBlock.get(s);
@@ -1336,7 +1336,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     meter[(size_t)s]=std::max(meter[(size_t)s],
                         std::max(std::abs(resultL),std::abs(resultR)));
                 }
-                slotOutputScope[(size_t)s].push(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
+                if(captureVisual)slotOutputScope[(size_t)s].push(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
                 if(captureVisual)slotVisual.captureOutput(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
                 continue;
             }
@@ -1349,7 +1349,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 c.type==StudioPitchFormantFX;
             if(!keepTail && slotWetSmooth[(size_t)s].getCurrentValue()<.000001f
                 && slotWetSmooth[(size_t)s].getTargetValue()==0.f){
-                slotOutputScope[(size_t)s].push(source.getReadPointer(0),source.getReadPointer(1),frames);
+                if(captureVisual)slotOutputScope[(size_t)s].push(source.getReadPointer(0),source.getReadPointer(1),frames);
                 if(captureVisual)slotVisual.captureOutput(source.getReadPointer(0),source.getReadPointer(1),frames);
                 continue;
             }
@@ -1667,7 +1667,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     std::max(std::abs(processedL),std::abs(processedR)));
             }
             const auto& measuredOutput=c.parallelReturn?hostWork:rackWork;
-            slotOutputScope[(size_t)s].push(measuredOutput.getReadPointer(0),measuredOutput.getReadPointer(1),frames);
+            if(captureVisual)slotOutputScope[(size_t)s].push(measuredOutput.getReadPointer(0),measuredOutput.getReadPointer(1),frames);
             if(captureVisual){
                 if(observeWet){
                     std::array<float,2> times{};

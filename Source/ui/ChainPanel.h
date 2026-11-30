@@ -53,9 +53,11 @@ public:
            visualRow>=scrollOffset+visibleRows)return false;
         popupFor(processor.slotIdAt(visualRow),{});
         return contextOpen && contextTop>=0 &&
-               contextTop+244<=getHeight() && getWidth()>=209;
+               contextTop+244<=getHeight() && getWidth()>=209 &&
+               (!getParentComponent()||contextMenuBesideRackForTest());
     }
-    void dismissContextMenuForScreenshot() {contextOpen=false;contextHover=-1;repaint();}
+    void dismissContextMenuForScreenshot() {dismissContext();}
+    bool contextMenuBesideRackForTest() const;
     bool canScrollForTest() const noexcept {
         return processor.activeSlotCount()>visibleRows;
     }
@@ -111,6 +113,10 @@ private:
     void clampScroll();
     void applyWheelDelta(float deltaY);
     void addModule();
+    struct ContextOverlay;
+    std::unique_ptr<ContextOverlay> contextOverlay;
+    void paintContextMenu(juce::Graphics&);
+    void dismissContext();
     void popupFor(int physicalSlot,juce::Point<int> screenPoint);
     void selectContextAction(int index);
     int contextPosition() const noexcept;

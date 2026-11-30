@@ -1782,7 +1782,6 @@ void SlotEditor::refreshIfChanged() {
     }
     if(!changed){
         if(peakChanged){
-            repaint(juce::Rectangle<int>(178,75,195,22));
             if(skellpreset::face::hardware(type))repaint(19,142,868,378);
             if(type==SkellPresetAudioProcessor::Delay ||
                (isModulationOrbEffect(type) && modOrbView))
@@ -2118,24 +2117,6 @@ void SlotEditor::paint(juce::Graphics&g) {
                           familyAccent.withAlpha(.92f),true,
                           juce::Justification::centredRight);
         g.setColour(familyAccent.withAlpha(.48f));g.fillRoundedRectangle(21.f,64.f,36.f,1.5f,.75f);
-        // Segment animation is bound to the real per-slot DSP peak. Bone-shaped
-        // vertebrae respond to the signal while leaving parameter graphs readable.
-        Theme::text(g,"SLOT OUTPUT",{22,73,158,18},11.2f,Theme::muted,true);
-        const float level=juce::jlimit(0.f,1.f,processor.getSlotPeak(slot));
-        for(int rib=0;rib<14;++rib) {
-            const float x=178.f+13.5f*(float)rib;
-            const bool alive=level>((float)rib/14.f);
-            g.setColour(alive?Theme::green.withAlpha(.33f+.55f*level)
-                             :Theme::stroke.withAlpha(.67f));
-            g.fillRoundedRectangle(x+2.f,79.1f,6.7f,7.4f,2.8f);
-            g.fillEllipse(x,80.2f,4.5f,4.5f);
-            g.fillEllipse(x+6.f,80.2f,4.5f,4.5f);
-            if(alive) {
-                g.setColour(Theme::white.withAlpha(.15f));
-                g.drawLine(x+3.f,79.5f,x+8.f,79.5f,.8f);
-            }
-        }
-    
     }
     if(skellpreset::face::hardware(type)){paintHardware(g,type);return;}
     const auto plot=juce::Rectangle<float>(33,151,835,206);

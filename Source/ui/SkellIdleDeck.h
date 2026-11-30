@@ -81,6 +81,7 @@ public:
         vocalActivity=followActivity(vocalActivity,juce::jlimit(0.f,1.f,inputMeter.level*3.f));
 
     }
+    void pauseAnimation() noexcept {stageClock.pause();}
     void tickAnimation(double nowMs,bool localCapture=false) {
         if(!localCapture && !isShowing()){stageClock.pause();return;}
         crowdPhase=static_cast<float>(stageClock.tick(nowMs,hasAudibleOutput()?activityLevel:0.f));

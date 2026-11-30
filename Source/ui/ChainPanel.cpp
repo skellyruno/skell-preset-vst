@@ -3,11 +3,49 @@
 #include <cmath>
 #include <memory>
 
+// A sibling of the rack, not a clipped child of it. Same theme-native
+// menu and action mapping at every host scale, with an outside-click dismissal.
+struct ChainPanel::ContextOverlay final : juce::Component {
+    explicit ContextOverlay(ChainPanel& p):owner(p) {setOpaque(false);}
+    ChainPanel& owner;
+    juce::Rectangle<int> menu;
+    void paint(juce::Graphics& g) override {
+        if(!owner.contextOpen)return;
+        Theme::selectFor(owner.processor.state);
+        juce::Graphics::ScopedSaveState save(g);
+        g.setOrigin(menu.getX()-7,menu.getY()-owner.contextTop);
+        owner.paintContextMenu(g);
+    }
+    int action(juce::Point<int> p) const {
+        return ChainPanel::contextActionAt(p.x-menu.getX()+7,p.y-menu.getY()+owner.contextTop,owner.contextTop);
+    }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if(!e.mods.isLeftButtonDown() || e.mods.isPopupMenu()){owner.dismissContext();return;}
+        const int n=action(e.getPosition());
+        if(n<0)owner.dismissContext();else owner.selectContextAction(n);
+    }
+    void mouseMove(const juce::MouseEvent& e) override {
+        const int n=action(e.getPosition()),hover=owner.contextActionEnabled(n)?n:-1;
+        if(hover!=owner.contextHover){owner.contextHover=hover;repaint(menu);}
+        setMouseCursor(hover>=0?juce::MouseCursor::PointingHandCursor:juce::MouseCursor::NormalCursor);
+    }
+    void mouseExit(const juce::MouseEvent&) override {owner.contextHover=-1;repaint(menu);}
+    void mouseWheelMove(const juce::MouseEvent&,const juce::MouseWheelDetails&) override {owner.dismissContext();}
+};
+void ChainPanel::dismissContext(){
+    contextOpen=false;contextHover=-1;
+    if(contextOverlay)contextOverlay->setVisible(false);
+    repaint();
+}
+bool ChainPanel::contextMenuBesideRackForTest() const {
+    return contextOverlay&&contextOverlay->isVisible()&&
+        (contextOverlay->menu.getX()>=getRight() || contextOverlay->menu.getRight()<=getX());
+}
 ChainPanel::ChainPanel(SkellPresetAudioProcessor& p):processor(p) {
     setWantsKeyboardFocus(true);
     setTooltip("Wheel on effect: move it. Side rail: scroll rack. Shift + wheel: scroll anywhere.");
 }
-ChainPanel::~ChainPanel(){finishWetGesture();}
+ChainPanel::~ChainPanel(){dismissContext();finishWetGesture();}
 void ChainPanel::finishWetGesture(){
     if(wetDragSlot>=0){
         if(auto* p=processor.state.getParameter("s"+juce::String(wetDragSlot+1)+"_wet"))
@@ -25,7 +63,7 @@ void ChainPanel::cancelPointerGestures(){
 void ChainPanel::visibilityChanged(){
     if(!isVisible()){
         cancelPointerGestures();
-        contextOpen=false;contextHover=-1;
+        dismissContext();
         wheelTargetSlot=-1;railWheelCarry=effectWheelCarry=0.f;
     }
 }
@@ -356,7 +394,9 @@ void ChainPanel::paint(juce::Graphics& g) {
     Theme::fittedText(g,juce::String(links)+(links==1?" LINKED EFFECT":" LINKED EFFECTS"),{18,dockTop+23,181,18},10.f,links?Theme::green:Theme::muted,true);
     // Reordering remains available through gestures and the context menu.
     // The visible FX movement/status strip is intentionally removed.
-    if(contextOpen) {
+    if(contextOpen&&(!contextOverlay||!contextOverlay->isVisible()))paintContextMenu(g);
+}
+void ChainPanel::paintContextMenu(juce::Graphics& g) {
         const auto bounds=juce::Rectangle<float>(7.f,(float)contextTop,202.f,244.f);
         g.setColour(Theme::bg.withAlpha(.98f));g.fillRoundedRectangle(bounds,8.f);
         Theme::panelBox(g,bounds,8.f,true);
@@ -382,15 +422,15 @@ void ChainPanel::paint(juce::Graphics& g) {
             g.drawFittedText(choices[i],{22,y+2,171,20},
                              juce::Justification::centredLeft,1,.82f);
         }
-    }
-}
+ }
+
 void ChainPanel::refreshIfChanged() {
     const int currentSlots=processor.activeSlotCount();
     bool changed=!visualSnapshotValid || currentSlots!=lastSlotCount;
     lastSlotCount=currentSlots;
     clampScroll();
     if(contextOpen && contextPosition()<0){
-        contextOpen=false;contextHover=-1;changed=true;
+        dismissContext();changed=true;
     }
     if(wetDragSlot>=0 && processor.slotType(wetDragSlot)==SkellPresetAudioProcessor::Empty){
         finishWetGesture();changed=true;
@@ -408,7 +448,7 @@ void ChainPanel::refreshIfChanged() {
         lastVisual[(size_t)row]=value;
     }
     visualSnapshotValid=true;
-    if(changed)repaint();
+    if(changed){repaint();if(contextOverlay&&contextOpen)contextOverlay->repaint();}
 }
 int ChainPanel::contextPosition() const noexcept {
     if(contextSlot<0)return -1;
@@ -444,13 +484,24 @@ void ChainPanel::popupFor(int physicalSlot,juce::Point<int> screenPoint) {
     cancelPointerGestures();
     contextHover=-1;
     contextOpen=true;
+    if(auto* parent=getParentComponent()){
+        if(!contextOverlay)contextOverlay=std::make_unique<ContextOverlay>(*this);
+        if(contextOverlay->getParentComponent()!=parent)parent->addChildComponent(*contextOverlay);
+        const auto area=parent->getLocalBounds();
+        const int x=getRight()+8+202<=area.getRight()?getRight()+8:
+            juce::jmax(area.getX(),getX()-210);
+        const int y=juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-244),getY()+contextTop);
+        contextOverlay->menu={x,y,202,244};
+        contextOverlay->setBounds(area);contextOverlay->setVisible(true);contextOverlay->toFront(false);
+        contextOverlay->repaint();
+    }
     if(isShowing())grabKeyboardFocus();
     repaint();
 }
 void ChainPanel::selectContextAction(int index) {
     if(!contextOpen || !contextActionEnabled(index))return;
     const int physical=contextSlot,position=contextPosition();
-    contextOpen=false;contextHover=-1;
+    dismissContext();
     if(position<0)return;
     if(index==2 && position>0)movePhysicalSlot(physical,position-1);
     if(index==3 && position+1<processor.activeSlotCount())
@@ -506,7 +557,7 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e) {
         if(!e.mods.isLeftButtonDown() || e.mods.isPopupMenu())return;
         const int line=contextActionAt(e.x,e.y,contextTop);
         if(line>=0)selectContextAction(line);
-        else {contextOpen=false;contextHover=-1;repaint();}
+        else {dismissContext();repaint();}
         return;
     }
     if(!e.mods.isLeftButtonDown() && !e.mods.isPopupMenu())return;
@@ -717,7 +768,7 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         const auto hosted=processor.slotType(physical)==SkellPresetAudioProcessor::ExternalVST3
             ?processor.hostedVST3Name(physical):juce::String{};
         setTooltip((hosted.isNotEmpty()?hosted+" / ":"")+
-            "Click to edit / wheel: scroll rack / drag: reorder");
+            "Click to edit / wheel or drag: reorder / Shift+wheel: scroll");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     } else if(add)setMouseCursor(juce::MouseCursor::PointingHandCursor);
     else setMouseCursor(juce::MouseCursor::NormalCursor);
@@ -786,8 +837,8 @@ int ChainPanel::wheelRegionAt(int x,int y,bool shift) const{
     const int row=rowAt(y);
     if(row<0)return 0;
     if(x>=wetControlLeft && x<=wetControlRight)return 2;
-    // Wheel over a row scrolls the rack. Reordering is deliberate drag or keyboard only.
-    return 0;
+    // Effect name/grip: reorder. Wet control: trim. Power/gutter/Shift: scroll.
+    return x>=10&&x<wetControlLeft&&processor.slotType(processor.slotIdAt(row))!=SkellPresetAudioProcessor::Empty?1:0;
 }
 void ChainPanel::applyEffectWheel(int physical,float deltaY){
     if(!std::isfinite(deltaY) || deltaY==0.f)return;
@@ -815,7 +866,7 @@ void ChainPanel::applyEffectWheel(int physical,float deltaY){
 bool ChainPanel::keyPressed(const juce::KeyPress& key){
     if(key.getKeyCode()==juce::KeyPress::escapeKey){
         if(contextOpen){
-            contextOpen=false;contextHover=-1;repaint();return true;
+            dismissContext();repaint();return true;
         }
         return false;
     }
@@ -828,6 +879,7 @@ bool ChainPanel::keyPressed(const juce::KeyPress& key){
                 contextHover<0?(delta>0?0:7):juce::jlimit(0,7,contextHover+delta);
             while(next>=0 && next<8 && !contextActionEnabled(next))next+=delta;
             if(next>=0 && next<8)contextHover=next;
+            if(contextOverlay)contextOverlay->repaint();
             repaint();return true;
         }
         if(code==juce::KeyPress::returnKey||code==juce::KeyPress::spaceKey)
@@ -931,7 +983,7 @@ void ChainPanel::applyWetWheel(int physical,float deltaY) {
 }
 void ChainPanel::mouseWheelMove(const juce::MouseEvent& event,
                                 const juce::MouseWheelDetails& wheel) {
-    if(contextOpen){contextOpen=false;contextHover=-1;repaint();}
+    if(contextOpen){dismissContext();repaint();}
     if(wetDragSlot>=0 || dragging || dockingDrag || railDragging)return;
     const int region=wheelRegionAt(event.x,event.y,event.mods.isShiftDown());
     const int row=rowAt(event.y);
@@ -941,6 +993,7 @@ void ChainPanel::mouseWheelMove(const juce::MouseEvent& event,
         return;
     }
     if(region==1 && row>=0){
+        if(wheel.isInertial)return; // momentum must never reorder another effect
         // Hold the moving effect by its permanent ID until the trackpad
         // gesture ends, despite the next row appearing under the pointer.
         const double now=juce::Time::getMillisecondCounterHiRes();
@@ -960,7 +1013,7 @@ void ChainPanel::mouseWheelMove(const juce::MouseEvent& event,
 bool ChainPanel::testWheelRegions(){
     // The three controls must remain independent at the first rack row.
     const int y=rowStart+rowHeight/2;
-    return wheelRegionAt(100,y,false)==0 &&
+    return wheelRegionAt(100,y,false)==(processor.slotType(processor.slotIdAt(rowAt(y)))==SkellPresetAudioProcessor::Empty?0:1) &&
            wheelRegionAt(165,y,false)==2 &&
            wheelRegionAt(193,y,false)==0 &&
            wheelRegionAt(209,y,false)==0 &&

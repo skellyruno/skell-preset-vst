@@ -220,8 +220,15 @@ int PresetBrowser::showcaseIndex(int offset,int count,int selected) const noexce
     const int index=selected+offset;return index>=0&&index<count?index:-1;
 }
 void PresetBrowser::moveShowcase(int delta){scrollShowcase((float)delta);showcaseIdle=0;startTimerHz(60);}
+void PresetBrowser::syncCascadeArrows(int count){
+    const int n=auditionTargetForTest(keyboardCard,scroll,count);
+    showcasePrevious.setEnabled(showcaseIndex(-1,count,n)>=0);
+    showcaseNext.setEnabled(showcaseIndex(1,count,n)>=0);
+}
 void PresetBrowser::scrollShowcase(float delta){
-    if(!std::isfinite(delta)||resultCount()<2)return;
+    const int count=resultCount();
+    if(!std::isfinite(delta)||count<2)return;
+    juce::ScopedValueSetter<int> countScope(frameResultCount,count);
     showcaseOffset+=juce::jlimit(-3.f,3.f,delta);
     while(std::abs(showcaseOffset)>=1.f){
         const int step=showcaseOffset>0?1:-1;
@@ -234,7 +241,9 @@ void PresetBrowser::scrollShowcase(float delta){
 }
 void PresetBrowser::timerCallback(){
     if(!showcaseMode||!isShowing()){stopTimer();showcaseOffset=0;return;}
-    if(showcaseDragging||showcaseIdle++<6)return;
+    if(showcaseDragging||showcaseIdle++<3)return;
+    const int count=resultCount();
+    juce::ScopedValueSetter<int> countScope(frameResultCount,count);
     if(std::abs(showcaseOffset)>=.5f){const int step=showcaseOffset>0?1:-1;const int n=showcaseIndex(step,resultCount(),showcaseSelection());if(n>=0){focusCard(n);showcaseOffset-=step;}}
     showcaseOffset*=.78f;
     if(std::abs(showcaseOffset)<.005f){showcaseOffset=0;stopTimer();}

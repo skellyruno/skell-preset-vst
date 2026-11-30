@@ -460,12 +460,22 @@ public:
         browser.onLoadFailed=[this]{pendingHistory.reset();updateHistoryButtons();};
         browser.onLoaded=[this]{
             routing.setVisible(false);commitHistory();
-            editingIdle=false;idle.setVisible(false);
-            slot.select(0);chain.setSelectedSlot(0);refresh();
+            // Preset audition is a sound change, not a workspace navigation.
+            // Keep the performer/live stage active if it was active before loading.
+            if(editingIdle){chain.setSelectedSlot(-1);}
+            else {int selected=slot.selectedSlot();bool present=false;
+                for(int row=0;row<processor.activeSlotCount();++row)present|=processor.slotIdAt(row)==selected;
+                if(!present)selected=processor.slotIdAt(0);
+                slot.select(selected);chain.setSelectedSlot(selected);}
+            refresh();
         };
         browser.onCoverChanged=[this]{repaint();};
         browser.onClose=[this]{preset.repaint();};
-        browser.onVisibilityChanged=[this]{syncPresetHeader();};
+        browser.onVisibilityChanged=[this]{syncPresetHeader();
+            const bool allowed=!browser.isVisible()&&!editingIdle&&!routing.isVisible()&&!focusVisible()&&!settingsPanel.isVisible()&&!micPanel.isVisible()&&!bypassShade.isVisible();
+            if(!focusVisible())slot.setHostedEditorPresentation(allowed);
+            if(allowed)slot.refreshIfChanged();
+        };
         addAndMakeVisible(bypassShade);bypassShade.setVisible(false);
         addAndMakeVisible(browser);browser.setVisible(false);
         settingsPanel.toFront(false);
@@ -1070,6 +1080,8 @@ public:
         rackHidden=true;resized();
         if(!workspaceBounds().contains(browser.getBounds()))issues.add("Preset dropdown outside workspace");
         rackHidden=originalHidden;dockRack(originalDock);resized();
+        if(!browser.defaultArtistCascadeForTest())issues.add("Preset browser did not default to Artists Cascade");
+        browser.selectMainLibraryForTest();
         if(browser.visibleFactoryPresetsForTest()!=2 ||
            !browser.canSetCoverForTest())
             issues.add("Main Vocals must show exactly Alchemist and Deuce");
@@ -1235,6 +1247,9 @@ public:
         for(const auto& control:macro)
             if(control.isVisible())
                 issues.add("Legacy macro appears in advanced mode");
+        if(chain.onClearSelection)chain.onClearSelection();
+        browser.loadFactoryForHistoryTest(skellpreset::alchemist::factoryIndex);
+        if(!editingIdle || !idle.isVisible() || slot.isVisible())issues.add("Loading a preset left the live stage");
         // The real browser's native preset commands must be undoable with a
         // bounded state journal, and Redo must reconstruct the selected sound.
         processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
@@ -1867,7 +1882,9 @@ public:
         clearEffects.setTooltip(hasHosted?"Remove hosted effects individually first":"Remove all native rack effects (Undo restores them)");
         slot.setHostedEditorPresentation(!bypass && !editingIdle && !routing.isVisible() && !focusVisible() &&
             !browser.isVisible() && !settingsPanel.isVisible() && !micPanel.isVisible());
-        if(!focusVisible())slot.refreshIfChanged();
+        // Structural changes (preset/type/selection) must sync even when the
+        // face is covered; only the periodic telemetry refresh is gated.
+        slot.refreshIfChanged();
         resized();updateFocusVisual();repaint();
     }
     void timerCallback() override{
@@ -1897,7 +1914,7 @@ public:
         // timer tick: that would reset the audio capture generation at 30 Hz.
         if(!focusVisible())slot.setHostedEditorPresentation(m!=3 && !editingIdle && !routing.isVisible() &&
             !browser.isVisible() && !settingsPanel.isVisible() && !micPanel.isVisible());
-        if(m!=3){if(!rackHidden)chain.refreshIfChanged();if(!focusVisible())slot.refreshIfChanged();if(routing.isVisible())routing.refresh();}
+        if(m!=3){if(!rackHidden)chain.refreshIfChanged();if(slot.isShowing()&&!browser.isVisible()&&!settingsPanel.isVisible()&&!micPanel.isVisible())slot.refreshIfChanged();if(routing.isVisible()&&!browser.isVisible())routing.refresh();}
         if(focusVisible())updateFocusVisual();
         if(drawerVisible())syncMasterReadouts();
         const auto now=juce::Time::getMillisecondCounter();
@@ -1941,7 +1958,8 @@ public:
         }
         // Motion does not depend on audio block cadence. Hidden views do not
         // paint and resume without a time jump. Existing UI timer stays 30 Hz.
-        idle.tickAnimation(juce::Time::getMillisecondCounterHiRes());
+        if(!browser.isVisible()&&!settingsPanel.isVisible()&&!micPanel.isVisible())idle.tickAnimation(juce::Time::getMillisecondCounterHiRes());
+        else idle.pauseAnimation();
     }
     // The rack and effect face never contain an implicit click-away area:
     // only the empty lane separating those boxes or the slim top/bottom

@@ -29,6 +29,8 @@ public:
     void applyTheme();
     // Cached on the message thread; no image file I/O from paint/audio.
     juce::Image selectedCover() const;
+    bool defaultArtistCascadeForTest() const noexcept {return showcaseMode&&bank==2;}
+    void selectMainLibraryForTest() {setListView(true,false);chooseBank(0);}
     int visibleFactoryPresetsForTest() const;
     bool canSetCoverForTest() const {return canEditCover();}
     bool testMainVocalsPresetFilterForTest(); // primary whitelist and independent artists/favorites
@@ -70,7 +72,7 @@ public:
     std::function<void()> onLoaded;
     std::function<void()> onCoverChanged;
 private:
-    juce::TextButton thumbnailView{"GRID"},listView{"LIBRARY"},showcaseView{"SHOWCASE"},closeBrowser{"X"};
+    juce::TextButton thumbnailView{"VIEW: LIST"},listView{"LIBRARY"},showcaseView{"CASCADE"},closeBrowser{"X"};
     juce::TextButton showcasePrevious{"<"},showcaseNext{">"},showcaseLoad{"LOAD"},showcaseFavorite{"FAVORITE"};
     bool showcaseMode=false;
     float showcaseOffset=0.f;
@@ -190,6 +192,9 @@ private:
     DirectoryMode directoryMode() const;
     std::vector<DirectoryCard> directoryCards() const;
     int resultCount() const;
+    // Scoped snapshot count: never sort/filter again for each painted card.
+    mutable int frameResultCount=-1;
+    void syncCascadeArrows(int count);
     int directoryColumns() const;
     int directoryRows() const;
     int pageCapacity() const;

@@ -68,10 +68,10 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     showcasePrevious.onClick=[this]{moveShowcase(-1);};showcaseNext.onClick=[this]{moveShowcase(1);};
     showcaseLoad.onClick=[this]{activateShowcase();};
     showcaseFavorite.onClick=[this]{const auto entries=filtered();const int n=showcaseSelection();if(directoryMode()==DirectoryMode::none&&n>=0&&n<(int)entries.size()){toggleFavorite(entries[(size_t)n]);resized();repaint();}};
-    thumbnailView.setTooltip("Browse artwork cards while keeping the current search and filters");
+    thumbnailView.setTooltip("Switch library view between list and grid");
     listView.setTooltip("Browse compact rows while keeping the current search and filters");
-    thumbnailView.onClick=[this]{setListView(false);};
-    listView.onClick=[this]{setListView(true);};
+    thumbnailView.onClick=[this]{setListView(!listMode);};
+    listView.onClick=[this]{setListView(listMode);};
     search.setMultiLine(false);search.setJustification(juce::Justification::centredLeft);
     search.setTextToShowWhenEmpty("Search sounds / artist:name / genre:name",Theme::muted);
     artistEditor.setMultiLine(false);
@@ -466,7 +466,7 @@ void PresetBrowser::open() {
     artistTierFilter.setSelectedId(1,juce::dontSendNotification);
     typeFilter.setSelectedId(1,juce::dontSendNotification);refreshArtistChoices();
     artistFilter.setSelectedId(1,juce::dontSendNotification);refreshArtwork();
-    showcaseMode=false;bank=0;mainAdlibs=false;scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;
+    showcaseMode=true;bank=2;mainAdlibs=false;scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;
     hoveredBank=-1;hoveredAdlibs=false;browserWheelCarry=0.f;
     genreFilter.setSelectedId(1,juce::dontSendNotification);
     // Preserve the user's in-session display sort without saving DAW state.
@@ -480,6 +480,7 @@ bool PresetBrowser::configureDirectoryForScreenshot(int page,int width,int heigh
     // Called only by the local renderer. Fixture labels are explicit; never
     // write fake artists, presets or pairing metadata into the user's library.
     preferencesReadOnly=true;open();
+    if(page!=18) {setListView(true,false);chooseBank(0);}
     // The local screenshot harness uses an isolated application-data root.
     // Production opening uses only the background scan above.
     const auto fixtureRoot=libraryDirectory().getParentDirectory();
@@ -491,6 +492,8 @@ bool PresetBrowser::configureDirectoryForScreenshot(int page,int width,int heigh
             scanLibrary();refreshArtistChoices();
         }
     }
+    if(page==18)return bank==2&&showcaseMode;
+    if(page==19){setListView(false,false);return !showcaseMode&&!listMode;}
     if(page==16){showDetails(true);return true;}
     if(page==17){chooseBank(1);resetResults();return true;}
     if(page==13 || page==14 || page==15){
@@ -599,7 +602,7 @@ void PresetBrowser::focusCard(int index){
     keyboardCard=juce::jlimit(0,count-1,index);
     if(keyboardCard<scroll)scroll=keyboardCard;
     if(keyboardCard>=scroll+pageCapacity())scroll=keyboardCard-pageCapacity()+1;
-    hoveredCard=-1;hoveredStar=-1;repaint();
+    hoveredCard=-1;hoveredStar=-1;syncCascadeArrows(count);repaint();
 }
 bool PresetBrowser::showVocalTabs() const {
     return !detailsOpen && ((bank==2 && artistFilter.getSelectedId()>1) ||
@@ -637,26 +640,30 @@ void PresetBrowser::resized(){
     closeBrowser.setBounds(getWidth()-44,10,26,26);closeBrowser.setColour(juce::TextButton::buttonColourId,Theme::panelAlt);closeBrowser.setColour(juce::TextButton::textColourOffId,Theme::muted);
     sortPicker.setVisible(!detailsOpen && directoryMode()==DirectoryMode::none);
     sortPicker.setBounds(18,getHeight()-77,166,29);
-    showcaseView.setBounds(getWidth()-276,9,94,28);
-    thumbnailView.setBounds(getWidth()-177,9,53,28);
-    listView.setBounds(getWidth()-119,9,70,28);
-    for(auto* b:{&thumbnailView,&listView,&showcaseView})b->setVisible(!detailsOpen);
+    showcaseView.setBounds(getWidth()-224,9,94,28);
+    listView.setBounds(getWidth()-125,9,76,28);
+    thumbnailView.setBounds(18,getHeight()-115,166,29);
+    thumbnailView.setButtonText(listMode?"VIEW: LIST":"VIEW: GRID");
+    thumbnailView.setVisible(!detailsOpen&&!showcaseMode);
+    for(auto* b:{&listView,&showcaseView})b->setVisible(!detailsOpen);
     showcaseView.setColour(juce::TextButton::buttonColourId,showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
     showcaseView.setColour(juce::TextButton::textColourOffId,showcaseMode?Theme::green:Theme::muted);
     const bool exhibition=showcaseMode&&!detailsOpen;
+    const int count=exhibition?resultCount():-1;
+    juce::ScopedValueSetter<int> countScope(frameResultCount,count);
     const int mid=getWidth()/2, foot=juce::jmin(getHeight()-(showVocalTabs()?100:61),showcaseCardBounds(0).getBottom()+63);
     const int arrowY=showcaseCardBounds(0).getCentreY()-20;
     showcasePrevious.setBounds(20,arrowY,25,40);showcaseNext.setBounds(getWidth()-45,arrowY,25,40);
     showcaseLoad.setBounds(mid-89,foot,178,34);showcaseFavorite.setBounds(mid+96,foot,85,34);
     if(exhibition)sortPicker.setBounds(18,getHeight()-77,142,29);
     for(auto* b:{&showcasePrevious,&showcaseNext,&showcaseLoad,&showcaseFavorite}){b->setVisible(exhibition);b->setColour(juce::TextButton::buttonColourId,b==&showcaseLoad?Theme::green.withAlpha(.22f):Theme::panelAlt);b->setColour(juce::TextButton::textColourOffId,Theme::white);}
-    showcasePrevious.setVisible(false);showcaseNext.setVisible(false);
+    showcasePrevious.setVisible(exhibition&&count>1);showcaseNext.setVisible(exhibition&&count>1);
     if(exhibition){const int n=showcaseSelection(),count=resultCount();showcasePrevious.setEnabled(showcaseIndex(-1,count,n)>=0);showcaseNext.setEnabled(showcaseIndex(1,count,n)>=0);showcaseLoad.setEnabled(n>=0&&!chooserActive&&!loadInFlight&&!saveInFlight);showcaseLoad.setButtonText(directoryMode()==DirectoryMode::none?"LOAD PRESET":directoryMode()==DirectoryMode::artists?"OPEN ARTIST":"OPEN COLLECTION");showcaseFavorite.setVisible(directoryMode()==DirectoryMode::none);const auto entries=directoryMode()==DirectoryMode::none?filtered():std::vector<int>{};showcaseFavorite.setEnabled(n>=0&&n<(int)entries.size()&&!chooserActive);showcaseFavorite.setButtonText(n>=0&&n<(int)entries.size()&&isFavorite(entries[(size_t)n])?"FAVORITED":"FAVORITE");}
     showcaseLoad.setVisible(false);showcaseFavorite.setVisible(false);
     thumbnailView.setColour(juce::TextButton::buttonColourId,!listMode&&!showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
-    listView.setColour(juce::TextButton::buttonColourId,listMode&&!showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
+    listView.setColour(juce::TextButton::buttonColourId,!showcaseMode?Theme::green.withAlpha(.18f):Theme::panelAlt);
     thumbnailView.setColour(juce::TextButton::textColourOffId,!listMode&&!showcaseMode?Theme::green:Theme::muted);
-    listView.setColour(juce::TextButton::textColourOffId,listMode&&!showcaseMode?Theme::green:Theme::muted);
+    listView.setColour(juce::TextButton::textColourOffId,!showcaseMode?Theme::green:Theme::muted);
     directoryBack.setVisible(!detailsOpen && hasDirectoryParent());
     directoryBack.setBounds(185,9,61,28);
     detailsButton.setBounds(18,detailsOpen?62:getHeight()-38,exhibition?142:166,28);
@@ -1292,6 +1299,7 @@ std::vector<PresetBrowser::DirectoryCard> PresetBrowser::directoryCards() const 
     return cards;
 }
 int PresetBrowser::resultCount() const {
+    if(frameResultCount>=0)return frameResultCount;
     return directoryMode()==DirectoryMode::none?(int)filtered().size():(int)directoryCards().size();
 }
 int PresetBrowser::directoryColumns() const {
@@ -1311,7 +1319,7 @@ juce::Rectangle<int> PresetBrowser::directoryCardBounds(int position) const {
 }
 int PresetBrowser::resultAt(juce::Point<int> p) const {
     if(detailsOpen)return -1;
-    if(showcaseMode){const int n=showcaseSelection(),count=resultCount();for(int d=count>=5?-2:-1;d<=(count>=5?2:1);++d){const int index=showcaseIndex(d,count,n);if(index>=0&&animatedShowcaseBounds(d).contains(p))return index;}return -1;}
+    if(showcaseMode){const int count=resultCount();juce::ScopedValueSetter<int> countScope(frameResultCount,count);const int n=showcaseSelection();for(int d=count>=5?-2:-1;d<=(count>=5?2:1);++d){const int index=showcaseIndex(d,count,n);if(index>=0&&animatedShowcaseBounds(d).contains(p))return index;}return -1;}
     if(directoryMode()==DirectoryMode::none && listMode)
         return presetCardHitForTest(false,p.x,p.y,getWidth(),visibleRows())?scroll+(p.y-110)/61:-1;
     for(int i=0;i<pageCapacity();++i)
@@ -1652,7 +1660,8 @@ bool PresetBrowser::testLibrarySnapshotForTest() {
 bool PresetBrowser::testBrowserLayoutForTest() {
     juce::ScopedValueSetter<bool> readOnly(preferencesReadOnly,true);
     if(!testViewSwitchForTest())return false;
-    const bool oldDetails=detailsOpen;
+    const bool oldDetails=detailsOpen,oldShowcase=showcaseMode;
+    setListView(listMode,false);
     const auto validate=[this](bool expanded){
         showDetails(expanded);
         if(getWidth()<620 || getHeight()<530)return false;
@@ -1720,7 +1729,7 @@ bool PresetBrowser::testBrowserLayoutForTest() {
         setShowcase(false);
     }
     setBounds(oldBounds);bank=oldBank;
-    const bool details=validate(true);showDetails(oldDetails);
+    const bool details=validate(true);showDetails(oldDetails);if(oldShowcase)setShowcase(true);
     return library && details && singlePreviewName(deuceIndex)=="DEUCE" &&
            singlePreviewName(alchemistIndex)=="ALCHEMIST";
 }
@@ -2283,8 +2292,9 @@ void PresetBrowser::paint(juce::Graphics&g) {
     if(bank==2 && artistFilter.getSelectedId()>1)location+=" / "+artistFilter.getText();
     if(bank==4 && genreFilter.getSelectedId()>1)location+=" / "+genreFilter.getText();
     const int visibleCount=directory==DirectoryMode::none?(int)entries.size():(int)cards.size();
+    juce::ScopedValueSetter<int> countScope(frameResultCount,visibleCount);
     if(!detailsOpen)Theme::fittedText(g,location+"  /  " +juce::String(visibleCount),
-        {hasDirectoryParent()?252:188,12,std::max(0,getWidth()-(hasDirectoryParent()?535:471)),23},11.5f,Theme::muted,true,juce::Justification::centredLeft);
+        {hasDirectoryParent()?252:188,12,std::max(0,getWidth()-(hasDirectoryParent()?483:419)),23},11.5f,Theme::muted,true,juce::Justification::centredLeft);
     if(detailsOpen)
         Theme::text(g,"ESC TO RETURN",{getWidth()-204,11,150,25},
             10,Theme::muted,false,juce::Justification::centredRight);
@@ -2625,7 +2635,7 @@ void PresetBrowser::mouseExit(const juce::MouseEvent&){
 void PresetBrowser::mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel){
     if(detailsOpen || e.x<(showcaseMode?18:197) || e.y<102 || e.y>getHeight()-48 ||
        !std::isfinite(wheel.deltaY) || wheel.deltaY==0.f)return;
-    if(showcaseMode){scrollShowcase(-wheel.deltaY*6.f);showcaseIdle=0;startTimerHz(60);return;}
+    if(showcaseMode){scrollShowcase(juce::jlimit(-1.f,1.f,-wheel.deltaY*3.f));showcaseIdle=0;startTimerHz(60);return;}
     const int maxScroll=std::max(0,resultCount()-pageCapacity());
     // One row per traditional wheel tick, so categories do not jump past
     // results; trackpads use small accumulated deltas on the message thread.
