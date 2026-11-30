@@ -122,6 +122,8 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         r.eqHighCut=state.getRawParameterValue(prefix+"eqHighCut");
         for(int k=0;k<16;k++)r.p[(size_t)k]=state.getRawParameterValue(prefix+"p"+juce::String(k+1));
         for(int k=0;k<12;++k)r.chorusRaw[(size_t)k]=state.getRawParameterValue(prefix+"chorusRaw"+juce::String(k+1));
+        r.flangusPrecise=state.getRawParameterValue(prefix+"flangusPrecise");
+        for(int k=0;k<8;++k)r.flangusRaw[(size_t)k]=state.getRawParameterValue(prefix+"flangusRaw"+juce::String(k+1));
         for(int k=0;k<8;++k){
             r.q[(size_t)k]=state.getRawParameterValue(prefix+"eqQ"+juce::String(k+1));
             r.studioEqKind[(size_t)k]=state.getRawParameterValue(prefix+"studioEqKind"+juce::String(k+1));
@@ -435,6 +437,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
     using C=skellpreset::studio::Chorus;
     for(int slot=1;slot<=slotCount;++slot)for(std::size_t k=0;k<C::maxima.size();++k)
         fl("s"+juce::String(slot)+"_chorusRaw"+juce::String(static_cast<int>(k+1)),"Slot "+juce::String(slot)+" Chorus raw "+juce::String(static_cast<int>(k+1)),0.f,1.f,float(C::defaults[k])/float(C::maxima[k]),0.f);
+    // Imported Flangus opts into appended full-resolution parameters. The
+    // historical p1..p8 path remains active on legacy presets/host states.
+    using F=skellpreset::dsp::NativeFlangus;
+    for(int slot=1;slot<=slotCount;++slot){
+        const auto pre="s"+juce::String(slot)+"_";
+        bl(pre+"flangusPrecise","Slot "+juce::String(slot)+" Flangus precise import",false);
+        for(int k=0;k<8;++k)
+            fl(pre+"flangusRaw"+juce::String(k+1),"Slot "+juce::String(slot)+" Flangus raw "+juce::String(k+1),0.f,1.f,F::normalized(k,F::defaults[k]),0.f);
+    }
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
@@ -619,12 +630,18 @@ void SkellPresetAudioProcessor::setReal(const juce::String& id,float v) {
         if(p->getValue()!=target)p->setValueNotifyingHost(target);
     }
 }
+bool SkellPresetAudioProcessor::usesPreciseFlangus(int slot) const noexcept {
+    return slot>=0&&slot<slotCount&&slotType(slot)==NativeFlangusFX&&rawSlots[(size_t)slot].flangusPrecise->load()>.5f;
+}
 float SkellPresetAudioProcessor::getSlotParam(int slot,int param) const noexcept {
-    return value(slotPrefix(slot)+((slotType(slot)==NativeChorusFX&&param>=0&&param<12)?"chorusRaw":"p")+juce::String(param+1));
+    const bool chorus=slotType(slot)==NativeChorusFX&&param>=0&&param<12;
+    const bool precise=param>=0&&param<8&&usesPreciseFlangus(slot);
+    return value(slotPrefix(slot)+(chorus?"chorusRaw":precise?"flangusRaw":"p")+juce::String(param+1));
 }
 void SkellPresetAudioProcessor::setSlotParam(int slot,int param,float v) {
     const bool chorus=slotType(slot)==NativeChorusFX&&param>=0&&param<12;
-    setReal(slotPrefix(slot)+(chorus?"chorusRaw":"p")+juce::String(param+1),juce::jlimit(0.f,1.f,v));
+    const bool precise=param>=0&&param<8&&usesPreciseFlangus(slot);
+    setReal(slotPrefix(slot)+(chorus?"chorusRaw":precise?"flangusRaw":"p")+juce::String(param+1),juce::jlimit(0.f,1.f,v));
 }
 void SkellPresetAudioProcessor::setSlotOn(int slot,bool on) {setReal(slotPrefix(slot)+"on",on?1.f:0.f);}
 int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
@@ -674,7 +691,7 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     const bool newStudio=chosen>SkelldizerFX && slotType(slot)!=chosen;
     if(chosen!=NativeChorusFX)setReal(id+"fxExt16",0.f);
     if(chosen!=LevelerFX)setReal(id+"fxExt15",0.f);
-    if(chosen!=NativeFlangusFX)setReal(id+"fxExt14",0.f);
+    if(chosen!=NativeFlangusFX){setReal(id+"fxExt14",0.f);setReal(id+"flangusPrecise",0.f);}
     if(chosen!=MatchPolishFX)setReal(id+"fxExt13",0.f);
     if(chosen!=PhaseRotationFX)setReal(id+"fxExt12",0.f);
     if(chosen!=VocalFeelSuiteFX)setReal(id+"fxExt11",0.f);
@@ -794,6 +811,7 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
         if(chosen==NativeChorusFX){using C=skellpreset::studio::Chorus;for(std::size_t k=0;k<C::defaults.size();++k)setSlotParam(slot,static_cast<int>(k),float(C::defaults[k])/float(C::maxima[k]));}
         if(chosen==LevelerFX){const auto p=RecordingLeveler::controls(0.f);for(int k=0;k<4;++k)setSlotParam(slot,k,p[(size_t)k]);}
         if(chosen==NativeFlangusFX) {
+            setReal(id+"flangusPrecise",0.f);
             using F=skellpreset::dsp::NativeFlangus;
             for(int k=0;k<8;++k)setSlotParam(slot,k,F::normalized(k,F::defaults[k]));
         }
@@ -1080,7 +1098,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
 
         c.eqLowCut=raw.eqLowCut->load();
         c.eqHighCut=raw.eqHighCut->load();
-        for(int k=0;k<16;++k)c.p[(size_t)k]=(c.type==NativeChorusFX&&k<12?raw.chorusRaw[(size_t)k]:raw.p[(size_t)k])->load();
+        const bool preciseFlangus=c.type==NativeFlangusFX&&raw.flangusPrecise->load()>.5f;
+        for(int k=0;k<16;++k)c.p[(size_t)k]=(c.type==NativeChorusFX&&k<12?raw.chorusRaw[(size_t)k]:preciseFlangus&&k<8?raw.flangusRaw[(size_t)k]:raw.p[(size_t)k])->load();
         for(int k=0;k<8;++k)c.q[(size_t)k]=raw.q[(size_t)k]->load();
         if(c.type==StudioEQFX)for(int k=0;k<8;++k){
             c.studioEqKinds[(size_t)k]=juce::jlimit(0,4,
@@ -2238,6 +2257,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
         dst.slotId=slotIdAt(position);
         const auto prefix=slotPrefix(dst.slotId);
         dst.type=slotType(dst.slotId);
+        dst.flangusPrecise=usesPreciseFlangus(dst.slotId);
         if(dst.type==ExternalVST3)
             return juce::Result::fail("External VST3 preset export is not yet portable. Use FL Studio project save until .skellpreset v3.");
         dst.enabled=value(prefix+"on")>.5f;
@@ -2296,6 +2316,7 @@ bool validFlSettings(const skellpreset::flimport::Settings& s) noexcept {
 }
 void fillFlSlot(skellpreset::package::Slot& slot,const skellpreset::flimport::Settings& s){
     slot.type=skellpreset::flimport::module(s.effect);slot.enabled=true;slot.params=s.params;
+    slot.flangusPrecise=s.effect==skellpreset::flimport::Effect::flangus;
     if(s.effect==skellpreset::flimport::Effect::eq2){slot.eqQ=s.q;slot.studioEqKind=s.kind;slot.studioEqOn=s.on;slot.studioEqExtraShape=s.shape;}
 }
 }
@@ -2341,7 +2362,12 @@ juce::Result SkellPresetAudioProcessor::importFlEffect(int physicalSlot,const sk
         for(std::size_t i=0;i<values.size();++i)setReal(prefix+names[i],values[i]);
     }
     const int count=s.effect==skellpreset::flimport::Effect::flangus?8:s.effect==skellpreset::flimport::Effect::chorus?12:16;
-    for(int k=0;k<count;++k)setSlotParam(physicalSlot,k,s.params[static_cast<std::size_t>(k)]);
+    if(s.effect==skellpreset::flimport::Effect::flangus){
+        // Fill the raw bank before opting in. Existing p automation remains
+        // untouched and legacy states never enter this mode implicitly.
+        for(int k=0;k<count;++k)setReal(prefix+"flangusRaw"+juce::String(k+1),s.params[static_cast<std::size_t>(k)]);
+        setReal(prefix+"flangusPrecise",1.f);
+    }else for(int k=0;k<count;++k)setSlotParam(physicalSlot,k,s.params[static_cast<std::size_t>(k)]);
     if(s.effect==skellpreset::flimport::Effect::eq2)for(int b=0;b<8;++b){
         const auto k=static_cast<std::size_t>(b);const auto n=juce::String(b+1);
         setReal(prefix+"eqQ"+n,s.q[k]);setReal(prefix+"studioEqKind"+n,float(s.kind[k]));
@@ -2421,6 +2447,7 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
         setReal(prefix+"duckRelease",slot.duckRelease);
         setReal(prefix+"duckAttack",slot.duckAttack);
         setReal(prefix+"limitAttack",slot.limitAttack);setReal(prefix+"limitRelease",slot.limitRelease);
+        setReal(prefix+"flangusPrecise",slot.type==NativeFlangusFX&&slot.flangusPrecise?1.f:0.f);
         for(int k=0;k<16;++k)setSlotParam(slot.slotId,k,slot.params[(size_t)k]);
         for(int band=0;band<8;++band){
             const auto n=juce::String(band+1);
@@ -2642,7 +2669,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             loaded.appendChild(node,nullptr);
         };
         // Legacy snapshots must not inherit new effects or microphone controls.
-        for(int extension=15;extension>=10;--extension)
+        for(int extension=16;extension>=10;--extension)
             for(int slot=1;slot<=slotCount;++slot)
                 ensureDefault("s"+juce::String(slot)+"_fxExt"+juce::String(extension),0.f);
         ensureDefault("micGateOn",0.f);
@@ -2657,6 +2684,11 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             const auto prefix="s"+juce::String(slot)+"_";
             ensureDefault(prefix+"limitAttack",0.f);
             ensureDefault(prefix+"limitRelease",70.f);
+            ensureDefault(prefix+"flangusPrecise",0.f);
+            using F=skellpreset::dsp::NativeFlangus;
+            using C=skellpreset::studio::Chorus;
+            for(int k=0;k<8;++k)ensureDefault(prefix+"flangusRaw"+juce::String(k+1),F::normalized(k,F::defaults[k]));
+            for(std::size_t k=0;k<C::defaults.size();++k)ensureDefault(prefix+"chorusRaw"+juce::String(static_cast<int>(k+1)),float(C::defaults[k])/float(C::maxima[k]));
         }
         for(int slot=1;slot<=slotCount;++slot)
             for(const auto* suffix:{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"})
@@ -2719,6 +2751,8 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
         for(int parameter=1;parameter<=16;++parameter)
             add(prefix+"p"+juce::String(parameter));
         for(int parameter=1;parameter<=12;++parameter)add(prefix+"chorusRaw"+juce::String(parameter));
+        add(prefix+"flangusPrecise");
+        for(int parameter=1;parameter<=8;++parameter)add(prefix+"flangusRaw"+juce::String(parameter));
         for(int band=1;band<=8;++band) {
             const auto suffix=juce::String(band);
             add(prefix+"eqQ"+suffix);

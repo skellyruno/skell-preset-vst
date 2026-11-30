@@ -64,6 +64,7 @@ juce::Result validate(const Document& d) {
             || slot.type < 0 || slot.type >= skellpreset::registry::count()
             || ! finiteRange(slot.wet, 0, 1))
             return juce::Result::fail("Invalid chain slot");
+        if(slot.flangusPrecise&&slot.type!=47)return juce::Result::fail("Precise Flangus flag on wrong effect");
         used[(size_t)slot.slotId] = true;
         for (const auto v : slot.params)
             if (! finiteRange(v, 0, 1)) return juce::Result::fail("Invalid slot parameter");
@@ -133,6 +134,7 @@ juce::var toJson(const Document& d) {
         juce::Array<juce::var> params;
         for (float value : slot.params) params.add(value);
         item->setProperty("params", juce::var(params));
+        if(slot.flangusPrecise)item->setProperty("flangusPrecise",true);
         juce::Array<juce::var> eqQ;
         for(float value:slot.eqQ)eqQ.add(value);
         item->setProperty("eqQ",juce::var(eqQ));
@@ -295,6 +297,11 @@ juce::Result fromJson(const juce::var& root, Document& out) {
             || ! decodeFloat(item.getProperty("wet", {}),0,1,slot.wet))
             return juce::Result::fail("Invalid chain metadata");
         slot.enabled=(bool)enabled;
+        if(hasJsonProperty(item,"flangusPrecise")){
+            const auto flag=item.getProperty("flangusPrecise",{});
+            if(!flag.isBool()||((bool)flag&&slot.type!=47))return juce::Result::fail("Invalid precise Flangus flag");
+            slot.flangusPrecise=(bool)flag;
+        }
         const auto params=item.getProperty("params", {});
         if (! params.isArray() || params.getArray()->size()!=parameterCount)
             return juce::Result::fail("Each slot requires sixteen parameters");

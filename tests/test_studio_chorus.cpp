@@ -95,6 +95,14 @@ int main() {
                               std::numeric_limits<float>::infinity());
         assert(std::isfinite(y[0])&&std::isfinite(y[1]));
     }
+    // Prepared memory shrinks at supported low rates without callback resizing.
+    Chorus memory;memory.prepare(192000.);assert(memory.reservedSamples()==16384);
+    memory.setExtended(true);memory.reset();assert(memory.reservedSamples()==16384);
+    memory.prepare(96000.);assert(memory.reservedSamples()==8192);
+    memory.setExtended(true);memory.reset();assert(memory.reservedSamples()==8192);
+    memory.setExtended(false);assert(memory.reservedSamples()==8192);
+    memory.prepare(44100.);assert(memory.reservedSamples()==8192);
+    memory.prepare(192000.);assert(memory.reservedSamples()==16384);
     // Raw FL mode can exceed the legacy 4096-sample delay ring.
     Chorus full;full.prepare(192000.);full.setExtended(true);
     auto maximum=Chorus::defaults;maximum[0]=1024;maximum[1]=0;maximum[11]=1024;

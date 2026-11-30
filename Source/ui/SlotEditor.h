@@ -336,6 +336,7 @@ private:
     int gestureEqBand=-1; // same parameter IDs receive begin/end gestures
     bool graphSnapshotValid=false;
     int lastType=-1;
+    bool lastPreciseFlangus=false;
     int lastPeakLevel=-1,lastGainReductionStep=-1,lastDeessStep=-1;
     std::array<int,5> lastSuiteLevels{{-1,-1,-1,-1,-1}};
     bool lastPowerOn=false;

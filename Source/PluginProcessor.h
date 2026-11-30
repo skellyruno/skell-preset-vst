@@ -143,6 +143,7 @@ public:
     // must be presented as inactive rather than as a working control.
     juce::StringArray macroTargets(int macroIndex) const;
     bool macroHasTarget(int macroIndex) const {return !macroTargets(macroIndex).isEmpty();}
+    bool usesPreciseFlangus(int slot) const noexcept;
     float getSlotParam(int slot,int param) const noexcept;
     void setSlotParam(int slot,int param,float normalised);
     void setSlotOn(int slot,bool on);
@@ -340,6 +341,8 @@ private:
         std::atomic<float>* limitAttack=nullptr,*limitRelease=nullptr;
         std::array<std::atomic<float>*,16> p{};
         std::array<std::atomic<float>*,12> chorusRaw{};
+        std::atomic<float>* flangusPrecise=nullptr;
+        std::array<std::atomic<float>*,8> flangusRaw{};
         std::array<std::atomic<float>*,8> q{};
         std::array<std::atomic<float>*,8> studioEqKind{};
         std::array<std::atomic<float>*,8> studioEqOn{},studioEqDynamic{},studioEqThreshold{},studioEqAttack{},studioEqRelease{},studioEqSlope{},studioEqExtraShape{};

@@ -13,6 +13,7 @@ struct Slot {
     int type = 0;
     bool enabled = false;
     float wet = 1.0f;
+    bool flangusPrecise=false; // Optional v2; missing preserves legacy p automation.
     // A blank native package must agree with APVTS' 50% parameter defaults.
     // Otherwise importing a programmatically-created empty rack leaves new
     // effects at their minimum values instead of their neutral positions.

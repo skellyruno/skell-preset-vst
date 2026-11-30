@@ -116,7 +116,7 @@ inline Inventory inspect(const Bytes& b) {
 // Read-only wrapper identity. A version-12 FL wrapper has length-bounded
 // identity/name/path/vendor records. Never execute or use the saved path to
 // locate a binary. Multiple plausible headers are rejected as ambiguous.
-struct WrapperInfo {std::string name,vendor,format;Bytes identity;};
+struct WrapperInfo {std::string name,vendor,format;Bytes identity;std::size_t stateOffset=0,stateSize=0;};
 inline std::optional<WrapperInfo> wrapperInfo(const Record& rec){
     const auto& b=rec.payload;
     if(rec.name!="Fruity Wrapper"||b.size()<192||u32(b,0)!=12)return {};
@@ -142,6 +142,12 @@ inline std::optional<WrapperInfo> wrapperInfo(const Record& rec){
         if(pathname.size()<suffix.size()||pathname.compare(pathname.size()-suffix.size(),suffix.size(),suffix)!=0)continue;
         if(result)return {};
         result=WrapperInfo{str(*name),str(*vendor),tag==0x33?"VST2":"VST3",std::move(*id)};
+        // Recognize an exact terminal state envelope without copying its bytes,
+        // interpreting vendor data, loading a path or invoking a plug-in.
+        if(b.size()-at>=12&&u32(b,at)==0x35&&u32(b,at+8)==0){
+            const auto size=u32(b,at+4);
+            if(size>0&&size==b.size()-at-12){result->stateOffset=at+12;result->stateSize=size;}
+        }
     }
     return result;
 }
@@ -171,7 +177,12 @@ inline std::string unmappedState(const Record& r){
         return std::string("Soundgoodizer mode ")+char('A'+i32(b,4))+", amount "+std::to_string(i32(b,8))+"/1000 validated; Maximus rack engine not connected.";
     }
     if(r.name=="Fruity Reeverb 2"&&b.size()==66&&i32(b,0)==10001)return "Recognized Reeverb 2 layout; parameter mapping unverified.";
-    if(r.name=="Fruity Wrapper")return wrapperInfo(r)?"Wrapper identity validated; compatible hosted plug-in state conversion not connected.":"Unsupported wrapper identity layout.";
+    if(r.name=="Fruity Wrapper"){
+        if(const auto w=wrapperInfo(r))return w->stateSize?
+            "Wrapper identity and bounded opaque state envelope validated ("+std::to_string(w->stateSize)+" bytes); vendor state conversion not verified.":
+            "Wrapper identity validated; state envelope unsupported.";
+        return "Unsupported wrapper identity layout.";
+    }
     return "This FL effect or third-party wrapper is not supported yet.";
 }
 struct Settings {

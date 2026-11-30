@@ -72,6 +72,12 @@ int main(int argc,char** argv){
     auto wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&wi->name=="Test Vendor Effect"&&wi->format=="VST3"&&wi->identity.size()==16);
     assert(!translate({"Fruity Wrapper",wrapper}).error.empty());
     for(std::size_t n=0;n<wrapper.size();++n)assert(!wrapperInfo({"Fruity Wrapper",Bytes(wrapper.begin(),wrapper.begin()+static_cast<std::ptrdiff_t>(n))}));
+    assert(wi->stateSize==0);
+    const auto metadataSize=wrapper.size();field(0x35,Bytes{1,0,0,0,9,8,7});
+    wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&wi->stateOffset==metadataSize+12&&wi->stateSize==7);
+    for(std::size_t n=metadataSize;n<wrapper.size();++n){const auto truncated=wrapperInfo({"Fruity Wrapper",Bytes(wrapper.begin(),wrapper.begin()+static_cast<std::ptrdiff_t>(n))});assert(truncated&&truncated->stateSize==0);}
+    auto invalidWrapper=wrapper;put(invalidWrapper,metadataSize+4,0xffffffffu);assert(wrapperInfo({"Fruity Wrapper",invalidWrapper})->stateSize==0);
+    invalidWrapper=wrapper;invalidWrapper.push_back(0);assert(wrapperInfo({"Fruity Wrapper",invalidWrapper})->stateSize==0);
     for(int a=1;a<argc;++a){std::ifstream f(argv[a],std::ios::binary);Bytes bytes((std::istreambuf_iterator<char>(f)),{});const auto doc=inspect(bytes);
         std::printf("%s: mixer=%d records=%zu %s\n",argv[a],int(doc.mixer),doc.records.size(),doc.error.c_str());
         const auto mapped=planRack(doc);if(!mapped.entries.empty())std::printf("  Mapped rack: %zu imported / %zu omitted\n",mapped.entries.size(),mapped.omitted.size());

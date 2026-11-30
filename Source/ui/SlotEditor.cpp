@@ -1293,7 +1293,7 @@ void SlotEditor::showSuitePage(int page) {
     for(int i=0;i<4;++i)
         knobAttachment[(size_t)i]=
             std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                processor.state,prefix+(type==SkellPresetAudioProcessor::NativeChorusFX?"chorusRaw":"p")+juce::String(suitePage*4+i+1),
+                processor.state,prefix+(type==SkellPresetAudioProcessor::NativeChorusFX?"chorusRaw":processor.usesPreciseFlangus(slot)?"flangusRaw":"p")+juce::String(suitePage*4+i+1),
                 knobs[(size_t)i]);
     for(int i=0;i<4;++i) {
         auto& button=suitePageButtons[(size_t)i];
@@ -1670,6 +1670,7 @@ void SlotEditor::chooseFlImport(){
                 if(settings.mainDb!=0.f){release();warning("This EQ includes main gain. Import from the main preset menu to preserve it as a standalone rack.");return;}
                 juce::String message="Replace only this effect's controls? Rack routing, wet mix and power remain unchanged.\n\n"+juce::String(settings.notes);
                 if(target==Effect::chorus&&safe->processor.slotType(selected)==SkellPresetAudioProcessor::VocalChorusFX)message+="\n\nThe legacy four-control Chorus becomes the full twelve-control native Chorus.";
+                if(target==Effect::flangus)message+="\n\nExact raw import uses the new Flangus raw automation parameters; old p1-p8 automation is retained for legacy mode.";
                 if(mixer)message+="\n\nExtract one effect only; no other mixer slots or mixer settings are imported.";
                 confirm(message,[safe,selected,target,settings=std::move(settings),release]{
                     if(!safe)return;
@@ -1699,7 +1700,8 @@ void SlotEditor::refreshIfChanged() {
     slotPower.setStatus(powerOn,type!=SkellPresetAudioProcessor::Empty);
     slotPower.setVisible(type!=SkellPresetAudioProcessor::Empty);
     flImport.setVisible(skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
-    bool changed=!graphSnapshotValid || type!=lastType || powerOn!=lastPowerOn;
+    const bool preciseFlangus=processor.usesPreciseFlangus(slot);
+    bool changed=!graphSnapshotValid || type!=lastType || powerOn!=lastPowerOn || preciseFlangus!=lastPreciseFlangus;
     // 0.5 dB steps bound GUI repaints. The meter is measured on the audio
     // callback and published atomically; no synthetic GR animation.
     if(type==SkellPresetAudioProcessor::VocalFeelSuiteFX && suiteSpectrumView) {
@@ -1879,6 +1881,7 @@ void SlotEditor::refreshIfChanged() {
             showLimiterPage(0);
         }
     }
+    if(type==lastType&&type==SkellPresetAudioProcessor::NativeFlangusFX&&preciseFlangus!=lastPreciseFlangus)showSuitePage(suitePage);
     if(skellpreset::face::limiter(type))bindLimiterControls();
     // Selection may reuse a type with a different physical slot. Attach
     // the ninth control even when lastType coincidentally remains the same.
@@ -1889,7 +1892,7 @@ void SlotEditor::refreshIfChanged() {
         studioCompKneeAttachment=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor.state,prefix+"p5",studioCompKnee);
     applyKnobReadouts();
-    lastType=type;lastControls=current;graphSnapshotValid=true;
+    lastType=type;lastPreciseFlangus=preciseFlangus;lastControls=current;graphSnapshotValid=true;
     const bool external=type==SkellPresetAudioProcessor::ExternalVST3;
     syncEmptyActions();
     if(!external && !externalBrowsePending && installedBrowser.isVisible())
@@ -2062,8 +2065,8 @@ bool SlotEditor::testPopupLayoutsForTest() const {
 std::array<juce::String,4> SlotEditor::titlesForHardware(int type) const {
     auto labels=titles(type);
     if(type==SkellPresetAudioProcessor::NativeChorusFX){
-        constexpr const char* names[3][4]={{"Delay","Depth","Stereo","LFO 1 Freq"},{"LFO 2 Freq","LFO 3 Freq","LFO 1 Wave","LFO 2 Wave"},{"LFO 3 Wave","Cross Type","Cross Cutoff","Wet Only"}};
-        for(std::size_t i=0;i<4;++i)labels[i]=names[juce::jlimit(0,2,suitePage)][i];
+        constexpr const char* chorusCaptions[3][4]={{"Delay","Depth","Stereo","LFO 1 Freq"},{"LFO 2 Freq","LFO 3 Freq","LFO 1 Wave","LFO 2 Wave"},{"LFO 3 Wave","Cross Type","Cross Cutoff","Wet Only"}};
+        for(std::size_t i=0;i<4;++i)labels[i]=chorusCaptions[juce::jlimit(0,2,suitePage)][i];
     }
     if(type==SkellPresetAudioProcessor::NativeFlangusFX && suitePage==1)labels={"Spread","Cross","Dry","Wet"};
     if(type==SkellPresetAudioProcessor::AlchemistMatchFinishFX && matchPage==1)

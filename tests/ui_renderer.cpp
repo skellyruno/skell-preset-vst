@@ -912,8 +912,38 @@ int main(int argc, char** argv) {
             namespace F=skellpreset::flimport;
             const auto check=[&](bool ok,const char* name){if(!ok){++failures;std::fprintf(stderr,"FL audit failed: %s\n",name);}};
             const auto shot=[&](const juce::String& name){for(int w:{818,1168,1460}){const auto v=skellcore::ui::headless::capture(editor,w,w==818?482:w==1168?688:860);check(v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile(name+"-"+juce::String(w)+".png")),"image capture");}};
-            processor.clearRackToEmpty();F::Settings fl;fl.effect=F::Effect::flangus;fl.params.fill(.5f);fl.q.fill(.5f);
-            check(processor.importFlStandalone(fl,"FL audit").wasOk()&&processor.slotType(0)==47,"standalone Flangus");
+            using RawFlang=skellpreset::dsp::NativeFlangus;
+            processor.clearRackToEmpty();processor.setSlotType(0,SkellPresetAudioProcessor::NativeFlangusFX);
+            processor.setSlotParam(0,1,.157f);
+            const float legacyDepth=processor.getSlotParam(0,1);
+            juce::MemoryBlock legacyState;processor.getStateInformation(legacyState);
+            if(auto xml=juce::AudioProcessor::getXmlFromBinary(legacyState.getData(),static_cast<int>(legacyState.getSize()))){
+                auto old=juce::ValueTree::fromXml(*xml);
+                for(int i=old.getNumChildren()-1;i>=0;--i){const auto id=old.getChild(i).getProperty("id").toString();if(id.contains("flangusPrecise")||id.contains("flangusRaw")||id.contains("chorusRaw")||id.endsWith("fxExt16"))old.removeChild(i,nullptr);}
+                juce::AudioProcessor::copyXmlToBinary(*old.createXml(),legacyState);
+            }else check(false,"legacy fixture XML");
+            F::Settings fl;fl.effect=F::Effect::flangus;fl.params.fill(.5f);fl.q.fill(.5f);
+            check(processor.importFlStandalone(fl,"FL audit").wasOk()&&processor.slotType(0)==47&&processor.usesPreciseFlangus(0),"standalone precise Flangus");
+            int rawValuesChecked=0,rawErrors=0;
+            for(int k=0;k<8;++k)for(int rawValue=RawFlang::minimum[k];rawValue<=RawFlang::maximum[k];++rawValue){
+                processor.setSlotParam(0,k,RawFlang::normalized(k,rawValue));++rawValuesChecked;
+                if(RawFlang::raw(k,processor.getSlotParam(0,k))!=rawValue)++rawErrors;
+            }
+            check(rawErrors==0,"every native Flangus raw value through APVTS");
+            std::fprintf(stderr,"FL precise Flangus: %d raw values, %d errors\n",rawValuesChecked,rawErrors);
+            constexpr RawFlang::State exactRaw{{4,21,1003,8,128,-77,0,96}};
+            for(int k=0;k<8;++k)fl.params[(size_t)k]=RawFlang::normalized(k,exactRaw[(size_t)k]);
+            check(processor.importFlEffect(0,fl).wasOk(),"precise effect import");
+            const auto exact=[&]{for(int k=0;k<8;++k)if(RawFlang::raw(k,processor.getSlotParam(0,k))!=exactRaw[(size_t)k])return false;return processor.usesPreciseFlangus(0);};
+            check(exact(),"non-grid raw import");
+            juce::MemoryBlock preciseState;processor.getStateInformation(preciseState);
+            processor.setStateInformation(legacyState.getData(),static_cast<int>(legacyState.getSize()));
+            check(!processor.usesPreciseFlangus(0)&&processor.getSlotParam(0,1)==legacyDepth,"pre-R12 state uses legacy p automation");
+            processor.setSlotParam(0,1,.379f);check(RawFlang::raw(1,processor.getSlotParam(0,1))==RawFlang::raw(1,.379f),"legacy automation still drives DSP");
+            processor.setStateInformation(preciseState.getData(),static_cast<int>(preciseState.getSize()));check(exact(),"precise host state recall");
+            const auto flTmp=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("skell-fl-precise-test",".skellpreset");
+            check(processor.exportPreset(flTmp).wasOk(),"precise package write");
+            processor.clearRackToEmpty();check(processor.importPreset(flTmp).wasOk()&&exact(),"precise package recall");flTmp.deleteFile();
             processor.setSlotOn(0,false);fl.params[0]=.25f;
             check(processor.importFlEffect(0,fl).wasOk()&&std::abs(processor.getSlotParam(0,0)-.25f)<.001f,"slot apply");
             skellpreset::package::Document doc;check(processor.makePresetDocument(doc).wasOk()&&!doc.slots[0].enabled,"slot bypass preserved");
