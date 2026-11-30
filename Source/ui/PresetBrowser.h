@@ -3,6 +3,7 @@
 #include "../PluginProcessor.h"
 #include "../chain/ArtistBank.h"
 #include "ArtistArtwork.h"
+#include "Theme.h"
 #include <array>
 #include <functional>
 #include <map>
@@ -72,13 +73,49 @@ public:
     std::function<void()> onLoaded;
     std::function<void()> onCoverChanged;
 private:
+    class BrowserChrome final:public juce::LookAndFeel_V4 {
+    public:
+        void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down) override {
+            const auto r=b.getLocalBounds().toFloat().reduced(1.f);
+            if(b.getComponentID()=="cascade-arrow"){
+                if(hover||down||b.hasKeyboardFocus(true)){
+                    g.setColour(Theme::white.withAlpha(down?.10f:.05f));g.fillRoundedRectangle(r,6.f);
+                }
+                return;
+            }
+            const bool active=b.getToggleState();
+            const auto base=Theme::panelAlt.interpolatedWith(Theme::green,active?.10f:0.f);
+            g.setColour(base.brighter(hover?.12f:0.f));g.fillRoundedRectangle(r,6.f);
+            g.setColour((hover||b.hasKeyboardFocus(true)?Theme::green:Theme::stroke).withAlpha(b.isEnabled()?.8f:.35f));
+            g.drawRoundedRectangle(r,6.f,.85f);
+        }
+        void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool) override {
+            const auto area=b.getLocalBounds();const auto r=area.toFloat();
+            const auto text=b.getButtonText();
+            g.setColour((hover?Theme::green:b.findColour(juce::TextButton::textColourOffId)).withAlpha(b.isEnabled()?.95f:.32f));
+            if(b.getComponentID()=="cascade-arrow"){
+                const float x=r.getCentreX(),y=r.getCentreY(),d=text=="<"?-1.f:1.f;
+                juce::Path p;p.startNewSubPath(x-d*4.5f,y-8.f);p.lineTo(x+d*4.f,y);p.lineTo(x-d*4.5f,y+8.f);
+                g.strokePath(p,juce::PathStrokeType(1.9f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));return;
+            }
+            auto labelBounds=area.reduced(5,2);
+            if(b.getComponentID()=="fl-import"){
+                const float x=13.f,y=r.getCentreY();juce::Path p;
+                p.startNewSubPath(x,y-7.f);p.lineTo(x,y+1.f);p.startNewSubPath(x-3.f,y-2.f);p.lineTo(x,y+1.f);p.lineTo(x+3.f,y-2.f);
+                p.startNewSubPath(x-5.f,y+3.f);p.lineTo(x-5.f,y+6.f);p.lineTo(x+5.f,y+6.f);p.lineTo(x+5.f,y+3.f);
+                g.strokePath(p,juce::PathStrokeType(1.3f));labelBounds.removeFromLeft(15);
+            }
+            g.setFont(Theme::font(11.5f,true));g.drawFittedText(text,labelBounds,juce::Justification::centred,1,.75f);
+        }
+    } browserChrome;
     juce::TextButton thumbnailView{"VIEW: LIST"},listView{"LIBRARY"},showcaseView{"CASCADE"},closeBrowser{"X"};
     juce::TextButton showcasePrevious{"<"},showcaseNext{">"},showcaseLoad{"LOAD"},showcaseFavorite{"FAVORITE"};
     bool showcaseMode=false;
-    float showcaseOffset=0.f;
+    float showcaseOffset=0.f,showcasePending=0.f;
     int showcaseLastX=0,showcasePressCard=-1,showcaseIdle=0;
     bool showcaseDragging=false,showcaseMoved=false;
     void scrollShowcase(float);
+    void queueShowcase(float);
     void timerCallback() override;
     juce::Rectangle<int> animatedShowcaseBounds(int) const;
     void setShowcase(bool enabled);
@@ -100,7 +137,7 @@ private:
     juce::ComboBox genrePicker,genreFilter,sortPicker,artistTierFilter,artistFilter,typeFilter,tierEditor,typeEditor;
     juce::TextEditor pairEditor;
     juce::TextButton metadataButton{"SAVE ORGANIZATION"},relatedButton{"MATCHING PRESETS"},directoryBack{"BACK"};
-    juce::TextButton flImportButton{"Import FL Studio Preset"};
+    juce::TextButton flImportButton{"IMPORT FL"};
     juce::TextButton importButton{"IMPORT"},exportButton{"SAVE"},
         saveAsButton{"SAVE AS"},
         artworkButton{"SET COVER"},artistButton{"SET ARTIST"},

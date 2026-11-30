@@ -969,6 +969,10 @@ int main(int argc, char** argv) {
             const auto tmp=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("skell-fl-chorus-test",".skellpreset");
             check(processor.exportPreset(tmp).wasOk(),"full-control Chorus package write");
             processor.clearRackToEmpty();check(processor.importPreset(tmp).wasOk()&&processor.makePresetDocument(doc).wasOk()&&doc.slots[2].type==49&&C::rawFromNormalized(doc.slots[2].params)==raw,"full-control Chorus package recall");tmp.deleteFile();
+            if(auto* p=processor.state.getParameter("stereoSeparation")){
+                check(p->getText(0.f,32)=="-100%"&&p->getText(.5f,32)=="0%"&&p->getText(1.f,32)=="100%","stereo host percentage text");
+                check(std::abs(p->getValueForText("100%")-1.f)<.0001f&&std::abs(p->getValueForText("-100%"))<.0001f,"stereo host percent parse");
+            }else check(false,"stereo host parameter present");
             F::RackPlan stereo;stereo.stereoOnly=true;stereo.stereoSeparation=-64;
             check(processor.importFlRack(stereo,"Stereo QA").wasOk()&&processor.makePresetDocument(doc).wasOk()&&doc.stereoSeparation==-64&&doc.slots[2].type==49&&doc.slots[8].type==47,"stereo-only keeps rack");
             processor.setSlotOn(2,true);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(2,0);shot("chorus-fl-import");
@@ -977,7 +981,8 @@ int main(int argc, char** argv) {
                 int imported=0,rejected=0;
                 const auto directory=juce::File(flFixtures);
                 for(const auto& file:directory.findChildFiles(juce::File::findFiles,false,"*.fst")){
-                    auto inventory=F::readFile(file);const auto rack=F::planRack(inventory);
+                    auto inventory=F::readFile(file);const auto decision=F::directImport(inventory);const auto rack=F::planRack(inventory);
+                    if(rack.error.empty()&&inventory.mixer)check(decision.kind==F::DirectImport::Kind::rack&&decision.rack.entries.size()==rack.entries.size()&&decision.rack.omitted==rack.omitted,"direct mixer decision");
                     bool loaded=false;
                     if(rack.error.empty()){
                         loaded=processor.importFlRack(rack,"Fixture QA").wasOk();check(loaded,"real mixer import");

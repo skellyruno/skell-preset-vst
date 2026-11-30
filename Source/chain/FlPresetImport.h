@@ -211,6 +211,12 @@ inline std::string unmappedState(const Record& r){
         for(int i=0;i<(classic?8:26);++i){const auto v=i32(b,std::size_t(4*i+(classic?0:4)));if(v<(classic?lo2[i]:lo3[i])||v>(classic?hi2[i]:hi3[i]))return "Invalid delay control range.";}
         return classic?"8 raw Delay 2 controls validated; Skellay rack adapter not connected.":"26 raw Delay 3 controls validated; Skellay rack adapter not connected.";
     }
+    if(r.name=="Fruity Compressor"){
+        const auto v=skell::state::decode(skell::state::Kind::compressor,b);
+        return v?"Six raw controls validated; stock lookahead and transfer curve not connected.":"Invalid or unsupported Compressor state.";
+    }
+    if(r.name=="Fruity Delay Bank"&&b.size()==792&&i32(b,0)==16)return "Recognized eight-bank state; dedicated bank engine not connected.";
+    if(r.name=="Maximus")return "Multiband curves and routing require the Maximus engine; not connected.";
     if(r.name=="Fruity Limiter"){
         const auto v=skell::state::decode(skell::state::Kind::limiter,b);
         return v?"18 raw Limiter controls validated; full dynamics and sidechain mapping not connected.":"Invalid or unsupported Limiter state.";
@@ -301,5 +307,33 @@ inline RackPlan planRack(const Inventory& inv){
     }
     if(plan.entries.empty()&&!plan.stereoOnly)plan.error="No mapped mixer effects.";
     return plan;
+}
+// Main-browser import takes the validated mixer plan or a single named effect
+// directly. An unnamed single-effect file needs an explicit identity; the
+// individual face is the safe place to supply it. Never flatten a malformed mixer.
+struct DirectImport {
+    enum class Kind { rejected, rack, standalone, chooseIdentity } kind=Kind::rejected;
+    RackPlan rack;
+    Settings settings;
+    std::string error;
+};
+inline DirectImport directImport(const Inventory& inv){
+    DirectImport result;
+    if(!inv.error.empty()){result.error=inv.error;return result;}
+    if(inv.mixer){
+        result.rack=planRack(inv);
+        if(result.rack.error.empty())result.kind=DirectImport::Kind::rack;
+        else {
+            result.error=result.rack.error;
+            for(const auto& omitted:result.rack.omitted)result.error+="\n"+omitted;
+        }
+        return result;
+    }
+    if(inv.records.size()!=1){result.error="Invalid single-effect preset.";return result;}
+    if(inv.records.front().name.empty()){result.kind=DirectImport::Kind::chooseIdentity;return result;}
+    result.settings=translate(inv.records.front());
+    if(result.settings.error.empty())result.kind=DirectImport::Kind::standalone;
+    else result.error=recordDisplayName(inv.records.front())+": "+result.settings.error;
+    return result;
 }
 } // namespace skellpreset::flimport

@@ -17,6 +17,7 @@ static Bytes flangusPayload(){const auto a=skell::private_research::FlangusAdapt
 int main(int argc,char** argv){
     Bytes stream;name(stream,label(Effect::eq2));event(stream,213,eqPayload());
     const auto fst=wrap(stream);auto inv=inspect(fst);assert(inv.error.empty()&&!inv.mixer&&inv.records.size()==1);
+    assert(directImport(inv).kind==DirectImport::Kind::standalone);
     auto eq=translate(inv.records.front());assert(eq.error.empty()&&eq.effect==Effect::eq2&&eq.on[0]&&!eq.on[1]&&!eq.on[7]);assert(std::abs(eq.params[1]-1.f/3.f)<1e-6f&&eq.params[0]==.5f);
     for(std::size_t n=0;n<fst.size();++n)assert(!inspect(Bytes(fst.begin(),fst.begin()+static_cast<std::ptrdiff_t>(n))).error.empty());
     auto bad=eqPayload();put(bad,0x13e,128);assert(!translate({label(Effect::eq2),bad}).error.empty());
@@ -43,9 +44,13 @@ int main(int argc,char** argv){
     Bytes controls(384);
     for(unsigned i=0;i<20;++i){const auto at=12*i;controls[at+4]=static_cast<std::uint8_t>(i%2);controls[at+5]=0x1f;controls[at+6]=static_cast<std::uint8_t>(0xc0+i/2);controls[at+7]=0x70;put(controls,at+8,i%2?(i==3?6400:12800):(i==14?0:1));}
     auto good=mixer;event(good,225,controls);const auto mixed=inspect(wrap(good,true));assert(mixed.mixerSettingsValid);
+    const auto decision=directImport(mixed);assert(decision.kind==DirectImport::Kind::rack&&decision.rack.omitted.size()==1);
+    assert(directImport(inv).kind==DirectImport::Kind::rejected); // ambiguous mixer
+    Inventory unnamed;unnamed.records.push_back({"",raw});assert(directImport(unnamed).kind==DirectImport::Kind::chooseIdentity);
     const auto plan=planRack(mixed);assert(plan.error.empty()&&plan.entries.size()==2&&plan.omitted.size()==1);
     assert(plan.entries[0].slot==1&&plan.entries[0].enabled&&plan.entries[0].wet==.5f);
     assert(plan.entries[1].slot==7&&!plan.entries[1].enabled&&plan.entries[1].wet==1.f);
+    assert(directImport(inspect(wrap({213,0x80}))).kind==DirectImport::Kind::rejected);
     controls[18]=0;event(mixer,225,controls);assert(!inspect(wrap(mixer,true)).mixerSettingsValid);
 
     using C=skellpreset::studio::Chorus;

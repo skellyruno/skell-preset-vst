@@ -362,7 +362,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
     p.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"stereoSeparation",1},
         "Stereo separation",
-        juce::NormalisableRange<float>(-96.f,96.f,1.f),0.f));
+        juce::NormalisableRange<float>(-96.f,96.f,1.f),0.f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float raw,int maxLength){
+                const auto label=juce::String(juce::roundToInt(raw*100.f/96.f))+"%";
+                return maxLength>0?label.substring(0,maxLength):label;
+            })
+            .withValueFromStringFunction([](const juce::String& text){
+                // Display units only; preserve published raw range and automation.
+                const float value=text.getFloatValue();
+                return juce::jlimit(-96.f,96.f,text.contains("%")?value*.96f:value);
+            })));
     // NEW, appended option. Never add to fxExt9: its host choice range is
     // published and changing its normalization would break saved DAW states.
     for(int slot=1;slot<=slotCount;++slot)
@@ -2338,7 +2348,7 @@ juce::Result SkellPresetAudioProcessor::importFlRack(const skellpreset::flimport
     }
     if(plan.entries.empty())return juce::Result::fail("No mapped FL mixer effects.");
     for(int n=0;n<slotCount;++n)if(slotType(n)==ExternalVST3)return juce::Result::fail("Save your DAW project and remove hosted effects before replacing this rack.");
-    skellpreset::package::Document doc;doc.name=(importedName+" (FL partial)").substring(0,80);doc.bank="My Presets";
+    skellpreset::package::Document doc;doc.name=(importedName+(plan.omitted.empty()?juce::String{}:juce::String(" (FL partial)"))).substring(0,80);doc.bank="My Presets";
     if(plan.stereoSeparation)doc.stereoSeparation=*plan.stereoSeparation;
     std::array<bool,10> occupied{};
     for(const auto& entry:plan.entries){

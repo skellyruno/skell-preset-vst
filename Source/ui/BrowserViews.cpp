@@ -5,7 +5,7 @@
 #include "../chain/AlchemistNativePreset.h"
 
 void PresetBrowser::setListView(bool list,bool persist) {
-    const bool wasShowcase=showcaseMode;const auto previousDirectory=directoryMode();showcaseMode=false;stopTimer();showcaseOffset=0;showcaseDragging=false;
+    const bool wasShowcase=showcaseMode;const auto previousDirectory=directoryMode();showcaseMode=false;stopTimer();showcaseOffset=0;showcasePending=0;showcaseDragging=false;
     if(wasShowcase&&directoryMode()!=previousDirectory){scroll=0;keyboardCard=-1;}
     if(listMode==list&&!wasShowcase)return;
     const int anchor=keyboardCard>=0?keyboardCard:scroll;
@@ -189,7 +189,10 @@ bool PresetBrowser::testViewSwitchForTest() {
             const auto originalBounds=showcaseCardBounds(0);
             scrollShowcase(.4f);ok=ok&&showcaseSelection()==center&&animatedShowcaseBounds(0)!=originalBounds;
             scrollShowcase(.6f);ok=ok&&showcaseSelection()==center+1&&std::abs(showcaseOffset)<.001f;
-            moveShowcase(-1);ok=ok&&showcaseSelection()==center;
+            // Direct gesture and animated input are deliberately separate.
+            scrollShowcase(-1.f);ok=ok&&showcaseSelection()==center;
+            queueShowcase(1.f);ok=ok&&showcasePending==1.f&&showcaseSelection()==center;
+            showcasePending=0.f;stopTimer();
         }
         ok=ok&&processor.loadedFactoryPresetIndex()==originalProgram;
     }
@@ -209,7 +212,7 @@ void PresetBrowser::rememberRecent(int entry) {
 }
 
 void PresetBrowser::setShowcase(bool enabled){
-    const auto previousDirectory=directoryMode();showcaseMode=enabled;stopTimer();showcaseOffset=0;showcaseDragging=false;
+    const auto previousDirectory=directoryMode();showcaseMode=enabled;stopTimer();showcaseOffset=0;showcasePending=0;showcaseDragging=false;
     if(previousDirectory!=directoryMode()){keyboardCard=-1;scroll=0;}
     hoveredCard=hoveredStar=-1;browserWheelCarry=0;resized();repaint();
 }
@@ -219,7 +222,12 @@ int PresetBrowser::showcaseIndex(int offset,int count,int selected) const noexce
     if(count>=3)return (selected+offset+count)%count;
     const int index=selected+offset;return index>=0&&index<count?index:-1;
 }
-void PresetBrowser::moveShowcase(int delta){scrollShowcase((float)delta);showcaseIdle=0;startTimerHz(60);}
+void PresetBrowser::moveShowcase(int delta){queueShowcase(float(delta));}
+void PresetBrowser::queueShowcase(float delta){
+    if(!std::isfinite(delta)||resultCount()<2)return;
+    showcasePending=juce::jlimit(-3.f,3.f,showcasePending+delta);
+    showcaseIdle=0;startTimerHz(60);
+}
 void PresetBrowser::syncCascadeArrows(int count){
     const int n=auditionTargetForTest(keyboardCard,scroll,count);
     showcasePrevious.setEnabled(showcaseIndex(-1,count,n)>=0);
@@ -240,8 +248,14 @@ void PresetBrowser::scrollShowcase(float delta){
     repaint();
 }
 void PresetBrowser::timerCallback(){
-    if(!showcaseMode||!isShowing()){stopTimer();showcaseOffset=0;return;}
-    if(showcaseDragging||showcaseIdle++<3)return;
+    if(!showcaseMode||!isShowing()){stopTimer();showcaseOffset=showcasePending=0;return;}
+    if(showcaseDragging)return;
+    if(std::abs(showcasePending)>.002f){
+        const auto step=std::copysign(juce::jmin(std::abs(showcasePending),juce::jmax(.025f,std::abs(showcasePending)*.24f)),showcasePending);
+        showcasePending-=step;scrollShowcase(step);showcaseIdle=0;return;
+    }
+    showcasePending=0;
+    if(showcaseIdle++<3)return;
     const int count=resultCount();
     juce::ScopedValueSetter<int> countScope(frameResultCount,count);
     if(std::abs(showcaseOffset)>=.5f){const int step=showcaseOffset>0?1:-1;const int n=showcaseIndex(step,resultCount(),showcaseSelection());if(n>=0){focusCard(n);showcaseOffset-=step;}}

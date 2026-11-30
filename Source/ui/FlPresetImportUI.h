@@ -46,6 +46,12 @@ inline void chooseRecord(Inventory inv,Effect target,juce::Component& anchor,std
         for(const auto& c:choices)message+=c.title+": "+juce::String(c.settings.error)+"\n";
         warning(message);if(cancelled)cancelled();return;
     }
+    // A known target with one matching record needs no chooser or second click.
+    if(!canRack&&target!=Effect::unknown){
+        const Choice* only=nullptr;int count=0;
+        for(const auto& c:choices)if(c.settings.error.empty()){only=&c;++count;}
+        if(count==1&&only){selected(only->settings,inv.mixer);return;}
+    }
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),[choices=std::move(choices),mixer=inv.mixer,plan=std::move(plan),canRack,selectedRack=std::move(selectedRack),selected=std::move(selected),cancelled=std::move(cancelled)](int id){
         if(id==1000&&canRack){selectedRack(std::move(plan));return;}
         if(id>0&&static_cast<std::size_t>(id)<=choices.size()&&choices[static_cast<std::size_t>(id-1)].settings.error.empty())selected(choices[static_cast<std::size_t>(id-1)].settings,mixer);

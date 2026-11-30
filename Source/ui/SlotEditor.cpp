@@ -226,7 +226,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
         releaseEmbeddedEditor();
         processor.openHostedVST3Editor(slot);
     };
-    editExternal.setButtonText("DETACH UI");
+    editExternal.setButtonText("OPEN UI");
     editExternal.setTooltip("Detach third-party UI into its own window if needed");
     upgradeEq.setTooltip("Convert this classic single-bell EQ into an editable eight-band parametric EQ; previous presets are unchanged.");
     upgradeEq.setColour(juce::TextButton::buttonColourId,Theme::green.withAlpha(.18f));
@@ -1665,23 +1665,16 @@ void SlotEditor::chooseFlImport(){
             auto release=[safe]{if(safe){safe->flImportBusy=false;safe->flImport.setEnabled(true);}};
             const auto file=chooser.getResult();if(file==juce::File{}){release();return;}
             if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){release();warning("The selected effect changed. Import again.");return;}
-            chooseRecord(readFile(file),target,safe->flImport,[safe,selected,target,release](Settings settings,bool mixer){
+            chooseRecord(readFile(file),target,safe->flImport,[safe,selected,target,release](Settings settings,bool){
                 if(!safe)return;
-                if(settings.mainDb!=0.f){release();warning("This EQ includes main gain. Import from the main preset menu to preserve it as a standalone rack.");return;}
-                juce::String message="Replace only this effect's controls? Rack routing, wet mix and power remain unchanged.\n\n"+juce::String(settings.notes);
-                if(target==Effect::chorus&&safe->processor.slotType(selected)==SkellPresetAudioProcessor::VocalChorusFX)message+="\n\nThe legacy four-control Chorus becomes the full twelve-control native Chorus.";
-                if(target==Effect::flangus)message+="\n\nExact raw import uses the new Flangus raw automation parameters; old p1-p8 automation is retained for legacy mode.";
-                if(mixer)message+="\n\nExtract one effect only; no other mixer slots or mixer settings are imported.";
-                confirm(message,[safe,selected,target,settings=std::move(settings),release]{
-                    if(!safe)return;
-                    release();
-                    if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){warning("The selected effect changed. Import again.");return;}
-                    if(safe->onBeforeNativeEdit)safe->onBeforeNativeEdit();
-                    const auto result=safe->processor.importFlEffect(selected,settings);
-                    if(safe->onAfterNativeEdit)safe->onAfterNativeEdit();
-                    if(result.failed()){warning(result.getErrorMessage());return;}
-                    safe->select(selected);safe->repaint();
-                },release);
+                release();
+                if(settings.mainDb!=0.f){warning("This EQ includes main gain. Import from the main preset menu to preserve it as a standalone rack.");return;}
+                if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){warning("The selected effect changed. Import again.");return;}
+                if(safe->onBeforeNativeEdit)safe->onBeforeNativeEdit();
+                const auto result=safe->processor.importFlEffect(selected,settings);
+                if(safe->onAfterNativeEdit)safe->onAfterNativeEdit();
+                if(result.failed()){warning(result.getErrorMessage());return;}
+                if(safe){safe->select(selected);safe->repaint();}
             },release);
         });
 }
@@ -1807,6 +1800,9 @@ void SlotEditor::refreshIfChanged() {
     }
     if(type==SkellPresetAudioProcessor::ExternalVST3){
         syncEmbeddedEditor();
+        const bool showingEmbedded=embeddedEditor&&embeddedEditor->isVisible();
+        const juce::String label=showingEmbedded?"DETACH UI":"OPEN UI";
+        if(editExternal.getButtonText()!=label)editExternal.setButtonText(label);
         const bool inlineShown=embeddedEditor && embeddedEditor->isVisible();
         const auto caption=inlineShown?"DETACH UI":"OPEN UI";
         if(editExternal.getButtonText()!=caption)editExternal.setButtonText(caption);
@@ -2794,8 +2790,9 @@ void SlotEditor::paint(juce::Graphics&g) {
         Theme::text(g,name.isEmpty()?"NO PLUGIN LOADED":name.toUpperCase(),
             {81,225,720,34},17,Theme::white,true);
         Theme::text(g,name.isEmpty()?"Choose LOAD VST3 below to select a plug-in.":
-            (embeddedEditor?"HOSTED EDITOR EMBEDDED / OPEN IN WINDOW TO DETACH":
-                            "OPEN IN WINDOW IF THE PLUGIN HAS ITS OWN EDITOR"),
+            (embeddedEditor&&embeddedEditor->isVisible()?"HOSTED EDITOR EMBEDDED / DETACH UI FOR A SEPARATE WINDOW":
+                embeddedFitRejected?"EDITOR TOO LARGE FOR THIS RACK / OPEN UI FOR FULL SIZE":
+                            "OPEN UI IF THE PLUGIN HAS ITS OWN EDITOR"),
             {83,270,720,23},13,Theme::muted);
         Theme::text(g,"IN-PROCESS HOST  /  THIRD-PARTY CODE RUNS INSIDE YOUR DAW",
             {85,313,735,20},11,Theme::amber);
