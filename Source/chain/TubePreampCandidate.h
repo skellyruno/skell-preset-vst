@@ -8,11 +8,29 @@ namespace skellpreset::research {
 struct TubeCore {
     double drive=3.,bias=.12,previous=0.;
     bool primed=false;
+private:
+    // Cache only exact coefficient/sample matches. Parameter ramps invalidate
+    // the cached antiderivative, so both endpoints use the current curve.
+    double cachedDrive=0.,cachedBias=0.,cachedTb=0.,cachedDen=1.;
+    double previousPrimitive=0.;
+    bool primitiveValid=false;
+    void refresh() noexcept {
+        if(drive==cachedDrive && bias==cachedBias)return;
+        cachedDrive=drive;cachedBias=bias;
+        cachedTb=std::tanh(bias);cachedDen=drive*(1.-cachedTb*cachedTb);
+        primitiveValid=false;
+    }
+    double primitiveCached(double x) const noexcept {
+        const double z=std::abs(drive*x+bias);
+        const double lc=z+std::log1p(std::exp(-2.*z))-.6931471805599453094;
+        return (lc/drive-x*cachedTb)/cachedDen;
+    }
+public:
     void set(double d,double b) noexcept {
         drive=std::clamp(std::isfinite(d)?d:1.,1.,8.);
         bias=std::clamp(std::isfinite(b)?b:0.,-.35,.35);
     }
-    void reset() noexcept {previous=0.;primed=false;}
+    void reset() noexcept {previous=0.;primed=false;primitiveValid=false;}
     double curve(double x) const noexcept {
         const double tb=std::tanh(bias);
         return (std::tanh(drive*x+bias)-tb)/(drive*(1.-tb*tb));
@@ -24,10 +42,19 @@ struct TubeCore {
     }
     double process(double x) noexcept {
         x=std::clamp(std::isfinite(x)?x:0.,-4.,4.);
-        if(!primed){primed=true;previous=x;return curve(x);}
+        refresh();
+        if(!primed){primed=true;previous=x;primitiveValid=false;return curve(x);}
         const double delta=x-previous;
-        const double y=std::abs(delta)<1.e-5?curve(.5*(x+previous)):
-            (primitive(x)-primitive(previous))/delta;
+        double y;
+        if(std::abs(delta)<1.e-5){
+            y=curve(.5*(x+previous));
+            primitiveValid=false;
+        } else {
+            const double currentPrimitive=primitiveCached(x);
+            const double oldPrimitive=primitiveValid?previousPrimitive:primitiveCached(previous);
+            y=(currentPrimitive-oldPrimitive)/delta;
+            previousPrimitive=currentPrimitive;primitiveValid=true;
+        }
         previous=x;return y;
     }
 };
