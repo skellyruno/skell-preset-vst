@@ -3,8 +3,42 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include <limits>
+#include <random>
+#include <cstring>
 
 int main() {
+    // Quiet histories, isolated intersample peaks, ceiling decreases while
+    // history is hot, quality changes and mono/stereo transitions must not
+    // change the legacy detector's output. The pinned Core always evaluates
+    // every interpolation phase and is independent of the quiet-bound path.
+    for(double rate:{32000.,44100.,48000.,88200.,96000.,192000.}) {
+        for(bool economy:{false,true})for(int channels:{1,2}) {
+            skellcore::TruePeakLimiter reference;
+            skellpreset::dsp::CompatibleLimiter candidate;
+            reference.prepare(rate,channels,economy?skellcore::TruePeakLimiter::Quality::Economy:skellcore::TruePeakLimiter::Quality::Standard);
+            candidate.prepare(rate,channels,economy?skellpreset::dsp::CompatibleLimiter::Quality::Economy:skellpreset::dsp::CompatibleLimiter::Quality::Standard);
+            std::mt19937 random(419);
+            std::uniform_real_distribution<float> noise(-1.f,1.f);
+            for(int n=0;n<24000;++n) {
+                if(n%631==0) {
+                    const float ceiling=-24.f+12.f*(1.f+noise(random));
+                    reference.setCeilingDb(ceiling);candidate.setCeilingDb(ceiling);
+                }
+                if(n%7919==0){reference.reset();candidate.reset();}
+                const float amplitude=(n/1024)%4==0?.01f:(n/1024)%4==1?.32f:(n/1024)%4==2?1.7f:.2f;
+                float x[2]{amplitude*noise(random),amplitude*noise(random)};
+                if(n%541==0)x[0]=std::numeric_limits<float>::infinity();
+                if(n%773==0)x[1]=std::numeric_limits<float>::quiet_NaN();
+                float before[2]{},after[2]{};
+                const int count=1+(n/223)%2;
+                reference.processFrame(x,before,count);candidate.processFrame(x,after,count);
+                assert(std::memcmp(before,after,sizeof before)==0);
+            }
+            assert(reference.latencySamples()==candidate.latencySamples());
+        }
+    }
+    std::puts("PASS quiet-bound limiter vs pinned Core: 576000 bit-identical frames, six rates, both qualities and channel counts");
     for(double rate:{44100.,48000.,96000.}) {
         skellcore::TruePeakLimiter legacy;
         skellpreset::dsp::CompatibleLimiter updated;

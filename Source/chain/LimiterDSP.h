@@ -2,6 +2,7 @@
 // Compatible with the actually compiled SkellCore 6a2077b limiter. Only
 // append-only timing and metering are added; the default kernel is unchanged.
 #include <SkellCore/Core.h>
+#include <cstdint>
 namespace skellpreset::dsp {
 class CompatibleLimiter {
 public:
@@ -18,6 +19,7 @@ public:
         delaySamples_ = std::max(48, static_cast<int>(rate_ * .003));
         for (auto& b : delay_) b.assign(static_cast<std::size_t>(delaySamples_) + 1, 0.f);
         for (auto& k : kernel_) k.fill(0.0);
+        maximumKernelL1_ = 1.0;
         for (int p = 0; p < activePhases_; ++p) {
             const double offsetFraction = static_cast<double>(p) / activePhases_;
             const double centre = (activeTaps_ - 1) * .5;
@@ -32,18 +34,25 @@ public:
                 phaseKernel[tap] = sinc * window;
                 sum += phaseKernel[tap];
             }
-            for (int j = 0; j < activeTaps_; ++j)
-                phaseKernel[static_cast<std::size_t>(j)] /= sum;
+            double l1 = 0.0;
+            for (int j = 0; j < activeTaps_; ++j) {
+                auto& coefficient = phaseKernel[static_cast<std::size_t>(j)];
+                coefficient /= sum;
+                l1 += std::abs(coefficient);
+            }
+            maximumKernelL1_ = std::max(maximumKernelL1_, l1);
         }
         releasePole_ = skellcore::detail::pole(rate_, 70.0);
         attackPole_=0.;attackMs_=0.;releaseMs_=70.;
         reset();
+        refreshQuietBound();
         ready_ = true;
     }
     void reset() noexcept {
         for (auto& b : delay_) std::fill(b.begin(), b.end(), 0.f);
         for (auto& h : history_) h.fill(0.0);
         write_ = 0; historyWrite_ = 0; gain_ = 1.0; hold_ = 0;meterGain_=1.;
+        unsafeHistory_.fill(0);
     }
     void setCeilingDb(float db) noexcept {
         const float clamped = static_cast<float>(skellcore::detail::clamp(db, -24, 0));
@@ -51,6 +60,7 @@ public:
             ceilingDb_ = clamped;
             ceiling_ = std::pow(10.0, ceilingDb_ / 20.0);
             ceilingValid_ = true;
+            refreshQuietBound();
         }
     }
     // Attack is bounded by the existing 3ms lookahead. The delayed sample
@@ -95,14 +105,20 @@ public:
             hist[static_cast<std::size_t>(h)] = sample;
             hist[static_cast<std::size_t>(h + taps)] = sample; // mirrored history
             peak = std::max(peak, std::abs(static_cast<double>(sample)));
-            for (int phase = 0; phase < activePhases_; ++phase) {
-                const double* coeff = kernel_[static_cast<std::size_t>(phase)].data();
-                double value = 0.0;
-                for (int j = 0; j < activeTaps_; ++j) {
-                    const auto tap = static_cast<std::size_t>(j);
-                    value += coeff[tap] * hist[static_cast<std::size_t>(h + taps - j)];
-                }
-                peak = std::max(peak, std::abs(value));
+            // Triangle inequality: if every history sample is below
+            // ceiling / max(sum(abs(coeff))), every interpolated peak is
+            // below ceiling as well. Preserve the original detector and
+            // summation order whenever this conservative bound is inconclusive.
+            // Keep a mask per channel, including stale samples when a caller
+            // temporarily changes its channel count. No threshold hysteresis.
+            const auto bit = std::uint32_t{1} << h;
+            auto& unsafe = unsafeHistory_[channel];
+            unsafe = (unsafe & ~bit) | (std::abs(static_cast<double>(sample)) > quietBound_ ? bit : 0u);
+            if (unsafe != 0u) {
+                if (quality_ == Quality::Standard)
+                    peak = interpolatedPeak<16, 4>(hist, h, peak);
+                else
+                    peak = interpolatedPeak<8, 2>(hist, h, peak);
             }
         }
         historyWrite_ = (h + 1) & (taps - 1);
@@ -122,6 +138,34 @@ public:
     }
 private:
     static constexpr int taps = 16;
+    // Fixed lengths let the compiler remove loop control on the hot path.
+    // Retain the exact sequential double accumulation used by the old kernel.
+    template<int Taps, int Phases>
+    double interpolatedPeak(const std::array<double, taps * 2>& hist, int h,
+                            double peak) const noexcept {
+        for (int phase = 0; phase < Phases; ++phase) {
+            const auto& coeff = kernel_[static_cast<std::size_t>(phase)];
+            double value = 0.0;
+            for (int j = 0; j < Taps; ++j)
+                value += coeff[static_cast<std::size_t>(j)] * hist[static_cast<std::size_t>(h + taps - j)];
+            peak = std::max(peak, std::abs(value));
+        }
+        return peak;
+    }
+    void refreshQuietBound() noexcept {
+        // Far larger than the worst double rounding error for 16 multiply-adds.
+        // Strictly conservative even for samples exactly at the boundary.
+        quietBound_ = ceiling_ / (maximumKernelL1_ * 1.0000001);
+        for (std::size_t c = 0; c < history_.size(); ++c) {
+            std::uint32_t mask = 0;
+            for (int j = 0; j < taps; ++j)
+                if (std::abs(history_[c][static_cast<std::size_t>(j)]) > quietBound_)
+                    mask |= std::uint32_t{1} << j;
+            unsafeHistory_[c] = mask;
+        }
+    }
+    double maximumKernelL1_ = 1.0, quietBound_ = 0.0;
+    std::array<std::uint32_t, 2> unsafeHistory_{};
     double rate_ = 48000.0, ceiling_ = .891250938, gain_ = 1.0, releasePole_ = .999;
     double attackPole_=0.,attackMs_=0.,releaseMs_=70.,meterGain_=1.;
     int channels_ = 2, delaySamples_ = 144, hold_ = 0, historyWrite_ = 0;

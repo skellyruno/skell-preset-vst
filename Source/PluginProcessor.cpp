@@ -617,6 +617,7 @@ int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
     if(slot<0 || slot>=slotCount)return Empty;
     const auto& raw=rawSlots[(size_t)slot];
     const int oldType=raw.type?juce::jlimit(0,(int)RingModFX,(int)raw.type->load()):Empty;
+    if(oldType!=Empty)return oldType;
     const int extra=raw.extension?juce::jlimit(0,3,(int)raw.extension->load()):0;
     const int advanced=raw.extension2?juce::jlimit(0,4,(int)raw.extension2->load()):0;
     const int studio=raw.extension3?juce::jlimit(0,1,(int)raw.extension3->load()):0;
@@ -628,7 +629,6 @@ int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
     const int adlib=raw.extension9?juce::jlimit(0,4,(int)raw.extension9->load()):0;
     const int vocalFeel=raw.extension10?juce::jlimit(0,1,(int)raw.extension10->load()):0;
     const int vocalSuite=raw.extension11?juce::jlimit(0,1,(int)raw.extension11->load()):0;
-    if(oldType!=Empty)return oldType;
     if(raw.extension15 && raw.extension15->load()>.5f)return LevelerFX;
     if(raw.extension14 && raw.extension14->load()>.5f)return NativeFlangusFX;
     if(raw.extension13 && raw.extension13->load()>.5f)return MatchPolishFX;
@@ -1384,6 +1384,77 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             const int ownLatency=c.type==Limiter || c.type==StudioLimiterFX?lookahead:
                 c.type==StudioPitchFormantFX?skellpreset::dsp::SpectralPitchFormant::latencySamples:0;
             const bool observeWet=captureVisual && (c.type==Delay || c.type==StudioDelayFX || c.type==VoxRackRoom || c.type==Reverb);
+            // Inactive visual/sidechain/return routing with a settled wet
+            // value is the common recording path. Dispatch once per stage,
+            // rather than once per sample, with the SAME kernels and blend.
+            // Any active key, automation fade, parallel routing or measured
+            // visual uses the original comprehensive sample path below.
+            if(!captureVisual && !wetDetector && !genericKey && !c.parallelReturn &&
+               !slotWetSmooth[(size_t)s].isSmoothing()){
+                const float wet=slotWetSmooth[(size_t)s].getTargetValue();
+                auto* left=rackWork.getWritePointer(0);
+                auto* right=rackWork.getWritePointer(1);
+                const auto runPlain=[&](auto&& process){
+                    float peakValue=meter[(size_t)s];
+                    for(int n=0;n<frames;++n){
+                        const float l=left[n],r=right[n];
+                        const auto y=process(l,r);
+                        const float a=l+(y[0]-l)*wet,b=r+(y[1]-r)*wet;
+                        left[n]=a;right[n]=b;
+                        peakValue=std::max(peakValue,std::max(std::abs(a),std::abs(b)));
+                    }
+                    meter[(size_t)s]=peakValue;
+                };
+                // The two legacy lookahead limiters need the same aligned
+                // dry path as the general branch, even while bypassed.
+                if(c.type==Limiter||c.type==StudioLimiterFX){
+                    const bool render=skellpreset::realtime::needsLimiterWetRender(wet,wet);
+                    const auto runAligned=[&](auto&& process){
+                        float peakValue=meter[(size_t)s];
+                        for(int n=0;n<frames;++n){
+                            const float l=left[n],r=right[n];
+                            const auto y=process(l,r);
+                            const auto dry=e.limiterDry.process(l,r,lookahead);
+                            const float a=dry[0]+(y[0]-dry[0])*wet,b=dry[1]+(y[1]-dry[1])*wet;
+                            left[n]=a;right[n]=b;
+                            peakValue=std::max(peakValue,std::max(std::abs(a),std::abs(b)));
+                        }
+                        meter[(size_t)s]=peakValue;
+                    };
+                    if(!render)runAligned([](float l,float r){return std::array<float,2>{l,r};});
+                    else if(c.type==Limiter)runAligned([&](float l,float r){
+                        const float input[2]{l*limiterDrive,r*limiterDrive};std::array<float,2> output{};
+                        e.limiter.processFrame(input,output.data(),2);
+                        minimumGain[(size_t)s]=std::min(minimumGain[(size_t)s],e.limiter.appliedGain());return output;
+                    });
+                    else runAligned([&](float l,float r){
+                        const auto compressed=e.studioLimiterComp.process(l*limiterDrive,r*limiterDrive);
+                        const float gain=e.studioGate.processGain(compressed[0],compressed[1]);
+                        const float input[2]{compressed[0]*gain,compressed[1]*gain};std::array<float,2> output{};
+                        e.limiter.processFrame(input,output.data(),2);
+                        minimumGain[(size_t)s]=std::min(minimumGain[(size_t)s],e.limiter.appliedGain());return output;
+                    });
+                    continue;
+                }
+                switch(c.type){
+                    case EQ: runPlain([&](float l,float r){const auto y=e.highpass.process(l,r);return e.peak.process(y[0],y[1]);});continue;
+                    case Compressor: runPlain([&](float l,float r){const float g=e.comp.gain(std::max(std::abs(l),std::abs(r)));grMeter[(size_t)s]=std::max(grMeter[(size_t)s],e.comp.lastReductionDb);return std::array<float,2>{l*g,r*g};});continue;
+                    case Gate: runPlain([&](float l,float r){const float g=e.gate.processGain(std::max(std::abs(l),std::abs(r)));minimumGain[(size_t)s]=std::min(minimumGain[(size_t)s],g);return std::array<float,2>{l*g,r*g};});continue;
+                    case DeEsser: runPlain([&](float l,float r){const auto y=e.deesser.process(l,r);minimumGain[(size_t)s]=std::min(minimumGain[(size_t)s],(float)e.deesser.reductionGain);return y;});continue;
+                    case StudioCompressorFX: runPlain([&](float l,float r){const auto y=e.studioComp.process(l,r);grMeter[(size_t)s]=std::max(grMeter[(size_t)s],e.studioComp.gainReductionDb());return y;});continue;
+                    case SkelldizerFX: runPlain([&](float l,float r){return e.skelldizer.process(l,r);});continue;
+                    case StudioEQFX: runPlain([&](float l,float r){return e.studioEq.process(l,r);});continue;
+                    case StudioFastDistFX: runPlain([&](float l,float r){return e.studioDist.process(l,r);});continue;
+                    case VocalChorusFX: runPlain([&](float l,float r){return e.chorus.process(l,r);});continue;
+                    case VocalFlangerFX: runPlain([&](float l,float r){return e.flanger.process(l,r);});continue;
+                    case StudioDelayFX: runPlain([&](float l,float r){return e.studioDelay?e.studioDelay->process(l,r,1.f,nullptr):std::array<float,2>{l,r};});continue;
+                    case VoxRackRoom: runPlain([&](float l,float r){return e.voxRoom.process(l,r);});continue;
+                    case AdlibDoubler: runPlain([&](float l,float r){return e.doubler.process(l,r,c.p[0],c.p[1],c.p[2],c.p[3]);});continue;
+                    case PhaseRotationFX: runPlain([&](float l,float r){return e.phaseRotation.process(l,r);});continue;
+                    case StereoWidth: runPlain([&](float l,float r){return e.width.process(l,r);});continue;
+                    default:break;
+                }
+            }
             double wetEnergyL=0.,wetEnergyR=0.;
             std::array<float,2> observedEcho{};
             for(int n=0;n<frames;++n) {

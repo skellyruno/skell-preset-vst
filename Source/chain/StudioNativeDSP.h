@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 namespace skellpreset::studio {
@@ -33,7 +34,20 @@ inline float levelCurve(float x) noexcept {
 inline float towardZero(double x) noexcept {
     if(!std::isfinite(x))return 0.f;
     const float y=(float)x;
-    return std::abs((double)y)>std::abs(x)?std::nextafter(y,0.f):y;
+    if(std::abs((double)y)<=std::abs(x))return y;
+    // On IEEE binary32, the neighboring magnitude toward zero is the
+    // immediately preceding bit pattern, including infinity -> max finite.
+    // Keep the exact truncating transfer law; avoid a libm nextafter call
+    // on roughly half the audio samples. Non-IEEE platforms use libm.
+    if constexpr (sizeof(float)==sizeof(std::uint32_t) &&
+                  std::numeric_limits<float>::is_iec559 &&
+                  std::numeric_limits<float>::digits==24) {
+        std::uint32_t bits=0;
+        std::memcpy(&bits,&y,sizeof(bits));
+        --bits;
+        float truncated=0.f;std::memcpy(&truncated,&bits,sizeof(bits));
+        return truncated;
+    } else return std::nextafter(y,0.f);
 }
 }
 
@@ -49,9 +63,9 @@ public:
         stages.fill(0);
         for(auto& d:dynamic){d={};d.cut.prepare(sr);d.attackPole=std::exp(-1./(.012*sr));d.releasePole=std::exp(-1./(.110*sr));}
         cadence=std::max(8,(int)(sr*.002));
-        initialized=false;
+        initialized=false;neutral=true;
     }
-    void reset() noexcept {for(auto& f:filters)f.reset();for(auto& row:extras)for(auto& f:row)f.reset();for(auto& d:dynamic){d.detector.reset();d.cut.reset();d.env=0.;d.applied=0.f;d.counter=0;d.cut.aim(skellpreset::dsp::Biquad{});}}
+    void reset() noexcept {for(auto& f:filters)f.reset();for(auto& row:extras)for(auto& f:row)f.reset();for(auto& d:dynamic){d.detector.reset();d.cut.reset();d.env=0.;d.applied=0.f;d.counter=0;d.cut.aim(skellpreset::dsp::Biquad{});}refreshNeutral();}
     static constexpr std::array<int,8> defaultKinds{{3,0,0,0,0,0,4,0}};
     static constexpr std::array<bool,8> defaultEnabled{{true,true,true,true,true,true,true,false}};
     void set(const std::array<float,16>& p,const std::array<float,8>& widths) noexcept {
@@ -65,7 +79,7 @@ public:
     void set(const std::array<float,16>& p,const std::array<float,8>& widths,
              const std::array<int,8>& kinds,const std::array<bool,8>& enabled,const std::array<float,8>& slopes) noexcept {
         if(initialized && p==lastP && widths==lastWidths &&
-           kinds==lastKinds && enabled==lastEnabled && slopes==lastSlopes)return;
+           kinds==lastKinds && enabled==lastEnabled && slopes==lastSlopes){refreshNeutral();return;}
         initialized=true;lastP=p;lastWidths=widths;
         lastKinds=kinds;lastEnabled=enabled;lastSlopes=slopes;
         for(int k=0;k<8;++k){
@@ -127,6 +141,7 @@ public:
             if(!std::isfinite(c.b0)||!std::isfinite(c.a2))c=skellpreset::dsp::Biquad{};
             filters[(size_t)k].aim(c);
         }
+        refreshNeutral();
     }
     // Opt-in linked stereo dynamic bell cut: adjustable timing/threshold.
     // No lookahead or allocations.
@@ -155,8 +170,14 @@ public:
             d.detector.a1=-2.*std::cos(w)*n;d.detector.a2=(1.-alpha)*n;
             d.counter=0;
         }
+        refreshNeutral();
     }
     std::array<float,2> process(float l,float r) noexcept {
+        // All bands at exact settled unity are a common rack state. Check
+        // once at control updates rather than traversing eight filters plus
+        // their optional slopes/detectors for every sample. The original
+        // identity filters sanitize non-finite inputs and signed zero.
+        if(neutral)return {detail::safe(l+0.f),detail::safe(r+0.f)};
         const float dryL=l,dryR=r;
         for(size_t k=0;k<filters.size();++k){
             const auto y=filters[k].process(l,r);l=y[0];r=y[1];
@@ -198,7 +219,21 @@ public:
         return std::isfinite(total)?total:0.;
     }
 private:
-    double sr=48000.;bool initialized=false;
+    static bool exactUnity(const skellpreset::dsp::SmoothedBiquad& f) noexcept {
+        const auto& c=f.current;
+        return f.remaining<=0 && c.b0==1. && c.b1==c.a1 && c.b2==c.a2 &&
+            c.z1[0]==0. && c.z1[1]==0. && c.z2[0]==0. && c.z2[1]==0.;
+    }
+    void refreshNeutral() noexcept {
+        neutral=false;
+        for(std::size_t k=0;k<filters.size();++k){
+            if(!exactUnity(filters[k]) || dynamic[k].amount>0.f || dynamic[k].cut.remaining>0)return;
+            for(std::size_t i=0;i<2;++i)
+                if((static_cast<int>(i)<stages[k]||extras[k][i].remaining>0)&&!exactUnity(extras[k][i]))return;
+        }
+        neutral=true;
+    }
+    double sr=48000.;bool initialized=false,neutral=true;
     std::array<float,16> lastP{};
     std::array<float,8> lastWidths{};
     std::array<int,8> lastKinds=defaultKinds;
@@ -305,14 +340,18 @@ private:
 class FastDist final {
 public:
     static constexpr size_t tableLength=8193;
-    void prepare(double) noexcept { (void)tables(); }
+    void prepare(double) noexcept { table=&tables()[index]; }
     void setRaw(int pre,int threshold,int type,int mix,int post) noexcept {
         pre=std::clamp(pre,0,300);threshold=std::clamp(threshold,1,10);
         type=std::clamp(type,0,1);mix=std::clamp(mix,0,128);post=std::clamp(post,0,160);
+        const std::array<int,5> values{{pre,threshold,type,mix,post}};
+        if(configured&&values==lastRaw)return;
+        configured=true;lastRaw=values;
         const float preGain=detail::levelCurve((float)pre*.0078125f);
         const float postGain=detail::levelCurve((float)post*.0078125f);
         const float wetGain=detail::levelCurve((float)mix*.0078125f)*postGain;
         index=(size_t)(type*10+threshold-1);
+        table=&tables()[index];
         scale=(double)preGain*8191.;
         wet=wetGain;
         dry=(postGain-wetGain)*preGain*postGain;
@@ -331,7 +370,7 @@ public:
         if(p<2147483648.){
             const size_t at=(size_t)std::min(8191.,p);
             const double frac=p-std::trunc(p);
-            const auto& tab=tables()[index];
+            const auto& tab=table?*table:tables()[index];
             shape=(tab[at]+(tab[at+1]-tab[at])*frac)*(double)wet;
             if(std::signbit(x))shape=-shape;
         }
@@ -367,5 +406,7 @@ private:
         return bank;
     }
     size_t index=0;double scale=8191.;float wet=1.f,dry=0.f;
+    const Table* table=nullptr;
+    std::array<int,5> lastRaw{};bool configured=false;
 };
 }

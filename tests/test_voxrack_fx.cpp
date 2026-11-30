@@ -61,6 +61,15 @@ static void run(double rate) {
     assert(silent<1.e-6);
 }
 int main() {
-    for(double rate:{44100.,48000.,96000.})run(rate);
+    // The optimized prepared tap recurrence must agree with the fully
+    // defensive legacy tap for every bounded input and automation step.
+    VoxRackRoom::Comb oldComb,newComb;oldComb.prepare(53);newComb.prepare(53);
+    VoxRackRoom::Allpass oldPass,newPass;oldPass.prepare(23);newPass.prepare(23);
+    for(int n=0;n<100000;++n){
+        const float x=8.f*std::sin(n*.073f),d=.4f*(.5f+.5f*std::cos(n*.011f)),f=.7f+.28f*(.5f+.5f*std::sin(n*.003f));
+        assert(oldComb.tick(x,d,f)==newComb.tickPrepared(x,d,f));
+        assert(oldPass.tick(x)==newPass.tickPrepared(x));
+    }
+    for(double rate:{32000.,44100.,48000.,88200.,96000.,192000.})run(rate);
     std::cout<<"PASS authorized VoxRack stereo Freeverb and smooth-knee compressor\n";
 }

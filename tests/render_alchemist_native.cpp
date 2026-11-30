@@ -1650,6 +1650,95 @@ static int populatedRackStress() {
     return 0;
 }
 
+// Exercise the production fast path with visual capture disabled against
+// the original general routing path with capture requested for the same slot.
+static int plainRackParity() {
+    using P=SkellPresetAudioProcessor;
+    constexpr int types[]{P::Gate,P::EQ,P::Compressor,P::DeEsser,P::SkelldizerFX,P::StudioEQFX,
+        P::StudioCompressorFX,P::StudioFastDistFX,P::VocalChorusFX,P::VocalFlangerFX,
+        P::StudioDelayFX,P::VoxRackRoom,P::AdlibDoubler,P::PhaseRotationFX,P::StereoWidth,P::Limiter,P::StudioLimiterFX};
+    for(double sr:{44100.,48000.,96000.,192000.})for(int type:types){
+        auto a=std::make_unique<P>(),b=std::make_unique<P>();
+        for(auto* p:{a.get(),b.get()}){p->clearRackToEmpty();p->setSlotType(0,type);p->setSlotOn(0,true);p->prepareToPlay(sr,257);}
+        a->requestSlotVisual(-1);b->requestSlotVisual(0);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> x(2,257),y(2,257);
+        for(int i=0;i<80;++i){
+            if(i%13==0)for(auto* p:{a.get(),b.get()})p->setSlotParam(0,0,(float)(i%39)/39.f);
+            if(i==20||i==30)for(auto* p:{a.get(),b.get()})p->setSlotOn(0,i==30);
+            for(int n=0;n<257;++n){const auto sample=i*257+n;const float v=.21f*(float)std::sin(sample*.083)+.03f*(float)std::cos(sample*.517);x.setSample(0,n,v);x.setSample(1,n,-.8f*v);}
+            y.makeCopyOf(x,true);a->processBlock(x,midi);b->processBlock(y,midi);
+            if(a->getLatencySamples()!=b->getLatencySamples()||a->getSlotPeak(0)!=b->getSlotPeak(0)||a->getSlotGainReductionDb(0)!=b->getSlotGainReductionDb(0))return 1;
+            for(int ch=0;ch<2;++ch)for(int n=0;n<257;++n)if(x.getSample(ch,n)!=y.getSample(ch,n)){std::fprintf(stderr,"plain-stage mismatch type=%d sr=%.0f block=%d sample=%d\n",type,sr,i,n);return 2;}
+        }
+        a->releaseResources();b->releaseResources();
+    }
+    std::puts("PASS: 68 native fast/general rack cases; identical samples, PDC, peak and gain-reduction meters");
+    return 0;
+}
+
+// Optional developer-only native workload. Use a warmed, fixed input and
+// serialized real processBlock calls, excluding input generation from timing.
+// Profiling one effect at a time identifies likely hotspots; it is not an
+// additive prediction of a complete rack or a DAW scheduling guarantee.
+static int rackPerformance(bool profile) {
+    using P=SkellPresetAudioProcessor;
+    constexpr int types[]{P::Gate,P::EQ,P::Compressor,P::DeEsser,
+        P::SkelldizerFX,P::StudioEQFX,P::StudioCompressorFX,P::StudioFastDistFX,
+        P::VocalChorusFX,P::VocalFlangerFX,P::StudioDelayFX,P::VoxRackRoom,
+        P::AdlibDoubler,P::PhaseRotationFX,P::StereoWidth,P::Limiter};
+    const auto run=[&](double sr,int count,int only,double duration){
+        constexpr int block=256;
+        std::vector<std::unique_ptr<P>> racks;
+        std::vector<std::unique_ptr<juce::AudioBuffer<float>>> buffers;
+        for(int k=0;k<count;++k){
+            auto p=std::make_unique<P>();p->clearRackToEmpty();
+            if(only==-1){
+                while(p->activeSlotCount()<P::slotCount)if(p->appendRackSlot()<0)return false;
+                for(int n=0;n<P::slotCount;++n){p->setSlotType(n,types[n]);p->setSlotOn(n,true);}
+            }else if(only>=0){p->setSlotType(0,types[only]);p->setSlotOn(0,true);}
+            p->prepareToPlay(sr,block);
+            racks.push_back(std::move(p));buffers.push_back(std::make_unique<juce::AudioBuffer<float>>(2,block));
+        }
+        juce::MidiBuffer midi;
+        const int warm=static_cast<int>(sr*.25/block),blocks=static_cast<int>(sr*duration/block);
+        const double budget=block/sr;
+        double total=0.,peak=0.,sum=0.;int misses=0;
+        std::vector<double> ratios;ratios.reserve(static_cast<std::size_t>(blocks));
+        for(int b=-warm;b<blocks;++b){
+            for(auto& buf:buffers)for(int n=0;n<block;++n){
+                const auto sample=static_cast<std::int64_t>(b+warm)*block+n;
+                const double sec=sample/sr;
+                const float x=static_cast<float>(.065*std::sin(1300.*sec)+.018*std::sin(39000.*sec)+(sample%997==0?.16:0.));
+                buf->setSample(0,n,x);buf->setSample(1,n,.8f*x);
+            }
+            if(only==-1 && b%13==0)for(auto& p:racks)p->setSlotParam(1,0,static_cast<float>((b+warm)%39)/39.f);
+            const auto start=std::chrono::steady_clock::now();
+            for(int k=0;k<count;++k)racks[static_cast<std::size_t>(k)]->processBlock(*buffers[static_cast<std::size_t>(k)],midi);
+            const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+            if(b<0)continue;
+            const double ratio=elapsed/budget;total+=ratio;ratios.push_back(ratio);if(ratio>1.)++misses;
+            for(const auto& buf:buffers)for(int ch=0;ch<2;++ch)for(int n=0;n<block;++n){
+                const double x=buf->getSample(ch,n);if(!std::isfinite(x)||std::abs(x)>32.)return false;
+                peak=std::max(peak,std::abs(x));sum+=x;
+            }
+        }
+        std::sort(ratios.begin(),ratios.end());
+        const auto p95=ratios[static_cast<std::size_t>(.95*(ratios.size()-1))];
+        std::printf("RACK-PERF rate=%.0f instances=%d only=%d effect=%d avg=%.5f p95=%.5f max=%.5f misses=%d/%d peak=%.9f sum=%.12f latency=%d\n",
+            sr,count,only,only>=0?types[only]:-1,total/blocks,p95,ratios.back(),misses,blocks,peak,sum,racks.front()->getLatencySamples());
+        std::fflush(stdout);
+        for(auto& p:racks)p->releaseResources();
+        return peak>0.;
+    };
+    if(profile){
+        if(!run(96000.,1,-2,1.))return 1;
+        for(int n=0;n<P::slotCount;++n)if(!run(96000.,1,n,1.))return 1;
+        return run(96000.,1,-1,1.)?0:1;
+    }
+    return run(48000.,20,-1,2.)&&run(96000.,10,-1,2.)&&run(96000.,20,-1,2.)?0:1;
+}
+
 int stress() {
     if(const int result=populatedRackStress())return result;
     const int instances[]{5,10,20};
@@ -3157,6 +3246,9 @@ int main(int argc,char** argv) {
     if(argc==2 && juce::String(argv[1])=="--lowend-override-smoke")return lowEndOverrideSmoke();
     if(argc==2 && juce::String(argv[1])=="--percent-smoke")return percentDisplaySmoke();
     if(argc==2 && juce::String(argv[1])=="--stress")return stress();
+    if(argc==2 && juce::String(argv[1])=="--rack-profile")return rackPerformance(true);
+    if(argc==2 && juce::String(argv[1])=="--plain-rack-parity")return plainRackParity();
+    if(argc==2 && juce::String(argv[1])=="--rack-sustained")return rackPerformance(false);
     if(argc==2 && juce::String(argv[1])=="--smoke-mono")return monoSmoke();
     if(argc==2 && juce::String(argv[1])=="--stereo-separation")return stereoSeparationSmoke();
     if(argc==7 && juce::String(argv[1])=="--factory-override") {

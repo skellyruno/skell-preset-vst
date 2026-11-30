@@ -31,18 +31,22 @@ public:
         inputPower=outputPower=0.f;
         amount=0.f;trim=1.f;match=0.f;
         weights={1.f,1.f,1.f};drive=.25f;compression=.28f;
+        controlsSettled=false;
     }
     void set(float strength,float character,float output,float levelMatch) noexcept {
-        desiredAmount=unit(strength);
-        mode=characterIndex(character);
+        const float nextAmount=unit(strength),nextMatch=unit(levelMatch)>=.5f?1.f:0.f;
+        const int nextMode=characterIndex(character);
+        if(nextAmount!=desiredAmount||nextMode!=mode||nextMatch!=desiredMatch)controlsSettled=false;
+        desiredAmount=nextAmount;
+        mode=nextMode;
         const float nextOutput=unit(output);
         if(nextOutput!=lastOutput) {
             // Output automation is block-rate: avoid pow() on unchanged
             // settings without altering the existing trim law or sound.
             desiredTrim=std::pow(10.f,12.f*(nextOutput-.5f)/20.f);
-            lastOutput=nextOutput;
+            lastOutput=nextOutput;controlsSettled=false;
         }
-        desiredMatch=unit(levelMatch)>=.5f?1.f:0.f;
+        desiredMatch=nextMatch;
     }
     std::array<float,2> process(float left,float right) noexcept {
         // A finite-but-extreme sample (e.g. FLT_MAX from a corrupt upstream
@@ -53,19 +57,24 @@ public:
         left=std::isfinite(left)?std::clamp(left,-32.f,32.f):0.f;
         right=std::isfinite(right)?std::clamp(right,-32.f,32.f):0.f;
         if(desiredAmount==0.f && amount<1.e-6f)return {{left,right}};
-        amount=advance(amount,desiredAmount,controlPole);
-        trim=advance(trim,desiredTrim,controlPole);
-        match=advance(match,desiredMatch,controlPole);
         constexpr float colors[4][5]={
             {1.06f,1.02f,.96f,.25f,.34f},
             {1.19f,1.03f,.77f,.29f,.28f},
             {.82f,1.02f,1.23f,.23f,.25f},
             {1.03f,1.09f,1.03f,.51f,.45f}
         };
-        for(int b=0;b<3;++b)weights[(size_t)b]=
-            advance(weights[(size_t)b],colors[mode][b],controlPole);
-        drive=advance(drive,colors[mode][3],controlPole);
-        compression=advance(compression,colors[mode][4],controlPole);
+        // Stop iterating the control recurrences only at an exact float
+        // fixed point. Do not snap controls to targets or change smoothing.
+        if(!controlsSettled){
+            const std::array<float,8> before{{amount,trim,match,weights[0],weights[1],weights[2],drive,compression}};
+            amount=advance(amount,desiredAmount,controlPole);
+            trim=advance(trim,desiredTrim,controlPole);
+            match=advance(match,desiredMatch,controlPole);
+            for(int b=0;b<3;++b)weights[(size_t)b]=advance(weights[(size_t)b],colors[mode][b],controlPole);
+            drive=advance(drive,colors[mode][3],controlPole);
+            compression=advance(compression,colors[mode][4],controlPole);
+            controlsSettled=before==std::array<float,8>{{amount,trim,match,weights[0],weights[1],weights[2],drive,compression}};
+        }
         const std::array<float,2> input{{left,right}};
         float bands[2][3]{};
         for(int ch=0;ch<2;++ch) {
@@ -105,9 +114,10 @@ public:
         }
         inputPower=advance(inputPower,.5f*(left*left+right*right),levelPole);
         outputPower=advance(outputPower,.5f*(wet[0]*wet[0]+wet[1]*wet[1]),levelPole);
-        const float matched=std::clamp(
-            std::sqrt((inputPower+1.e-8f)/(outputPower+1.e-8f)),.72f,1.25f);
-        const float level=trim*(1.f+match*(matched-1.f));
+        // Keep both level histories when matching is off so later enabling
+        // it is identical. Its gain is exactly unity while match is zero.
+        const float level=match==0.f?trim:trim*(1.f+match*(std::clamp(
+            std::sqrt((inputPower+1.e-8f)/(outputPower+1.e-8f)),.72f,1.25f)-1.f));
         std::array<float,2> result{};
         for(int ch=0;ch<2;++ch) {
             const float dry=input[(size_t)ch];
@@ -131,6 +141,7 @@ private:
     std::array<float,3> bandPower{},weights{{1.f,1.f,1.f}};
     float inputPower=0.f,outputPower=0.f,amount=0.f,trim=1.f,match=0.f;
     float desiredAmount=0.f,desiredTrim=1.f,desiredMatch=0.f;
+    bool controlsSettled=false;
     float lastOutput=.5f;
     float drive=.25f,compression=.28f;
     int mode=0;

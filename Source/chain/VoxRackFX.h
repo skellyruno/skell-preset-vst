@@ -30,6 +30,17 @@ struct VoxRackRoom {
             if(++pos==data.size())pos=0;
             return output;
         }
+        // Prepared room owns these histories. Its sanitized input, bounded
+        // damping and feedback guarantee finite states by construction.
+        // Avoid repeating a nonfinite check and empty-vector test per tap.
+        float tickPrepared(float input,float damping,float feedback) noexcept {
+            const float output=data[pos];
+            filter=output*(1.f-damping)+filter*damping;
+            if(std::abs(filter)<1.e-20f)filter=0.f;
+            data[pos]=std::max(-8.f,std::min(8.f,input+filter*feedback));
+            if(++pos==data.size())pos=0;
+            return output;
+        }
     };
     struct Allpass {
         std::vector<float> data;
@@ -40,6 +51,12 @@ struct VoxRackRoom {
             if(data.empty())return 0.f;
             const float tap=data[pos];
             data[pos]=clamp(x+tap*.5f,-8.f,8.f);
+            if(++pos==data.size())pos=0;
+            return tap-x;
+        }
+        float tickPrepared(float x) noexcept {
+            const float tap=data[pos];
+            data[pos]=std::max(-8.f,std::min(8.f,x+tap*.5f));
             if(++pos==data.size())pos=0;
             return tap-x;
         }
@@ -59,7 +76,7 @@ struct VoxRackRoom {
     float feedback=.83f,requestedFeedback=.83f;
     float hpCoeff=.02f,targetHpCoeff=.02f,slew=.001f;
     void prepare(double sampleRate) {
-        sr=std::clamp(sampleRate,8000.,192000.);
+        sr=std::clamp(std::isfinite(sampleRate)?sampleRate:48000.,8000.,192000.);
         const float multiplier=(float)(sr/44100.);
         for(int ch=0;ch<2;++ch) {
             for(int i=0;i<8;++i)combs[(size_t)ch][(size_t)i].prepare(
@@ -124,9 +141,9 @@ struct VoxRackRoom {
             pre[head]=input[ch]-highpass[(size_t)ch];
             const float after=(pre[tapOld]*(1.f-alpha)+pre[tapNow]*alpha)*.015f;
             float y=0.f;
-            for(auto& c:combs[(size_t)ch])y+=c.tick(after,damping,feedback);
+            for(auto& c:combs[(size_t)ch])y+=c.tickPrepared(after,damping,feedback);
             for(auto& diffusionStage:allpasses[(size_t)ch])
-                y=diffusionStage.tick(y);
+                y=diffusionStage.tickPrepared(y);
             output[ch]=clamp(y*3.f,-8.f,8.f);
         }
         if(++head==capacity)head=0;

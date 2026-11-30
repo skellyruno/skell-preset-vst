@@ -11,8 +11,36 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <random>
+#include <cstring>
 int main(){
     using namespace skellpreset::studio;
+    // Exact truncation, including signed zero, subnormals and finite overflow.
+    std::mt19937_64 randomBits(419);
+    for(int i=0;i<100000;++i){
+        const std::uint64_t bits=randomBits();double x=0.;std::memcpy(&x,&bits,sizeof x);
+        const float y=std::isfinite(x)?static_cast<float>(x):0.f;
+        const float reference=std::isfinite(x)&&std::abs(static_cast<double>(y))>std::abs(x)?std::nextafter(y,0.f):y;
+        const float candidate=detail::towardZero(x);
+        SKELL_REQUIRE(std::memcmp(&reference,&candidate,sizeof reference)==0);
+    }
+    // A neutral EQ must remain exactly transparent for settled controls,
+    // including invalid input sanitation; re-enabling must restart real DSP.
+    for(double sr:{32000.,44100.,48000.,88200.,96000.,192000.}){
+        ParametricEQ eq;eq.prepare(sr);std::array<float,16> p{};p.fill(.5f);
+        std::array<float,8> q{};q.fill(.5f);
+        eq.set(p,q);
+        for(float x:{0.f,-0.f,.5f,-.5f,9.f,-9.f,std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}){
+            const auto y=eq.process(x,x);const float expected=detail::safe(x+0.f);
+            SKELL_REQUIRE(std::memcmp(&y[0],&expected,sizeof expected)==0);
+        }
+        p[3]=.8f;eq.set(p,q);double delta=0.;
+        for(int i=0;i<4000;++i){const float x=.2f*std::sin(i*.02f);delta+=std::abs(eq.process(x,x)[0]-x);}
+        SKELL_REQUIRE(delta>.1);
+        p[3]=.5f;eq.set(p,q);
+        for(int i=0;i<4000;++i)eq.process(0.f,0.f);
+        eq.reset();eq.set(p,q);SKELL_REQUIRE(eq.process(.3f,-.3f)[0]==.3f);
+    }
     // New dynamic path is opt-in and frequency-selective at all rates.
     for(double sr:{44100.,48000.,96000.,192000.}){
         ParametricEQ a,b;a.prepare(sr);b.prepare(sr);

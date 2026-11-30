@@ -311,6 +311,9 @@ if(SKELL_PRESET_ALCHEMIST_RENDERER)
         COMMAND SkellPresetAlchemistRender --ui-smoke)
     add_test(NAME SkellPresetSpectrumDemandSmoke
         COMMAND SkellPresetAlchemistRender --spectrum-demand-smoke)
+    add_test(NAME SkellPresetPlainRackParity
+        COMMAND SkellPresetAlchemistRender --plain-rack-parity)
+    set_tests_properties(SkellPresetPlainRackParity PROPERTIES TIMEOUT 180)
     add_test(NAME SkellPresetStereoSeparationProcessor
         COMMAND SkellPresetAlchemistRender --stereo-separation)
     add_test(NAME SkellPresetAlchemistMonoWavRenderSmoke
