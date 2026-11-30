@@ -459,7 +459,7 @@ void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
     phrase.prepare(sampleRate);phrase.setThreshold(.018f);
     // Throw reads at most 420 + 240 ms into its own history.
     const auto length=(size_t)(sampleRate*.70)+4;
-    for(auto& line:throwHistory)line.assign(length,0.f);
+    for(auto& line:throwHistory)skellpreset::dsp::prepareZeroed(line,length);
     throwWrite=throwRead=0;throwRemaining=0;phrasePreviouslyActive=false;
     manualPreviouslyActive=false;throwFilterL=throwFilterR=0;throwFilterPole=.6f;
 }
@@ -1299,12 +1299,14 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             rackWork.setSample(0,n,frontL);rackWork.setSample(1,n,frontR);
             sidechainWork.setSample(0,n,frontL);
             sidechainWork.setSample(1,n,frontR);
-            preMicHistory.push(preL,preR);
-            postMicHistory.push(frontL,frontR);
-            // Read before writing outputs: mono main + stereo output can alias auxiliary channel 0.
-            externalKeyHistory.push(keyL?keyL[offset+n]:0.f,keyR?keyR[offset+n]:0.f);
             dryWork.setSample(0,n,dry[0]);dryWork.setSample(1,n,dry[1]);
         }
+        // Write complete contiguous history spans after the front end and
+        // before touching host outputs (aux input can alias main output).
+        // Always retain history, including when no key is currently enabled.
+        preMicHistory.pushBlock(rawDetectorWork.getReadPointer(0),rawDetectorWork.getReadPointer(1),frames);
+        postMicHistory.pushBlock(sidechainWork.getReadPointer(0),sidechainWork.getReadPointer(1),frames);
+        externalKeyHistory.pushBlock(keyL?keyL+offset:nullptr,keyR?keyR+offset:nullptr,frames);
         // Capture the exact post-MIC signal before any rack effect mutates it.
         if(liveSpectrumActive)liveSpectrumInput.pushBlock(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
         // The rack is processed one block per stage. Hosted VST3 effects

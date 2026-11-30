@@ -1,4 +1,5 @@
 #pragma once
+#include "PreparedBuffer.h"
 // Authorized VoxRack DSP adaptations, from user-owned
 // voxrack-main/apo/fx.h::FxReverb and apo/dsp.h::Engine::stComp.
 // Independent stereo state per rack slot; memory is reserved in prepare(),
@@ -23,7 +24,7 @@ struct VoxRackRoom {
         std::vector<float> data;
         size_t pos=0;
         float filter=0.f;
-        void prepare(int count) {data.assign((size_t)std::max(16,count),0.f);pos=0;filter=0.f;}
+        void prepare(int count) {prepareZeroed(data,(size_t)std::max(16,count));pos=0;filter=0.f;}
         void reset() noexcept {std::fill(data.begin(),data.end(),0.f);pos=0;filter=0.f;}
         float tick(float input,float damping,float feedback) noexcept {
             if(data.empty())return 0.f;
@@ -81,7 +82,7 @@ struct VoxRackRoom {
     struct Allpass {
         std::vector<float> data;
         size_t pos=0;
-        void prepare(int count){data.assign((size_t)std::max(8,count),0.f);pos=0;}
+        void prepare(int count){prepareZeroed(data,(size_t)std::max(8,count));pos=0;}
         void reset() noexcept {std::fill(data.begin(),data.end(),0.f);pos=0;}
         float tick(float x) noexcept {
             if(data.empty())return 0.f;
@@ -121,7 +122,7 @@ struct VoxRackRoom {
             for(int i=0;i<4;++i)allpasses[(size_t)ch][(size_t)i].prepare(
                 std::max(8,(int)std::round(allpassLengths[(size_t)i]*multiplier)
                 +(ch==1?23:0)));
-            predelay[(size_t)ch].assign((size_t)(sr*.205)+4,0.f);
+            prepareZeroed(predelay[(size_t)ch],(size_t)(sr*.205)+4);
         }
         fadeStep=1.f/std::max(1.f,(float)(sr*.020));
         slew=1.f-(float)std::exp(-1./(sr*.05));

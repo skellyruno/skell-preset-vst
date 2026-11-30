@@ -1,4 +1,5 @@
 #pragma once
+#include "PreparedBuffer.h"
 // Opt-in Skell Studio-style stereo echo. JUCE-free C++ adaptation of the
 // Studio Delay control concepts; not bit-identical to Lemon/FL Delay 3.
 // Historical Skell Preset Delay instances/automation are unaffected.
@@ -22,9 +23,9 @@ public:
         sr=std::clamp(std::isfinite(sampleRate) && sampleRate>0.
             ?sampleRate:48000.,8000.,384000.);
         const auto capacity=static_cast<std::size_t>(std::ceil(sr*maximumHistorySeconds))+8;
-        for(auto& line:history)line.assign(capacity,0.f);
+        for(auto& line:history)skellpreset::dsp::prepareZeroed(line,capacity);
         const auto diffuserSize=static_cast<std::size_t>(std::ceil(sr*.013))+2;
-        for(auto& line:diffuser)line.assign(diffuserSize,0.f);
+        for(auto& line:diffuser)skellpreset::dsp::prepareZeroed(line,diffuserSize);
         resetControlState(); // assign() already zeroed every history sample
     }
     std::size_t storageBytes() const noexcept {

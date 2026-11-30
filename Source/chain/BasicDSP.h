@@ -1,4 +1,5 @@
 #pragma once
+#include "PreparedBuffer.h"
 // Portable, allocation-free-in-process DSP primitives. Shared by realtime chain and MATCH tests.
 #include <algorithm>
 #include <array>
@@ -231,7 +232,7 @@ struct Delay {
     void prepare(double sr,float maxSeconds=2.0f) {
         sampleRate=std::clamp(sr,8000.,192000.);
         const auto capacity=std::max<size_t>(32,(size_t)(sampleRate*maxSeconds)+2);
-        for(auto& line:memory)line.assign(capacity,0.f);
+        for(auto& line:memory)prepareZeroed(line,capacity);
         pos=0;
         samples=previousSamples=requestedSamples=std::clamp(samples,1,(int)capacity-1);
         transition=1.f;
@@ -309,13 +310,33 @@ struct DetectorHistory {
     void prepare(int maxDelay,int maxChunk) {
         const size_t capacity=static_cast<size_t>(std::max(0,maxDelay))+
             static_cast<size_t>(std::max(1,maxChunk))+1;
-        for(auto& d:data)d.assign(capacity,0.f);
+        for(auto& d:data)prepareZeroed(d,capacity);
         head=0;
     }
     void push(float l,float r) noexcept {
         if(data[0].empty())return;
         data[0][head]=std::isfinite(l)?l:0.f;data[1][head]=std::isfinite(r)?r:0.f;
         if(++head==data[0].size())head=0;
+    }
+    // Same sanitization and write order as push(), with contiguous spans
+    // and a fill for an absent key bus. No allocs and no audio-state reset.
+    void pushBlock(const float* l,const float* r,int frames) noexcept {
+        if(data[0].empty()||frames<=0)return;
+        const auto cap=data[0].size();
+        size_t remaining=static_cast<size_t>(frames),offset=0;
+        while(remaining>0){
+            const auto span=std::min(remaining,cap-head);
+            for(int ch=0;ch<2;++ch){
+                const float* src=ch==0?l:r;
+                float* dst=data[(size_t)ch].data()+head;
+                if(src){
+                    src+=offset;
+                    for(size_t i=0;i<span;++i)dst[i]=std::isfinite(src[i])?src[i]:0.f;
+                }else std::fill_n(dst,span,0.f);
+            }
+            head+=span;if(head==cap)head=0;
+            remaining-=span;offset+=span;
+        }
     }
     std::array<float,2> at(int frames,int n,int delay) const noexcept {
         if(data[0].empty() || n<0 || n>=frames)return {0.f,0.f};
@@ -333,7 +354,7 @@ struct StereoSampleDelay {
     size_t head=0;
     void prepare(int maxDelay) {
         const size_t capacity=(size_t)std::max(1,maxDelay)+2;
-        for(auto& line:channel)line.assign(capacity,0.f);
+        for(auto& line:channel)prepareZeroed(line,capacity);
         head=0;
     }
     void reset() noexcept {for(auto& line:channel)std::fill(line.begin(),line.end(),0.f);head=0;}
@@ -409,7 +430,7 @@ struct AdlibDoubler {
         rate=std::max(8000.,sr);head=0;phase=0;
         smoothingStep=1.f-(float)std::exp(-1./(rate*.012));
         widthSmooth=depthSmooth=motionSmooth=intensitySmooth=.5f;
-        for(auto& v:memory)v.assign((size_t)(rate*.09)+4,0.f);
+        for(auto& v:memory)prepareZeroed(v,(size_t)(rate*.09)+4);
     }
     void reset() noexcept {for(auto& v:memory)std::fill(v.begin(),v.end(),0.f);head=0;phase=0;}
     std::array<float,2> process(float l,float r,float width,float depth,float rateControl,float intensity) noexcept {

@@ -397,7 +397,7 @@ void ChainPanel::paint(juce::Graphics& g) {
     if(contextOpen&&(!contextOverlay||!contextOverlay->isVisible()))paintContextMenu(g);
 }
 void ChainPanel::paintContextMenu(juce::Graphics& g) {
-        const auto bounds=juce::Rectangle<float>(7.f,(float)contextTop,202.f,244.f);
+        const auto bounds=juce::Rectangle<float>(7.f,(float)contextTop,(float)contextWidth,(float)contextHeight);
         g.setColour(Theme::bg.withAlpha(.98f));g.fillRoundedRectangle(bounds,8.f);
         Theme::panelBox(g,bounds,8.f,true);
         const auto effectName=processor.slotType(contextSlot)==
@@ -405,21 +405,21 @@ void ChainPanel::paintContextMenu(juce::Graphics& g) {
             ?processor.hostedVST3Name(contextSlot)
             :processor.moduleDisplayName(processor.slotType(contextSlot));
         Theme::fittedText(g,effectName.isEmpty()?"RACK ACTIONS":effectName,
-                          {17,contextTop+4,182,24},12,Theme::green,true);
+                          {17,contextTop+3,contextWidth-20,19},11,Theme::green,true);
         const juce::StringArray choices{
             "EDIT EFFECT","REPLACE EFFECT","MOVE UP","MOVE DOWN",
             "BYPASS / ENABLE","CLEAR EFFECT","REMOVE FROM RACK",sidechainLinked(contextSlot)?"REMOVE SIDECHAIN":"ADD SIDECHAIN"};
         for(int i=0;i<choices.size();++i) {
-            const int y=contextTop+30+i*26;
+            const int y=contextTop+contextHeader+i*contextStep;
             const bool enabled=contextActionEnabled(i);
             const auto accent=(i==5||i==6)?Theme::red:Theme::green;
             g.setColour(i==contextHover&&enabled?accent.withAlpha(.19f):
                         (i%2?Theme::plot.withAlpha(.55f):Theme::panelAlt.withAlpha(.65f)));
-            g.fillRoundedRectangle(13.f,(float)y,190.f,24.f,4.f);
+            g.fillRoundedRectangle(13.f,(float)y,(float)(contextWidth-12),(float)contextRowHeight,3.f);
             g.setColour((i==contextHover&&enabled)?accent:
                         (enabled?((i==5||i==6)?Theme::red:Theme::white):Theme::muted.withAlpha(.35f)));
             g.setFont(Theme::font(11.f,true));
-            g.drawFittedText(choices[i],{22,y+2,171,20},
+            g.drawFittedText(choices[i],{20,y+1,contextWidth-25,contextRowHeight-2},
                              juce::Justification::centredLeft,1,.82f);
         }
  }
@@ -457,9 +457,9 @@ int ChainPanel::contextPosition() const noexcept {
     return -1;
 }
 int ChainPanel::contextActionAt(int x,int y,int top) noexcept {
-    const int relative=y-top-30;
-    return x>=13 && x<203 && relative>=0 && relative<8*26 &&
-           relative%26<24?relative/26:-1;
+    const int relative=y-top-contextHeader;
+    return x>=13 && x<7+contextWidth-6 && relative>=0 && relative<8*contextStep &&
+           relative%contextStep<contextRowHeight?relative/contextStep:-1;
 }
 bool ChainPanel::contextActionEnabled(int index) const noexcept {
     const int pos=contextPosition();
@@ -479,7 +479,7 @@ void ChainPanel::popupFor(int physicalSlot,juce::Point<int> screenPoint) {
     if(position<0)return;
     // Theme-native right click overlay: no stock OS / DAW popup and no
     // focus-loss surprises while automating another control.
-    contextTop=juce::jlimit(44,juce::jmax(44,getHeight()-248),
+    contextTop=juce::jlimit(44,juce::jmax(44,getHeight()-contextHeight-4),
                            rowStart+(position-scrollOffset)*rowStep);
     cancelPointerGestures();
     contextHover=-1;
@@ -488,10 +488,10 @@ void ChainPanel::popupFor(int physicalSlot,juce::Point<int> screenPoint) {
         if(!contextOverlay)contextOverlay=std::make_unique<ContextOverlay>(*this);
         if(contextOverlay->getParentComponent()!=parent)parent->addChildComponent(*contextOverlay);
         const auto area=parent->getLocalBounds();
-        const int x=getRight()+8+202<=area.getRight()?getRight()+8:
-            juce::jmax(area.getX(),getX()-210);
-        const int y=juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-244),getY()+contextTop);
-        contextOverlay->menu={x,y,202,244};
+        const int x=getRight()+8+contextWidth<=area.getRight()?getRight()+8:
+            juce::jmax(area.getX(),getX()-contextWidth-8);
+        const int y=juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-contextHeight),getY()+contextTop);
+        contextOverlay->menu={x,y,contextWidth,contextHeight};
         contextOverlay->setBounds(area);contextOverlay->setVisible(true);contextOverlay->toFront(false);
         contextOverlay->repaint();
     }
@@ -1020,14 +1020,14 @@ bool ChainPanel::testWheelRegions(){
            wheelRegionAt(100,y,true)==0 &&
            wheelRegionAt(165,y,true)==0 &&
            wheelRegionAt(100,5,false)==0 &&
-           contextActionAt(13,80,50)==0 &&
-           contextActionAt(202,103,50)==0 &&
-           contextActionAt(202,104,50)==-1 &&
-           contextActionAt(203,80,50)==-1 &&
-           contextActionAt(13,80+6*26+23,50)==6 &&
-           contextActionAt(13,80+6*26+24,50)==-1 &&
-           contextActionAt(13,80+7*26+23,50)==7 &&
-           contextActionAt(13,80+7*26+24,50)==-1;
+           contextActionAt(13,50+contextHeader,50)==0 &&
+           contextActionAt(contextWidth,50+contextHeader+contextRowHeight-1,50)==0 &&
+           contextActionAt(contextWidth,50+contextHeader+contextRowHeight,50)==-1 &&
+           contextActionAt(contextWidth+1,50+contextHeader,50)==-1 &&
+           contextActionAt(13,50+contextHeader+6*contextStep+contextRowHeight-1,50)==6 &&
+           contextActionAt(13,50+contextHeader+6*contextStep+contextRowHeight,50)==-1 &&
+           contextActionAt(13,50+contextHeader+7*contextStep+contextRowHeight-1,50)==7 &&
+           contextActionAt(13,50+contextHeader+7*contextStep+contextRowHeight,50)==-1;
 }
 bool ChainPanel::testProgrammaticSelectionReveal(){
     if(processor.activeSlotCount()<=visibleRows)return false;

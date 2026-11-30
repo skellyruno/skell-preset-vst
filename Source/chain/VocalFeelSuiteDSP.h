@@ -1,4 +1,5 @@
 #pragma once
+#include "PreparedBuffer.h"
 // Skell-native five-return vocal character engine.
 // Concepts studied from user-supplied Vocal Feel source (ROHIT JI); this is
 // an independent, JUCE-free integration using existing Skell DSP primitives.
@@ -42,7 +43,7 @@ inline float vfReturn(float normalized) noexcept {
 class VocalFeelLine {
 public:
     void prepare(int samples) {
-        data.assign((size_t)std::max(32,samples+4),0.f);head=0;
+        prepareZeroed(data,(size_t)std::max(32,samples+4));head=0;
     }
     void reset() noexcept {std::fill(data.begin(),data.end(),0.f);head=0;}
     void push(float sample) noexcept {

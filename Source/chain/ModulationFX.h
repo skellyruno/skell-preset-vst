@@ -1,4 +1,5 @@
 #pragma once
+#include "PreparedBuffer.h"
 // Original, zero-PDC stereo modulation effects, independently implemented
 // after reviewing GPL-3.0 VML. No GPL implementation is copied.
 // Each effect allocates its delay buffers in prepare(), never in process().
@@ -28,7 +29,7 @@ struct FractionalLine {
     std::vector<float> data;
     size_t head=0;
     void prepare(double sr,float maxMs) {
-        data.assign((size_t)std::ceil(sr*.001*maxMs)+8,0.f);head=0;
+        prepareZeroed(data,(size_t)std::ceil(sr*.001*maxMs)+8);head=0;
     }
     void reset() noexcept {std::fill(data.begin(),data.end(),0.f);head=0;}
     float read(float samples) const noexcept {

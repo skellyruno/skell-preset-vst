@@ -5,6 +5,7 @@
 #include <array>
 class ChainPanel final:public juce::Component,public juce::SettableTooltipClient {
 public:
+    static constexpr int contextWidth=174,contextHeight=208,contextHeader=25,contextStep=22,contextRowHeight=20;
     static constexpr int visibleRows=8; // Two offscreen rows so the wheel can scroll a default ten-slot rack.
     explicit ChainPanel(SkellPresetAudioProcessor& p);
     ~ChainPanel() override;
@@ -53,7 +54,7 @@ public:
            visualRow>=scrollOffset+visibleRows)return false;
         popupFor(processor.slotIdAt(visualRow),{});
         return contextOpen && contextTop>=0 &&
-               contextTop+244<=getHeight() && getWidth()>=209 &&
+               contextTop+contextHeight<=getHeight() && getWidth()>=contextWidth+7 &&
                (!getParentComponent()||contextMenuBesideRackForTest());
     }
     void dismissContextMenuForScreenshot() {dismissContext();}
