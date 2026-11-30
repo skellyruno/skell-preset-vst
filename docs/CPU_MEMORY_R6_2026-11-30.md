@@ -1,0 +1,14 @@
+# CPU / memory pass R6 — 2026-11-30
+
+Baseline: c951d8fd26e4f4f642c6995a65043b2a58e046ba (Windows build #969 passed). No preset, automation parameter, or UI layout changes.
+
+- Prepare the spectral pitch/formant FFT tables once, retaining the existing binary32 twiddle recurrence and butterfly ordering; trim unreachable overlap-add storage. Latency is unchanged (768 samples).
+- Size Studio compressor RMS history to 256 frames, exceeding the maximum supported-rate detector window (192 frames). Two engines per slot, 16 slots: 491,520 bytes saved. Pitch stereo object storage: 86,136 -> 69,752 bytes, 262,144 bytes saved per rack. Combined 753,664 bytes per rack. Distortion tables use exactly representable float samples (interpolation remains double), saving 655,440 shared bytes per process.
+- Replace throw ring modulo by equivalent conditional wrap. No change to delay range.
+- Match PCM allocation is message-thread-owned. Generation plus producer reservation prevents deallocation during in-flight writes. Completed audio must be copied before cancellation. After cancellation, idle timer reclaims up to 30,720,000 bytes; if the editor closes mid-write, reclamation may be deferred until the next editor refresh or processor destruction.
+- WAV recorder drains and joins its existing writer before freeing FIFO/scratch; recording producer rechecks its reservation. Release test checks are now always evaluated, including the start/read calls that previously appeared inside assert(). No processing-thread allocation/deallocation added.
+- Keep the large Studio Delay bank intact to preserve available ranges, tails and immediate automation.
+
+## Evidence
+
+Pinned offline JUCE 8.0.12 and dependency kit SHA checks passed. Release portable suite: 69/69 (optional shared-Skellay configuration not enabled). Direct original-vs-new kernel comparison: 1,200,000 compressor frames, 1,200,000 pitch frames and 3,000,000 distortion samples bit-identical, including supported-rate boundaries and control changes. Five isolated pitch timings (ms) 92.9808/63.0574, 89.1862/57.6735, 79.4062/59.9595, 75.3807/57.3754, 76.8415/60.4749; baseline and candidate medians 79.4062 and 59.9595. These timings are noisy and not a full-rack workload measurement. Match completed-copy/rearm at five rates plus 1000 concurrent start/cancel cycles passed strict optimized and ASan/UBSan tests. Native Release recorder test syntax checked with generated JUCE header. Current processor and editor translation units compiled; full native JUCE link, recorder runtime, new-revision Quick4, multi-rack sustained timing, Windows CI and physical FL Studio not yet verified. Exact baseline Quick4 passed four scenes and contact sheet inspected; this is not proof of new revision UI. No binary distributed. No private audio included. Keep draft and do not merge unverified work.

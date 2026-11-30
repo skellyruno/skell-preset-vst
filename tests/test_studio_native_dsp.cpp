@@ -15,6 +15,8 @@
 #include <cstring>
 int main(){
     using namespace skellpreset::studio;
+    static_assert(sizeof(Compressor)<2048,"Studio RMS history reservation grew");
+    SKELL_REQUIRE(std::nearbyint(detail::timeMs(650)*.001*192000.)<=256.);
     // Exact truncation, including signed zero, subnormals and finite overflow.
     std::mt19937_64 randomBits(419);
     for(int i=0;i<100000;++i){

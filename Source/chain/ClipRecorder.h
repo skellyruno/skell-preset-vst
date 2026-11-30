@@ -53,10 +53,10 @@ public:
     }
 
     void stop() {
-        recording.store(false,std::memory_order_release);
+        recording.store(false,std::memory_order_seq_cst);
         // A callback may have passed the initial armed check. Do not delete
         // ring/writer until every in-flight producer has finished writing.
-        while(inFlight.load(std::memory_order_acquire)!=0)
+        while(inFlight.load(std::memory_order_seq_cst)!=0)
             juce::Thread::yield();
         signalThreadShouldExit();
         if(isThreadRunning()) {
@@ -67,6 +67,11 @@ public:
             waitForThreadToExit(-1);
         }
         writer.reset();
+        // The producer is quiescent and the writer has drained/joined.
+        // Release the four-second FIFO rather than retaining it for the
+        // lifetime of a stopped recorder. Never deallocate on processBlock.
+        ring=juce::AudioBuffer<float>{};
+        scratch=juce::AudioBuffer<float>{};
         sampleRateHz=0.;
     }
 
@@ -74,8 +79,8 @@ public:
     // operations. Excess audio is dropped rather than blocking the DAW.
     void push(const float* left,const float* right,int frames) noexcept {
         if(!recording.load(std::memory_order_acquire)||!left||frames<=0)return;
-        inFlight.fetch_add(1,std::memory_order_acq_rel);
-        if(!recording.load(std::memory_order_acquire)){
+        inFlight.fetch_add(1,std::memory_order_seq_cst);
+        if(!recording.load(std::memory_order_seq_cst)){
             inFlight.fetch_sub(1,std::memory_order_release);return;
         }
         int remain=frames,offset=0;
@@ -100,6 +105,8 @@ public:
     }
 
     bool isRecording() const noexcept {return recording.load(std::memory_order_acquire);}
+    // Non-realtime diagnostics, queried only by the recorder's owner.
+    std::size_t reservedFrames() const noexcept {return static_cast<std::size_t>(ring.getNumSamples());}
     std::uint64_t framesWritten() const noexcept {return written.load(std::memory_order_relaxed);}
     std::uint64_t droppedFrames() const noexcept {return dropped.load(std::memory_order_relaxed);}
     double secondsWritten() const noexcept {

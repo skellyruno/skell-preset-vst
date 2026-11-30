@@ -299,7 +299,11 @@ private:
     double sr=48000.,sum=0.,envelope=0.,attackPole=.9,releasePole=.999;
     float measuredGain=1.f,measuredReductionDb=0.f;
     float thresholdAmp=.25f,thresholdDb=-12.f,slope=-.7f,kneeA=0.f,kneeB=0.f;
-    std::array<float,4096> window{};
+    // timeMs(650) is about 1 ms, hence at most 192 frames even at
+    // the clamped 192 kHz maximum. 256 retains the exact RMS window
+    // with headroom, instead of 4096 floats in each of two compressors
+    // per physical rack slot. No effect settings or latency change.
+    std::array<float,256> window{};
     size_t index=0;int rmsCount=64;
 };
 
@@ -375,17 +379,20 @@ public:
             const size_t at=static_cast<size_t>(std::min(std::uint32_t{8191},whole));
             const double frac=p-static_cast<double>(whole);
             const auto& tab=table?*table:tables()[index];
-            shape=(tab[at]+(tab[at+1]-tab[at])*frac)*(double)wet;
+            const double first=tab[at],second=tab[at+1];
+            shape=(first+(second-first)*frac)*(double)wet;
             if(std::signbit(x))shape=-shape;
         }
         return detail::towardZero((double)x*(double)dry+shape);
     }
     std::array<float,2> process(float l,float r) const noexcept {return {sample(l),sample(r)};}
 private:
-    using Table=std::array<double,tableLength>;
+    using Table=std::array<float,tableLength>;
     using Tables=std::array<Table,20>;
     static const Tables& tables() noexcept {
-        // 20 x 8193 doubles = 1.31 MiB. NEVER construct a temporary
+        // 20 x 8193 floats = 0.625 MiB. Every table value is an integer
+        // multiple of 1/32768 below 8, exactly representable in binary32.
+        // Interpolation is still performed in binary64. NEVER construct a temporary
         // Tables object on the stack: Windows test and host threads can
         // have a 1 MiB default stack, causing a stack-overflow SEH crash
         // before any audio processing. The table is zero-initialized in
@@ -400,7 +407,7 @@ private:
                     const double shaped=kind==0
                         ? (db>=-25.?((db+25.)*(step+1.)*.1-25.):db)+(9.-step)*1.6
                         : -std::pow(-db,step*.02+.8);
-                    tab[i]=std::nearbyint(std::pow(10.,shaped/20.)*32767.)/32768.;
+                    tab[i]=static_cast<float>(std::nearbyint(std::pow(10.,shaped/20.)*32767.)/32768.);
                 }
                 tab[8192]=tab[8191];
             }

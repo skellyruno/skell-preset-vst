@@ -481,13 +481,14 @@ void SkellPresetAudioProcessor::EngineSlot::processThrow(float l,float r,float& 
     float sourceL=0,sourceR=0;
     if(throwRemaining>0){
         sourceL=throwHistory[0][throwRead];sourceR=throwHistory[1][throwRead];
-        throwRead=(throwRead+1)%cap;--throwRemaining;
+        if(++throwRead==cap)throwRead=0;
+        --throwRemaining;
     }
     const auto echo=delay.process(sourceL,sourceR);
     throwFilterL=throwFilterPole*throwFilterL+(1.f-throwFilterPole)*echo[0];
     throwFilterR=throwFilterPole*throwFilterR+(1.f-throwFilterPole)*echo[1];
     outL=l+throwFilterL;outR=r+throwFilterR;
-    throwWrite=(throwWrite+1)%cap;
+    if(++throwWrite==cap)throwWrite=0;
 }
 void SkellPresetAudioProcessor::updateHostLatency() {
     // Only slots on the audible chain contribute to host PDC. An invisible
@@ -919,6 +920,7 @@ void SkellPresetAudioProcessor::closeHostedVST3Editors() {
 }
 void SkellPresetAudioProcessor::refreshHostedLatency() {
     // Called by the editor timer, never from the audio callback.
+    liveMatchCapture.reclaimIdle();
     hosted.pollLatencies();
     updateHostLatency();
 }

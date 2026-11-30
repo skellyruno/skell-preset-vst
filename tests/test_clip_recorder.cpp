@@ -4,15 +4,17 @@
 #include <JuceHeader.h>
 #include "../Source/chain/ClipRecorder.h"
 #include <array>
-#include <cassert>
+#include <cstdio>
+#define REQUIRE(expr) do { if (!(expr)) { std::fprintf(stderr, "Capture test failed: %s\n", #expr); return 1; } } while (false)
 #include <cmath>
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     const auto folder=juce::File::getSpecialLocation(juce::File::tempDirectory);
     const auto target=folder.getNonexistentChildFile("SkellPresetClipTest",".wav",false);
     skellpreset::capture::ClipRecorder recorder;
-    assert(recorder.start(target,48000.).wasOk());
-    assert(recorder.isRecording());
+    REQUIRE(recorder.start(target,48000.).wasOk());
+    REQUIRE(recorder.isRecording());
+    if(recorder.reservedFrames()!=192000u)return 1;
     std::array<float,256> left{},right{};
     for(int block=0;block<180;++block) {
         for(int i=0;i<256;++i) {
@@ -23,29 +25,35 @@ int main() {
         recorder.push(left.data(),right.data(),256);
     }
     recorder.stop();
-    assert(!recorder.isRecording());
-    assert(recorder.droppedFrames()==0);
-    assert(recorder.framesWritten()==180ull*256);
-    assert(target.existsAsFile() && target.getSize()>1024);
+    if(recorder.reservedFrames()!=0u)return 2;
+    REQUIRE(!recorder.isRecording());
+    REQUIRE(recorder.droppedFrames()==0);
+    REQUIRE(recorder.framesWritten()==180ull*256);
+    REQUIRE(target.existsAsFile() && target.getSize()>1024);
 
     juce::AudioFormatManager manager;
     manager.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(manager.createReaderFor(target));
-    assert(reader!=nullptr);
-    assert(reader->sampleRate==48000.);
-    assert(reader->numChannels==2);
-    assert(reader->bitsPerSample==24);
-    assert(reader->lengthInSamples==180ll*256);
+    REQUIRE(reader!=nullptr);
+    REQUIRE(reader->sampleRate==48000.);
+    REQUIRE(reader->numChannels==2);
+    REQUIRE(reader->bitsPerSample==24);
+    REQUIRE(reader->lengthInSamples==180ll*256);
     juce::AudioBuffer<float> verify(2,512);
-    assert(reader->read(&verify,0,512,0,true,true));
+    REQUIRE(reader->read(&verify,0,512,0,true,true));
     float energy=0.f;
     for(int i=0;i<512;++i) {
-        assert(std::isfinite(verify.getSample(0,i)));
-        assert(std::isfinite(verify.getSample(1,i)));
+        REQUIRE(std::isfinite(verify.getSample(0,i)));
+        REQUIRE(std::isfinite(verify.getSample(1,i)));
         energy+=std::abs(verify.getSample(0,i));
     }
-    assert(energy>10.f);
+    REQUIRE(energy>10.f);
     reader.reset();
     target.deleteFile();
+    const auto second=folder.getNonexistentChildFile("SkellPresetClipRearm",".wav",false);
+    if(recorder.start(second,96000.).failed()||recorder.reservedFrames()!=384000u)return 3;
+    recorder.push(left.data(),right.data(),256);recorder.stop();
+    if(recorder.reservedFrames()!=0u||recorder.framesWritten()!=256u)return 4;
+    second.deleteFile();
     return 0;
 }

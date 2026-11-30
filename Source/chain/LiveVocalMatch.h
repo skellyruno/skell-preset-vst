@@ -137,17 +137,39 @@ class Capture {
 public:
     bool start() noexcept {
         if(!pcm){pcm.reset(new(std::nothrow) float[maxFrames*2]);if(!pcm)return false;}
-        const auto n=(command.load(std::memory_order_relaxed)|1u)+2u;command.store(n,std::memory_order_release);return true;
+        const auto n=(command.load(std::memory_order_relaxed)|1u)+2u;command.store(n,std::memory_order_seq_cst);return true;
     }
     bool copyCompleted(Audio& out) const {
         const auto n=command.load(std::memory_order_acquire);
         if(!(n&1u)||finished.load(std::memory_order_acquire)!=n||!pcm)return false;
         out.rate=completedRate;out.stereo.assign(pcm.get(),pcm.get()+completedFrames*2);return true;
     }
-    void cancel() noexcept {const auto n=command.load(std::memory_order_relaxed);if(n&1u)command.store(n+1u,std::memory_order_release);}
+    // Message-thread only. Retire the PCM after cancellation/completed-copy.
+    // A producer that saw the old command must reserve and recheck before
+    // touching PCM. Sequentially consistent publication and reservation
+    // prevent reclamation between that recheck and the write.
+    void cancel() noexcept {
+        const auto n=command.load(std::memory_order_relaxed);
+        if(n&1u)command.store(n+1u,std::memory_order_seq_cst);
+        reclaimIdle();
+    }
+    void reclaimIdle() noexcept {
+        if(!(command.load(std::memory_order_seq_cst)&1u) &&
+           !writing.load(std::memory_order_seq_cst))pcm.reset();
+    }
+    std::size_t reservedBytes() const noexcept {return pcm?maxFrames*2*sizeof(float):0u;}
+
     void push(const float* l,const float* r,int count,double rate) noexcept {
         const auto n=command.load(std::memory_order_acquire);
         if(!(n&1u)||finished.load(std::memory_order_acquire)==n||!std::isfinite(rate)||rate<8000.||rate>192000.)return;
+        // No additional atomic writes on the ordinary idle callback path.
+        // Single audio producer, single message-thread command owner.
+        writing.store(true,std::memory_order_seq_cst);
+        struct Reservation {
+            std::atomic<bool>& flag;
+            ~Reservation(){flag.store(false,std::memory_order_seq_cst);}
+        } reservation{writing};
+        if(command.load(std::memory_order_seq_cst)!=n)return;
         if(n!=seen||rate!=lastRate){seen=n;lastRate=rate;lastWindow=0;waiting=true;analyzer.prepare(rate);finished.store(0,std::memory_order_release);published.store(0,std::memory_order_release);}
         if(analyzer.finished())return;
         if(waiting){
@@ -188,6 +210,7 @@ private:
     std::unique_ptr<float[]> pcm;size_t completedFrames=0;double completedRate=48000.;
     Analyzer analyzer;unsigned seen=0,lastWindow=0;double lastRate=0;bool waiting=true;
     std::atomic<unsigned> command{0},published{0},finished{0};
+    std::atomic<bool> writing{false};
     std::array<std::atomic<float>,11> values{};
 };
 }
