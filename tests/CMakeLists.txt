@@ -47,6 +47,9 @@ add_executable(SkellPresetDoublerModulationTest test_doubler_modulation.cpp)
 target_compile_features(SkellPresetDoublerModulationTest PRIVATE cxx_std_17)
 
 add_test(NAME SkellPresetDoublerModulationTest COMMAND SkellPresetDoublerModulationTest)
+add_executable(SkellPresetDoublerExactCacheTest test_doubler_exact_cache.cpp)
+target_compile_features(SkellPresetDoublerExactCacheTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetDoublerExactCacheTest COMMAND SkellPresetDoublerExactCacheTest)
 
 add_executable(SkellPresetDeEsserTest test_deesser.cpp)
 target_compile_features(SkellPresetDeEsserTest PRIVATE cxx_std_17)

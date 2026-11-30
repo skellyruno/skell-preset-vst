@@ -65,9 +65,10 @@ int main(int argc,char** argv){
     auto stereoEvent=emptyMixer;event(stereoEvent,225,stereoBlock);const auto stereoPlan=planRack(inspect(wrap(stereoEvent,true)));assert(stereoPlan.error.empty()&&stereoPlan.stereoOnly&&stereoPlan.stereoSeparation== -96);
     put(stereoBlock,22*12+8,97);stereoEvent=emptyMixer;event(stereoEvent,225,stereoBlock);assert(!planRack(inspect(wrap(stereoEvent,true))).error.empty());
     // Synthetic wrapper: bounded identity records only. Never load a DLL or state.
-    Bytes wrapper(177);put(wrapper,0,12);
+    Bytes wrapper(4);put(wrapper,0,12);
     auto field=[&](unsigned tag,const Bytes& v){auto at=wrapper.size();wrapper.resize(at+12);put(wrapper,at,tag);put(wrapper,at+4,static_cast<unsigned>(v.size()));wrapper.insert(wrapper.end(),v.begin(),v.end());};
     auto chars=[](const char* str){return Bytes(str,str+std::char_traits<char>::length(str));};
+    field(1,Bytes(20));field(2,Bytes(25));field(0x1e,Bytes(16));field(0x1f,Bytes(12));field(0x20,Bytes(12));field(0x32,Bytes(16));
     field(0x34,Bytes(16,9));field(0x36,chars("Test Vendor Effect"));field(0x37,chars("C:\\test.vst3"));field(0x38,chars("Test Vendor"));
     auto wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&wi->name=="Test Vendor Effect"&&wi->format=="VST3"&&wi->identity.size()==16);
     assert(!translate({"Fruity Wrapper",wrapper}).error.empty());
@@ -75,9 +76,26 @@ int main(int argc,char** argv){
     assert(wi->stateSize==0);
     const auto metadataSize=wrapper.size();field(0x35,Bytes{1,0,0,0,9,8,7});
     wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&wi->stateOffset==metadataSize+12&&wi->stateSize==7);
-    for(std::size_t n=metadataSize;n<wrapper.size();++n){const auto truncated=wrapperInfo({"Fruity Wrapper",Bytes(wrapper.begin(),wrapper.begin()+static_cast<std::ptrdiff_t>(n))});assert(truncated&&truncated->stateSize==0);}
-    auto invalidWrapper=wrapper;put(invalidWrapper,metadataSize+4,0xffffffffu);assert(wrapperInfo({"Fruity Wrapper",invalidWrapper})->stateSize==0);
-    invalidWrapper=wrapper;invalidWrapper.push_back(0);assert(wrapperInfo({"Fruity Wrapper",invalidWrapper})->stateSize==0);
+    assert(wrapperInfo({"Fruity Wrapper",Bytes(wrapper.begin(),wrapper.begin()+static_cast<std::ptrdiff_t>(metadataSize))})->stateSize==0);
+    for(std::size_t n=metadataSize+1;n<wrapper.size();++n)assert(!wrapperInfo({"Fruity Wrapper",Bytes(wrapper.begin(),wrapper.begin()+static_cast<std::ptrdiff_t>(n))}));
+    auto invalidWrapper=wrapper;put(invalidWrapper,metadataSize+4,0xffffffffu);assert(!wrapperInfo({"Fruity Wrapper",invalidWrapper}));
+    invalidWrapper=wrapper;invalidWrapper.push_back(0);assert(!wrapperInfo({"Fruity Wrapper",invalidWrapper}));
+    // Direct component/controller spans are distinct from an opaque 0x35 envelope.
+    field(3,Bytes{0xab,0xcd});field(4,Bytes{0xef});
+    wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&wi->component.present&&wi->component.size==2&&wi->controller.present&&wi->controller.size==1);
+    assert(wrapper[wi->component.offset]==0xab&&wrapper[wi->controller.offset]==0xef);
+    field(3,Bytes{1});assert(!wrapperInfo({"Fruity Wrapper",wrapper})); // duplicate state
+    // FloopHole upstream writes event 201 as ASCII + NUL, not UTF-16LE.
+    for(const auto wanted:{Effect::eq2,Effect::chorus,Effect::flangus}){
+        Bytes ascii;auto text=chars(label(wanted));text.push_back(0);event(ascii,201,text);
+        event(ascii,213,wanted==Effect::eq2?eqPayload():wanted==Effect::chorus?ch:raw);
+        auto doc=inspect(wrap(ascii));assert(doc.error.empty()&&doc.records.size()==1);
+        assert(doc.records.front().name==label(wanted)&&translate(doc.records.front()).error.empty());
+    }
+    assert(nameAt(Bytes{'A',0,'B',0,0},0,5)=="(unsupported plugin name)");
+    assert(nameAt(Bytes{'A',0,0,0,'B',0},0,6)=="(unsupported plugin name)");
+    assert(nameAt(Bytes{'A','B','C'},0,3)=="(unsupported plugin name)");
+    assert(nameAt(Bytes{'A',0},0,2)=="A");
     for(int a=1;a<argc;++a){std::ifstream f(argv[a],std::ios::binary);Bytes bytes((std::istreambuf_iterator<char>(f)),{});const auto doc=inspect(bytes);
         std::printf("%s: mixer=%d records=%zu %s\n",argv[a],int(doc.mixer),doc.records.size(),doc.error.c_str());
         const auto mapped=planRack(doc);if(!mapped.entries.empty())std::printf("  Mapped rack: %zu imported / %zu omitted\n",mapped.entries.size(),mapped.omitted.size());

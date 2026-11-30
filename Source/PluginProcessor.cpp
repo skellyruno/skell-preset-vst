@@ -1180,6 +1180,9 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 e.nativeFlangus.set(c.p);
                 if(previousType!=c.type)e.nativeFlangus.reset();
                 break;
+            case AdlibDoubler:
+                e.doubler.setControls(c.p[0],c.p[1],c.p[2],c.p[3]);
+                break;
             case VocalFlangerFX:
                 e.flanger.set(.05f+4.95f*c.p[0],.3f+9.0f*c.p[1],
                               (c.p[2]*2.f-1.f)*.82f,c.p[3]);
@@ -1508,7 +1511,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     case VocalFlangerFX: runPlain([&](float l,float r){return e.flanger.process(l,r);});continue;
                     case StudioDelayFX: runPlain([&](float l,float r){return e.studioDelay?e.studioDelay->process(l,r,1.f,nullptr):std::array<float,2>{l,r};});continue;
                     case VoxRackRoom: runPlain([&](float l,float r){return e.voxRoom.process(l,r);});continue;
-                    case AdlibDoubler: runPlain([&](float l,float r){return e.doubler.process(l,r,c.p[0],c.p[1],c.p[2],c.p[3]);});continue;
+                    case AdlibDoubler: runPlain([&](float l,float r){return e.doubler.processPrepared(l,r);});continue;
                     case PhaseRotationFX: runPlain([&](float l,float r){return e.phaseRotation.process(l,r);});continue;
                     case StereoWidth: runPlain([&](float l,float r){return e.width.process(l,r);});continue;
                     default:break;
@@ -1747,7 +1750,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                         e.processThrow(l,r,wetL,wetR,c.p[0],c.p[1],c.p[2],c.p[3],rate);
                         break;
                     case AdlibDoubler: {
-                        const auto y=e.doubler.process(l,r,c.p[0],c.p[1],c.p[2],c.p[3]);
+                        const auto y=e.doubler.processPrepared(l,r);
                         wetL=y[0];wetR=y[1];break;
                     }
                     default:break;

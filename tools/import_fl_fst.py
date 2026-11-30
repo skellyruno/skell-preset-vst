@@ -41,8 +41,15 @@ def records(blob):
         if n>len(blob)-i: raise ValueError("Truncated event")
         value=blob[i:i+n];i+=n
         if event==201:
-            try: name=value.decode("utf-16-le",errors="strict").rstrip("\0")
-            except UnicodeError: raise ValueError("Invalid plugin name") from None
+            # FloopHole's standalone FST writer saves a NUL-terminated ASCII
+            # name. Do not infer an effect from an unnamed payload's length.
+            if 1 < len(value) <= 1024 and value[-1] == 0 and all(32 <= c <= 126 for c in value[:-1]):
+                name=value[:-1].decode("ascii")
+            else:
+                try: name=value.decode("utf-16-le",errors="strict").rstrip("\0")
+                except UnicodeError: raise ValueError("Invalid plugin name") from None
+            if not name or "\0" in name or len(value)>1024:
+                raise ValueError("Invalid plugin name")
         elif event==213:
             result.append((name or "Unnamed single-effect payload",value))
             name=None

@@ -29,6 +29,11 @@ class TestImport(unittest.TestCase):
             with self.assertRaises(ValueError):records(fst[:n])
         struct.pack_into("<i",b,4+21*4,2)
         self.assertEqual(eq_settings(b)[0]["studioEqExtraShape"][0],2)
+    def test_ascii_native_name(self):
+        for name in ("Fruity Chorus", "Fruity Parametric EQ 2", "Fruity Flangus"):
+            stream=event(201,name.encode("ascii")+b"\0")+event(213,b"\x01\x02")
+            fst=b"FLhd\x06\x00\x00\x00"+b"\0"*6+b"FLdt"+struct.pack("<I",len(stream))+stream
+            self.assertEqual(records(fst),[(name,b"\x01\x02")])
     def test_unbound(self):
         stream=event(213,b"\0"*32)
         fst=b"FLhd\x06\x00\x00\x00"+b"\0"*6+b"FLdt"+struct.pack("<I",len(stream))+stream

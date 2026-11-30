@@ -454,25 +454,46 @@ struct AdlibDoubler {
     double rate=48000,phase=0;
     float widthSmooth=.5f,depthSmooth=.5f,motionSmooth=.5f,intensitySmooth=.5f;
     float smoothingStep=.001f;
+    // Block controls and exact float fixed-point cache. Keep the old public
+    // sample-control entry point for Match and standalone callers.
+    std::array<float,4> targets{{.5f,.5f,.5f,.5f}};
+    bool settled=false;
+    float baseMs=24.f,modMs=3.f;
+    double phaseStep=0.;
+    void setControls(float width,float depth,float motion,float intensity) noexcept {
+        const std::array<float,4> next{{clamp(width,0.f,1.f),clamp(depth,0.f,1.f),
+                                       clamp(motion,0.f,1.f),clamp(intensity,0.f,1.f)}};
+        if(next!=targets){targets=next;settled=false;}
+    }
     void prepare(double sr) {
         rate=std::max(8000.,sr);head=0;phase=0;
         smoothingStep=1.f-(float)std::exp(-1./(rate*.012));
-        widthSmooth=depthSmooth=motionSmooth=intensitySmooth=.5f;
+        widthSmooth=depthSmooth=motionSmooth=intensitySmooth=.5f;settled=false;
         for(auto& v:memory)prepareZeroed(v,(size_t)(rate*.09)+4);
     }
     void reset() noexcept {for(auto& v:memory)std::fill(v.begin(),v.end(),0.f);head=0;phase=0;}
     std::array<float,2> process(float l,float r,float width,float depth,float rateControl,float intensity) noexcept {
+        setControls(width,depth,rateControl,intensity);
+        return processPrepared(l,r);
+    }
+    std::array<float,2> processPrepared(float l,float r) noexcept {
         if(memory[0].empty())return {l,r};
-        // Dezipper modulated read heads; abrupt delay jumps make adlib clicks.
-        widthSmooth+=smoothingStep*(clamp(width,0.f,1.f)-widthSmooth);
-        depthSmooth+=smoothingStep*(clamp(depth,0.f,1.f)-depthSmooth);
-        motionSmooth+=smoothingStep*(clamp(rateControl,0.f,1.f)-motionSmooth);
-        intensitySmooth+=smoothingStep*(clamp(intensity,0.f,1.f)-intensitySmooth);
-        for(auto* v:{&widthSmooth,&depthSmooth,&motionSmooth,&intensitySmooth})
-            if(std::abs(*v)<1.e-20f)*v=0.f;
-        const float baseMs=12.f+24.f*depthSmooth;
-        const float modMs=(1.f+4.f*widthSmooth)*(.3f+1.4f*intensitySmooth);
-        phase+=2.*pi*(.13+2.*motionSmooth)/rate;
+        // Only stop at an exact recurrence fixed point; no snapping to the
+        // target, phase reset, interpolation or smoothing-law changes.
+        if(!settled){
+            const std::array<float,4> before{{widthSmooth,depthSmooth,motionSmooth,intensitySmooth}};
+            widthSmooth+=smoothingStep*(targets[0]-widthSmooth);
+            depthSmooth+=smoothingStep*(targets[1]-depthSmooth);
+            motionSmooth+=smoothingStep*(targets[2]-motionSmooth);
+            intensitySmooth+=smoothingStep*(targets[3]-intensitySmooth);
+            for(auto* v:{&widthSmooth,&depthSmooth,&motionSmooth,&intensitySmooth})
+                if(std::abs(*v)<1.e-20f)*v=0.f;
+            baseMs=12.f+24.f*depthSmooth;
+            modMs=(1.f+4.f*widthSmooth)*(.3f+1.4f*intensitySmooth);
+            phaseStep=2.*pi*(.13+2.*motionSmooth)/rate;
+            settled=before==std::array<float,4>{{widthSmooth,depthSmooth,motionSmooth,intensitySmooth}};
+        }
+        phase+=phaseStep;
         if(phase>=2*pi)phase-=2*pi;
         const float safeL=clamp(l,-8.f,8.f),safeR=clamp(r,-8.f,8.f);
         memory[0][head]=std::abs(safeL)>1.e-20f?safeL:0.f;

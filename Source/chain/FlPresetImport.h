@@ -34,16 +34,23 @@ inline int i32(const Bytes& b,std::size_t i) noexcept {
     const auto x=u32(b,i);return static_cast<int>(static_cast<std::int64_t>(x)-(x>=0x80000000u?4294967296LL:0LL));
 }
 inline std::string nameAt(const Bytes& b,std::size_t pos,std::size_t n) {
-    // Existing FL named-record fixtures use UTF16LE. ASCII plugin identities
-    // are sufficient for our whitelist; other names are displayed as unknown.
-    if(n==0||n>1024||n%2!=0)return "(unsupported plugin name)";
+    // FloopHole's standalone native FST writer uses a NUL-terminated ASCII
+    // name in event 201 (upstream 6f368fa). FL's recovered mixer fixtures use
+    // UTF-16LE. The encodings are distinguished by their byte structure,
+    // never by a guessed plugin identity or payload size.
+    constexpr const char* unsupported="(unsupported plugin name)";
+    if(n==0||n>1024||pos>b.size()||n>b.size()-pos)return unsupported;
+    const auto printable=[](unsigned c){return c>=32&&c<=126;};
+    if(n>1 && b[pos+n-1]==0 && std::all_of(b.begin()+static_cast<std::ptrdiff_t>(pos),b.begin()+static_cast<std::ptrdiff_t>(pos+n-1),printable))
+        return std::string(b.begin()+static_cast<std::ptrdiff_t>(pos),b.begin()+static_cast<std::ptrdiff_t>(pos+n-1));
+    if(n%2!=0)return unsupported;
     std::string name;bool ended=false;
     for(std::size_t k=0;k<n;k+=2){const unsigned lo=b[pos+k],hi=b[pos+k+1];
         if(lo==0&&hi==0){ended=true;continue;}
-        if(ended||hi!=0||lo<32||lo>126)return "(unsupported plugin name)";
+        if(ended||hi!=0||!printable(lo))return unsupported;
         name+=static_cast<char>(lo);
     }
-    return name.empty()?"(unsupported plugin name)":name;
+    return name.empty()?unsupported:name;
 }
 inline Inventory inspect(const Bytes& b) {
     Inventory out;
@@ -113,42 +120,53 @@ inline Inventory inspect(const Bytes& b) {
     if(out.records.empty()&&!out.stereoSeparation)out.error="No supported effect-state or mixer stereo records.";
     return out;
 }
-// Read-only wrapper identity. A version-12 FL wrapper has length-bounded
-// identity/name/path/vendor records. Never execute or use the saved path to
-// locate a binary. Multiple plausible headers are rejected as ambiguous.
-struct WrapperInfo {std::string name,vendor,format;Bytes identity;std::size_t stateOffset=0,stateSize=0;};
+// Version-12 FL wrapper is a sequence of 32-bit tags followed by 64-bit
+// little-endian lengths, beginning after the four-byte marker. Walk the
+// exact framing rather than searching byte patterns inside vendor data.
+// Record 0x35 in the recovered FSTs is opaque. Standard component/controller
+// records 3/4, if present, are independent spans, not a JUCE state blob.
+struct StateSpan {std::size_t offset=0,size=0;bool present=false;};
+struct WrapperInfo {
+    std::string name,vendor,format;Bytes identity;
+    std::size_t stateOffset=0,stateSize=0;
+    StateSpan component,controller;
+};
 inline std::optional<WrapperInfo> wrapperInfo(const Record& rec){
     const auto& b=rec.payload;
-    if(rec.name!="Fruity Wrapper"||b.size()<192||u32(b,0)!=12)return {};
-    std::optional<WrapperInfo> result;
-    const auto field=[&](std::size_t& at,unsigned tag,std::size_t max)->std::optional<Bytes>{
-        if(at>b.size()||b.size()-at<12||u32(b,at)!=tag||u32(b,at+8)!=0)return {};
-        const auto n=u32(b,at+4);at+=12;
-        if(n==0||n>max||n>b.size()-at)return {};
-        Bytes data(b.begin()+static_cast<std::ptrdiff_t>(at),b.begin()+static_cast<std::ptrdiff_t>(at+n));at+=n;return data;
-    };
-    const auto str=[](const Bytes& v)->std::string{
-        if(!std::all_of(v.begin(),v.end(),[](auto x){return x>=32&&x<=126;}))return {};
-        return std::string(v.begin(),v.end());
-    };
-    for(std::size_t pos=12;pos+12<=std::min<std::size_t>(512,b.size());++pos){
-        const auto tag=u32(b,pos);if(tag!=0x33&&tag!=0x34)continue;
-        auto at=pos;auto id=field(at,tag,16);
-        if(!id||id->size()!=(tag==0x33?4u:16u))continue;
-        if(tag==0x33){const auto extra=field(at,0x39,4);if(!extra||extra->size()!=4)continue;}
-        auto name=field(at,0x36,256),path=field(at,0x37,4096),vendor=field(at,0x38,256);
-        if(!name||!path||!vendor||str(*name).empty()||str(*vendor).empty())continue;
-        const auto pathname=str(*path),suffix=tag==0x33?std::string(".dll"):std::string(".vst3");
-        if(pathname.size()<suffix.size()||pathname.compare(pathname.size()-suffix.size(),suffix.size(),suffix)!=0)continue;
-        if(result)return {};
-        result=WrapperInfo{str(*name),str(*vendor),tag==0x33?"VST2":"VST3",std::move(*id)};
-        // Recognize an exact terminal state envelope without copying its bytes,
-        // interpreting vendor data, loading a path or invoking a plug-in.
-        if(b.size()-at>=12&&u32(b,at)==0x35&&u32(b,at+8)==0){
-            const auto size=u32(b,at+4);
-            if(size>0&&size==b.size()-at-12){result->stateOffset=at+12;result->stateSize=size;}
+    if(rec.name!="Fruity Wrapper"||b.size()<4||b.size()>maxFileBytes||u32(b,0)!=12)return {};
+    std::array<StateSpan,64> fields{};
+    std::size_t cursor=4;
+    unsigned count=0;
+    while(cursor<b.size()){
+        if(++count>256||b.size()-cursor<12)return {};
+        const unsigned tag=u32(b,cursor);
+        const auto length=std::uint64_t(u32(b,cursor+4))|(std::uint64_t(u32(b,cursor+8))<<32);
+        cursor+=12;
+        if(length>b.size()-cursor)return {};
+        if(tag==3||tag==4||tag==0x33||tag==0x34||tag==0x35||tag==0x36||tag==0x37||tag==0x38||tag==0x39){
+            if(fields[tag].present)return {}; // ambiguous critical record
+            fields[tag]={cursor,static_cast<std::size_t>(length),true};
         }
+        cursor+=static_cast<std::size_t>(length);
     }
+    const bool vst2=fields[0x33].present,vst3=fields[0x34].present;
+    if(vst2==vst3)return {};
+    const auto id=fields[vst2?0x33:0x34];
+    if(id.size!=(vst2?4u:16u)||(vst2&&(!fields[0x39].present||fields[0x39].size!=4)))return {};
+    const auto str=[&](unsigned tag,std::size_t max)->std::string{
+        const auto field=fields[tag];
+        if(!field.present||field.size==0||field.size>max)return {};
+        const auto first=b.begin()+static_cast<std::ptrdiff_t>(field.offset),last=first+static_cast<std::ptrdiff_t>(field.size);
+        if(!std::all_of(first,last,[](auto x){return x>=32&&x<=126;}))return {};
+        return std::string(first,last);
+    };
+    const auto name=str(0x36,256),vendor=str(0x38,256),path=str(0x37,4096);
+    const std::string suffix=vst2?".dll":".vst3";
+    if(name.empty()||vendor.empty()||path.size()<suffix.size()||path.compare(path.size()-suffix.size(),suffix.size(),suffix)!=0)return {};
+    WrapperInfo result{name,vendor,vst2?"VST2":"VST3",Bytes(b.begin()+static_cast<std::ptrdiff_t>(id.offset),b.begin()+static_cast<std::ptrdiff_t>(id.offset+id.size)),0,0,{},{}};
+    const auto opaque=fields[0x35];
+    if(opaque.present&&opaque.size){result.stateOffset=opaque.offset;result.stateSize=opaque.size;}
+    if(vst3){result.component=fields[3];result.controller=fields[4];}
     return result;
 }
 inline std::string recordDisplayName(const Record& record){
@@ -178,9 +196,11 @@ inline std::string unmappedState(const Record& r){
     }
     if(r.name=="Fruity Reeverb 2"&&b.size()==66&&i32(b,0)==10001)return "Recognized Reeverb 2 layout; parameter mapping unverified.";
     if(r.name=="Fruity Wrapper"){
-        if(const auto w=wrapperInfo(r))return w->stateSize?
+        if(const auto w=wrapperInfo(r)){
+            if(w->format=="VST3"&&w->component.present)return "Direct VST3 component/controller records located; host identity and restore not yet verified.";
+            return w->stateSize?
             "Wrapper identity and bounded opaque state envelope validated ("+std::to_string(w->stateSize)+" bytes); vendor state conversion not verified.":
-            "Wrapper identity validated; state envelope unsupported.";
+            "Wrapper identity validated; state envelope unsupported.";}
         return "Unsupported wrapper identity layout.";
     }
     return "This FL effect or third-party wrapper is not supported yet.";
