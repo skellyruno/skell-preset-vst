@@ -1732,7 +1732,7 @@ static int rackTransitionHash() {
     return 0;
 }
 
-static int rackPerformance(bool profile,double duration=2.,bool diagnostics=false) {
+static int rackPerformance(bool profile,double duration=2.,bool diagnostics=false,bool highRate=false) {
     using P=SkellPresetAudioProcessor;
 #if defined(__linux__)
     const auto threadSeconds=[](){timespec ts{};return clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0?double(ts.tv_sec)+1.e-9*double(ts.tv_nsec):-1.;};
@@ -1818,10 +1818,13 @@ static int rackPerformance(bool profile,double duration=2.,bool diagnostics=fals
         return peak>0.;
     };
     if(profile){
-        if(!run(96000.,1,-2,1.))return 1;
-        for(int n=0;n<P::slotCount;++n)if(!run(96000.,1,n,1.))return 1;
-        return run(96000.,1,-1,1.)?0:1;
+        const double rate=highRate?192000.:96000.;
+        if(!run(rate,1,-2,1.))return 1;
+        for(int n=0;n<P::slotCount;++n)if(!run(rate,1,n,1.))return 1;
+        return run(rate,1,-1,1.)?0:1;
     }
+    if(highRate)return run(96000.,10,-1,duration)&&run(96000.,20,-1,duration)&&
+        run(192000.,5,-1,duration)&&run(192000.,10,-1,duration)?0:1;
     return run(48000.,20,-1,duration)&&run(96000.,10,-1,duration)&&run(96000.,20,-1,duration)?0:1;
 }
 
@@ -3333,6 +3336,8 @@ int main(int argc,char** argv) {
     if(argc==2 && juce::String(argv[1])=="--percent-smoke")return percentDisplaySmoke();
     if(argc==2 && juce::String(argv[1])=="--stress")return stress();
     if(argc==2 && juce::String(argv[1])=="--rack-profile")return rackPerformance(true);
+    if(argc==2 && juce::String(argv[1])=="--rack-profile-high-rate")return rackPerformance(true,2.,false,true);
+    if(argc==2 && juce::String(argv[1])=="--rack-sustained-high-rate")return rackPerformance(false,2.,false,true);
     if(argc==2 && juce::String(argv[1])=="--plain-rack-parity")return plainRackParity();
     if(argc==2 && juce::String(argv[1])=="--rack-sustained")return rackPerformance(false);
     if(argc==2 && juce::String(argv[1])=="--rack-sustained-long")return rackPerformance(false,10.);
