@@ -80,11 +80,23 @@ int main(int argc,char** argv){
     for(std::size_t n=metadataSize+1;n<wrapper.size();++n)assert(!wrapperInfo({"Fruity Wrapper",Bytes(wrapper.begin(),wrapper.begin()+static_cast<std::ptrdiff_t>(n))}));
     auto invalidWrapper=wrapper;put(invalidWrapper,metadataSize+4,0xffffffffu);assert(!wrapperInfo({"Fruity Wrapper",invalidWrapper}));
     invalidWrapper=wrapper;invalidWrapper.push_back(0);assert(!wrapperInfo({"Fruity Wrapper",invalidWrapper}));
-    // Direct component/controller spans are distinct from an opaque 0x35 envelope.
+    // Never interpret FL parameter metadata as a controller stream.
     field(3,Bytes{0xab,0xcd});field(4,Bytes{0xef});
-    wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&wi->component.present&&wi->component.size==2&&wi->controller.present&&wi->controller.size==1);
-    assert(wrapper[wi->component.offset]==0xab&&wrapper[wi->controller.offset]==0xef);
-    field(3,Bytes{1});assert(!wrapperInfo({"Fruity Wrapper",wrapper})); // duplicate state
+    wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&!wi->vendorData.present);
+    field(3,Bytes{1});assert(!wrapperInfo({"Fruity Wrapper",wrapper}));
+    Bytes nested(4);put(nested,0,1);
+    auto inner=[&](unsigned tag,const Bytes& v){auto at=nested.size();nested.resize(at+12);put(nested,at,tag);put(nested,at+4,static_cast<unsigned>(v.size()));nested.insert(nested.end(),v.begin(),v.end());};
+    inner(1,Bytes(64));inner(3,Bytes{0xab,0xcd});inner(2,Bytes{});inner(4,Bytes{2,0,0,0,9,0,0,0,10,0,0,0});
+    wrapper.resize(metadataSize);field(0x35,nested);
+    wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&wi->vendorData.present&&wi->vendorData.size==2&&wi->parameterIds.size==12);
+    assert(u32(wrapper,wi->parameterIds.offset)==2);
+    for(std::size_t n=0;n<nested.size();++n){
+        wrapper.resize(metadataSize);field(0x35,Bytes(nested.begin(),nested.begin()+static_cast<std::ptrdiff_t>(n)));
+        const auto truncated=wrapperInfo({"Fruity Wrapper",wrapper});assert(truncated&&!truncated->vendorData.present);
+    }
+    auto badNested=nested;put(badNested,badNested.size()-12,0xffffffffu);wrapper.resize(metadataSize);field(0x35,badNested);
+    wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&!wi->vendorData.present);
+    inner(3,Bytes{1});wrapper.resize(metadataSize);field(0x35,nested);wi=wrapperInfo({"Fruity Wrapper",wrapper});assert(wi&&!wi->vendorData.present);
     // FloopHole upstream writes event 201 as ASCII + NUL, not UTF-16LE.
     for(const auto wanted:{Effect::eq2,Effect::chorus,Effect::flangus}){
         Bytes ascii;auto text=chars(label(wanted));text.push_back(0);event(ascii,201,text);
@@ -100,6 +112,12 @@ int main(int argc,char** argv){
         std::printf("%s: mixer=%d records=%zu %s\n",argv[a],int(doc.mixer),doc.records.size(),doc.error.c_str());
         const auto mapped=planRack(doc);if(!mapped.entries.empty())std::printf("  Mapped rack: %zu imported / %zu omitted\n",mapped.entries.size(),mapped.omitted.size());
         for(const auto& rec:doc.records){auto result=translate(rec);std::printf("  %s [%zu] %s\n",rec.name.empty()?"unnamed":recordDisplayName(rec).c_str(),rec.payload.size(),result.error.empty()?"SUPPORTED":result.error.c_str());
+            if(const auto w=wrapperInfo(rec);w&&w->vendorData.present){
+                assert(w->vendorData.offset+w->vendorData.size<=rec.payload.size());
+                assert(w->parameterIds.offset+w->parameterIds.size<=rec.payload.size());
+                const auto count=u32(rec.payload,w->parameterIds.offset);
+                assert(std::uint64_t(count)*4+4==w->parameterIds.size);
+                std::printf("    VST3 opaque vendor envelope=%zu bytes, FL parameter IDs=%u; restore blocked\n",w->vendorData.size,count);}
             if(rec.name.empty()&&!doc.mixer){auto explicitFl=translate(rec,Effect::flangus);if(explicitFl.error.empty())std::puts("    Explicit Flangus controls validated");if(translate(rec,Effect::chorus).error.empty())std::puts("    Explicit Chorus controls validated");}}
     }
     std::puts("PASS FL FST bounds, mapping, explicit unnamed identity, wrong-effect rejection, mixer inventory, raw Flangus parity.");

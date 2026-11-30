@@ -126,10 +126,31 @@ inline Inventory inspect(const Bytes& b) {
 // Record 0x35 in the recovered FSTs is opaque. Standard component/controller
 // records 3/4, if present, are independent spans, not a JUCE state blob.
 struct StateSpan {std::size_t offset=0,size=0;bool present=false;};
+// The recovered Windows VST3 wrapper tag 0x35 is a version-1 nested
+// container. Tag 4 is an FL parameter-ID table (count followed by u32 IDs),
+// NOT a VST3 controller stream. Tag 3 is opaque vendor/wrapper data.
+// Do not construct VST3 presets from these spans until each encoding is proven.
+struct NestedWrapperState {StateSpan vendorData,parameterIds;};
+inline std::optional<NestedWrapperState> nestedVst3State(const Bytes& bytes,StateSpan envelope) noexcept {
+    if(!envelope.present||envelope.offset>bytes.size()||envelope.size>bytes.size()-envelope.offset||envelope.size<4||u32(bytes,envelope.offset)!=1)return {};
+    std::size_t pos=envelope.offset+4;const auto end=envelope.offset+envelope.size;
+    std::array<StateSpan,5> fields{};
+    while(pos<end){
+        if(end-pos<12)return {};
+        const auto tag=u32(bytes,pos);const auto size=std::uint64_t(u32(bytes,pos+4))|(std::uint64_t(u32(bytes,pos+8))<<32);
+        pos+=12;
+        if(tag<1||tag>4||fields[tag].present||size>end-pos)return {};
+        fields[tag]={pos,static_cast<std::size_t>(size),true};pos+=static_cast<std::size_t>(size);
+    }
+    if(!fields[1].present||fields[1].size!=64||(fields[2].present&&fields[2].size!=0)||!fields[3].present||fields[3].size==0||!fields[4].present||fields[4].size<4)return {};
+    const auto ids=fields[4];
+    if(std::uint64_t(u32(bytes,ids.offset))*4+4!=ids.size)return {};
+    return NestedWrapperState{fields[3],ids};
+}
 struct WrapperInfo {
     std::string name,vendor,format;Bytes identity;
     std::size_t stateOffset=0,stateSize=0;
-    StateSpan component,controller;
+    StateSpan vendorData,parameterIds;
 };
 inline std::optional<WrapperInfo> wrapperInfo(const Record& rec){
     const auto& b=rec.payload;
@@ -166,7 +187,11 @@ inline std::optional<WrapperInfo> wrapperInfo(const Record& rec){
     WrapperInfo result{name,vendor,vst2?"VST2":"VST3",Bytes(b.begin()+static_cast<std::ptrdiff_t>(id.offset),b.begin()+static_cast<std::ptrdiff_t>(id.offset+id.size)),0,0,{},{}};
     const auto opaque=fields[0x35];
     if(opaque.present&&opaque.size){result.stateOffset=opaque.offset;result.stateSize=opaque.size;}
-    if(vst3){result.component=fields[3];result.controller=fields[4];}
+    if(vst3&&!fields[3].present&&!fields[4].present&&opaque.present){
+        if(const auto nested=nestedVst3State(b,opaque)){
+            result.vendorData=nested->vendorData;result.parameterIds=nested->parameterIds;
+        }
+    }
     return result;
 }
 inline std::string recordDisplayName(const Record& record){
@@ -197,7 +222,7 @@ inline std::string unmappedState(const Record& r){
     if(r.name=="Fruity Reeverb 2"&&b.size()==66&&i32(b,0)==10001)return "Recognized Reeverb 2 layout; parameter mapping unverified.";
     if(r.name=="Fruity Wrapper"){
         if(const auto w=wrapperInfo(r)){
-            if(w->format=="VST3"&&w->component.present)return "Direct VST3 component/controller records located; host identity and restore not yet verified.";
+            if(w->vendorData.present)return "FL VST3 vendor envelope and "+std::to_string(u32(r.payload,w->parameterIds.offset))+" parameter IDs validated; native state restoration not verified.";
             return w->stateSize?
             "Wrapper identity and bounded opaque state envelope validated ("+std::to_string(w->stateSize)+" bytes); vendor state conversion not verified.":
             "Wrapper identity validated; state envelope unsupported.";}
