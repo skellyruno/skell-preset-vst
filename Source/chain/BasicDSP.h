@@ -122,6 +122,11 @@ struct Compressor {
     }
     double timingRate=0.,attackPole=0.,releasePole=0.;
     float timingAttack=0.f,timingRelease=0.f;
+    // Cache only the exact rounded makeup gain, and a conservative lower
+    // boundary of the static threshold. Keep the original log/pow path
+    // whenever compression might be active or the threshold is still rising.
+    float cachedMakeupDb=std::numeric_limits<float>::quiet_NaN(),cachedMakeupGain=1.f;
+    float cachedThreshold=std::numeric_limits<float>::quiet_NaN(),quietBoundary=0.f;
     void reset() noexcept {envelope=0;}
     void set(float thr,float r,float attack,float release,float makeup) noexcept {
         threshold=clamp(thr,-60,0); ratio=clamp(r,1,20);attackMs=clamp(attack,.2f,200);releaseMs=clamp(release,5,2000);makeupDb=clamp(makeup,-24,24);
@@ -139,10 +144,28 @@ struct Compressor {
         const auto a=val>envelope?attackPole:releasePole;
         envelope=a*envelope+(1-a)*val;
         if(envelope<1.e-20)envelope=0.; // no persistent denormal detector state
-        const auto lvl=gainToDb(static_cast<float>(envelope));
+        if(cachedThreshold!=threshold){
+            cachedThreshold=threshold;
+            quietBoundary=.5f*dbToGain(threshold);
+        }
+        const float level=static_cast<float>(envelope);
+        // 6 dB below the target with at most 0.5 dB threshold drift is
+        // necessarily below the rounded log threshold. No approximation
+        // of gain reduction is made in or near the compression region.
+        if((std::isfinite(threshold) && threshold>=-60.f && threshold<=0.f &&
+            smoothedThreshold>=static_cast<double>(threshold)-.5 && level<=quietBoundary) ||
+           smoothedRatio==1.){
+            lastReductionDb=0.f;
+            const float makeup=(float)smoothedMakeup;
+            if(cachedMakeupDb!=makeup){cachedMakeupDb=makeup;cachedMakeupGain=dbToGain(makeup);}
+            return cachedMakeupGain;
+        }
+        const auto lvl=gainToDb(level);
         const auto gr=lvl>smoothedThreshold?(lvl-smoothedThreshold)*(1.-1./smoothedRatio):0.;
         lastReductionDb=(float)gr;
-        return dbToGain((float)(smoothedMakeup-gr));
+        const float gainDb=(float)(smoothedMakeup-gr);
+        if(cachedMakeupDb!=gainDb){cachedMakeupDb=gainDb;cachedMakeupGain=dbToGain(gainDb);}
+        return cachedMakeupGain;
     }
 };
 
@@ -358,6 +381,11 @@ struct StereoSampleDelay {
         head=0;
     }
     void reset() noexcept {for(auto& line:channel)std::fill(line.begin(),line.end(),0.f);head=0;}
+    // Caller must prove the entire history is still zero. Advancing the
+    // cursor preserves phase for later routing activation/latency changes.
+    void advanceKnownZero(int frames) noexcept {
+        if(!channel[0].empty() && frames>0)head=(head+static_cast<size_t>(frames))%channel[0].size();
+    }
     std::array<float,2> process(float l,float r,int delay) noexcept {
         if(channel[0].empty())return {l,r};
         const auto capacity=channel[0].size();

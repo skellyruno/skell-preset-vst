@@ -56,6 +56,21 @@ static bool verifySharedPdc() {
 
 int main() {
     if(!verifySharedPdc()){std::cerr<<"FAIL shared PDC parity\n";return 1;}
+    // Skip untouched zero history, then enable a real parallel return at
+    // arbitrary ring phase. The next latency change must remain exact.
+    for(int capacity:{1,64,511,960,16384}){
+        StereoSampleDelay skipped,reference;skipped.prepare(capacity);reference.prepare(capacity);
+        for(int frames:{0,1,64,257,2048,32769}){
+            skipped.advanceKnownZero(frames);
+            for(int n=0;n<frames;++n)reference.process(0.f,0.f,n%std::max(1,capacity));
+            if(skipped.head!=reference.head || skipped.channel!=reference.channel)return 2;
+        }
+        for(int n=0;n<60000;++n){
+            const float l=n%313==0?.3f:0.f,r=n%173==0?-.5f:0.f;
+            const int delay=n%std::max(1,capacity);
+            if(skipped.process(l,r,delay)!=reference.process(l,r,delay))return 3;
+        }
+    }
     StereoSampleDelay dry, bypass;
     dry.prepare(384);bypass.prepare(384);
     const int types[]{1,3,2,3,0,0,0,0,0,0};

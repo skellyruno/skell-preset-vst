@@ -35,5 +35,16 @@ int main(){
         float l=.3f,r=0.f;stage.process(l,r);if(l!=.3f||r!=0.f)return 10;
         stage.prepare(sr,true,0.,0.,0.,0.);l=.4f;r=-.2f;stage.process(l,r);if(l!=.4f||r!=-.2f)return 11;
     }
+    for(double sr:{32000.,44100.,48000.,96000.,192000.}){
+        MicTubeStage original,optimized;
+        original.prepare(sr,false,0.,0.,0.,0.);optimized.prepare(sr,false,0.,0.,0.,0.);
+        for(int n=0;n<60000;++n){
+            if(n%5000==0){const bool on=(n/5000)%3==1;const double drive=(n%13000)*.00005;
+                original.set(on,2.,drive,3.,-1.);optimized.set(on,2.,drive,3.,-1.);}
+            float l=(float)(.4*std::sin(n*.071)),r=(float)(.3*std::cos(n*.09)),aL=l,aR=r;
+            original.process(l,r);if(!optimized.settledOff())optimized.process(aL,aR);
+            if(l!=aL || r!=aR)return 12;
+        }
+    }
     std::puts("PASS: four-rate finite processing, exact neutral bypass, independent stereo, reset, 20 ms parameter smoothing and off transition");
 }

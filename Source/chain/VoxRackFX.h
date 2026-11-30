@@ -79,6 +79,60 @@ struct VoxRackRoom {
         float sum=0.f;for(auto& c:bank)sum+=c.tickPrepared(input,damping,feedback);return sum;
 #endif
     }
+    // Store each independent comb in one contiguous allocation, with packed
+    // filter states and read/write cursors. All tap lengths, per-lane state
+    // recurrences and sequential output summation are identical to Comb.
+    struct PackedCombBank {
+        std::vector<float> history;
+        std::array<int,8> starts{},ends{},cursors{};
+        std::array<float,8> filters{};
+        void prepare(const std::array<int,8>& lengths) {
+            int count=0;
+            for(size_t k=0;k<8;++k){starts[k]=count;count+=std::max(16,lengths[k]);ends[k]=count;}
+            prepareZeroed(history,static_cast<size_t>(count));
+            cursors=starts;filters.fill(0.f);
+        }
+        void reset() noexcept {std::fill(history.begin(),history.end(),0.f);cursors=starts;filters.fill(0.f);}
+        float tick(float input,float damping,float feedback) noexcept {
+            float sum=0.f;
+#if defined(SKELL_ROOM_SSE2)
+            const __m128 d=_mm_set1_ps(damping),inv=_mm_set1_ps(1.f-damping);
+            const __m128 f=_mm_set1_ps(feedback),x=_mm_set1_ps(input);
+            const __m128 hi=_mm_set1_ps(8.f),lo=_mm_set1_ps(-8.f);
+            const __m128 sign=_mm_set1_ps(-0.f),tiny=_mm_set1_ps(1.e-20f);
+            const __m128i one=_mm_set1_epi32(1);
+            auto* data=history.data();
+            for(size_t k=0;k<8;k+=4){
+                const int a=cursors[k],b=cursors[k+1],c=cursors[k+2],e=cursors[k+3];
+                const float oa=data[a],ob=data[b],oc=data[c],oe=data[e];
+                const __m128 out=_mm_setr_ps(oa,ob,oc,oe);
+                const __m128 prior=_mm_loadu_ps(filters.data()+k);
+                __m128 next=_mm_add_ps(_mm_mul_ps(out,inv),_mm_mul_ps(prior,d));
+                next=_mm_andnot_ps(_mm_cmplt_ps(_mm_andnot_ps(sign,next),tiny),next);
+                _mm_storeu_ps(filters.data()+k,next);
+                const __m128 wr=_mm_max_ps(lo,_mm_min_ps(hi,_mm_add_ps(x,_mm_mul_ps(next,f))));
+                alignas(16) float value[4];_mm_store_ps(value,wr);
+                data[a]=value[0];data[b]=value[1];data[c]=value[2];data[e]=value[3];
+                const __m128i advanced=_mm_add_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(cursors.data()+k)),one);
+                const __m128i wrap=_mm_cmpeq_epi32(advanced,_mm_loadu_si128(reinterpret_cast<const __m128i*>(ends.data()+k)));
+                const __m128i selected=_mm_or_si128(_mm_and_si128(wrap,_mm_loadu_si128(reinterpret_cast<const __m128i*>(starts.data()+k))),_mm_andnot_si128(wrap,advanced));
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(cursors.data()+k),selected);
+                sum+=oa;sum+=ob;sum+=oc;sum+=oe;
+            }
+#else
+            for(size_t k=0;k<8;++k){
+                auto& tap=history[static_cast<size_t>(cursors[k])];
+                const float out=tap;
+                auto& state=filters[k];state=out*(1.f-damping)+state*damping;
+                if(std::abs(state)<1.e-20f)state=0.f;
+                tap=std::max(-8.f,std::min(8.f,input+state*feedback));
+                if(++cursors[k]==ends[k])cursors[k]=starts[k];
+                sum+=out;
+            }
+#endif
+            return sum;
+        }
+    };
     struct Allpass {
         std::vector<float> data;
         size_t pos=0;
@@ -101,7 +155,7 @@ struct VoxRackRoom {
     static constexpr std::array<int,8> combLengths{
         1116,1188,1277,1356,1422,1491,1557,1617};
     static constexpr std::array<int,4> allpassLengths{556,441,341,225};
-    std::array<std::array<Comb,8>,2> combs;
+    std::array<PackedCombBank,2> combs;
     std::array<std::array<Allpass,4>,2> allpasses;
     std::array<std::vector<float>,2> predelay;
     std::array<float,2> highpass{};
@@ -116,9 +170,9 @@ struct VoxRackRoom {
         sr=std::clamp(std::isfinite(sampleRate)?sampleRate:48000.,8000.,192000.);
         const float multiplier=(float)(sr/44100.);
         for(int ch=0;ch<2;++ch) {
-            for(int i=0;i<8;++i)combs[(size_t)ch][(size_t)i].prepare(
-                std::max(16,(int)std::round(combLengths[(size_t)i]*multiplier)
-                +(ch==1?23:0)));
+            std::array<int,8> lengths{};
+            for(int i=0;i<8;++i)lengths[(size_t)i]=std::max(16,(int)std::round(combLengths[(size_t)i]*multiplier)+(ch==1?23:0));
+            combs[(size_t)ch].prepare(lengths);
             for(int i=0;i<4;++i)allpasses[(size_t)ch][(size_t)i].prepare(
                 std::max(8,(int)std::round(allpassLengths[(size_t)i]*multiplier)
                 +(ch==1?23:0)));
@@ -134,7 +188,7 @@ struct VoxRackRoom {
     }
     void reset() noexcept {
         for(int ch=0;ch<2;++ch) {
-            for(auto& c:combs[(size_t)ch])c.reset();
+            combs[(size_t)ch].reset();
             for(auto& a:allpasses[(size_t)ch])a.reset();
             std::fill(predelay[(size_t)ch].begin(),predelay[(size_t)ch].end(),0.f);
         }
@@ -177,7 +231,7 @@ struct VoxRackRoom {
             auto& pre=predelay[(size_t)ch];
             pre[head]=input[ch]-highpass[(size_t)ch];
             const float after=(pre[tapOld]*(1.f-alpha)+pre[tapNow]*alpha)*.015f;
-            float y=combBank(combs[(size_t)ch],after,damping,feedback);
+            float y=combs[(size_t)ch].tick(after,damping,feedback);
             for(auto& diffusionStage:allpasses[(size_t)ch])
                 y=diffusionStage.tickPrepared(y);
             output[ch]=clamp(y*3.f,-8.f,8.f);

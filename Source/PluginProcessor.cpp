@@ -10,6 +10,7 @@
 #include <cmath>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <unordered_set>
 
 using namespace skellpreset;
@@ -566,7 +567,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     limiterLookahead.store(lookahead,std::memory_order_release);
     const int pdcCapacity=slotCount*(lookahead+skellpreset::dsp::SpectralPitchFormant::latencySamples)+skellpreset::host::HostedVST3::maxTotalLatency;
     dryPdc.prepare(pdcCapacity);
-    parallelPdc.prepare(pdcCapacity);
+    parallelPdc.prepare(pdcCapacity);parallelHistoryUsed=false;
     preMicHistory.prepare(pdcCapacity,hostChunkCapacity);
     postMicHistory.prepare(pdcCapacity,hostChunkCapacity);
     externalKeyHistory.prepare(pdcCapacity,hostChunkCapacity);
@@ -1016,6 +1017,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     const int chainCount=activeSlotCount();
     const auto packed=packedOrder.load(std::memory_order_acquire);
     const std::uint32_t activeMask=skellpreset::realtime::activeSlotMask(packed,chainCount,slotCount);
+    bool hasParallelReturn=false;
     // Native algorithms share one preallocated engine per physical slot;
     // no allocation, file access or locks in this path.
     for(int s=0;s<slotCount;++s) {
@@ -1050,6 +1052,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         c.duckSource=juce::jlimit(0,2,(int)raw.duckSource->load());
         c.duckExternal=raw.duckExternal->load()>.5f;
         c.parallelReturn=supportsParallelReturn(c.type) && raw.parallelReturn->load()>.5f;
+        hasParallelReturn=hasParallelReturn||c.parallelReturn;
         c.duckDepth=raw.duckDepth->load();
         c.duckThreshold=raw.duckThreshold->load();
         c.duckRelease=raw.duckRelease->load();
@@ -1233,6 +1236,11 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         slotWetSmooth[(size_t)s].setTargetValue(juce::jlimit(0.f,1.f,c.wet*fx)
             *(c.on?1.f:0.f));
     }
+    parallelHistoryUsed=parallelHistoryUsed||hasParallelReturn;
+    // Settled-off microphone stages do not tick any ramp or filter state.
+    // Check once per callback, and dispatch once per chunk, not per sample.
+    const bool microphoneIdle=!micFrontWet.isSmoothing() && micFrontWet.getTargetValue()<=1.e-6f &&
+        !micGateWet.isSmoothing() && micGateWet.getTargetValue()<=1.e-6f && micTube.settledOff();
     std::array<int,slotCount> sequence{};
     for(int i=0;i<slotCount;++i)
         sequence[(size_t)i]=(int)((packed>>(4*i)) & 0x0fU);
@@ -1264,45 +1272,50 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         rackWork.setSize(2,frames,false,false,true);
         sidechainWork.setSize(2,frames,false,false,true);
         rawDetectorWork.setSize(2,frames,false,false,true);
-        parallelWork.setSize(2,frames,false,false,true);parallelWork.clear();
+        if(parallelHistoryUsed){parallelWork.setSize(2,frames,false,false,true);parallelWork.clear();}
         dryWork.setSize(2,frames,false,false,true);
         auto* inL=buffer.getWritePointer(0)+offset;
         auto* inR=channels==2?buffer.getWritePointer(1)+offset:nullptr;
-        for(int n=0;n<frames;++n) {
-            const float l=std::isfinite(inL[n])?inL[n]:0.f;
-            const float r=inR&&!monoSource?(std::isfinite(inR[n])?inR[n]:0.f):l;
-            const float inputGain=inputSmooth.getNextValue();
-            const float preL=l*inputGain,preR=r*inputGain;
-            rawDetectorWork.setSample(0,n,preL);rawDetectorWork.setSample(1,n,preR);
-            inPeak=std::max(inPeak,std::max(std::abs(preL),std::abs(preR)));
-            const float gateWet=micGateWet.getNextValue();
-            float frontL=preL,frontR=preR;
-            // Stereo-linked microphone gate runs before mic coloration.
-            // OFF is bit-identical to the former path, with no added PDC.
-            if(gateWet>1.e-6f) {
-                const float gateGain=micInputGate.processGain(
-                    std::max(std::abs(preL),std::abs(preR)));
-                const float applied=1.f+gateWet*micGateDepth*(gateGain-1.f);
-                frontL*=applied;frontR*=applied;
+        const auto runFrontEnd=[&](auto useMic){
+            for(int n=0;n<frames;++n) {
+                const float l=std::isfinite(inL[n])?inL[n]:0.f;
+                const float r=inR&&!monoSource?(std::isfinite(inR[n])?inR[n]:0.f):l;
+                const float inputGain=inputSmooth.getNextValue();
+                const float preL=l*inputGain,preR=r*inputGain;
+                rawDetectorWork.setSample(0,n,preL);rawDetectorWork.setSample(1,n,preR);
+                inPeak=std::max(inPeak,std::max(std::abs(preL),std::abs(preR)));
+                float frontL=preL,frontR=preR;
+                if constexpr(decltype(useMic)::value){
+                    const float gateWet=micGateWet.getNextValue();
+                    // Stereo-linked microphone gate runs before mic coloration.
+                    // OFF is bit-identical to the former path, with no added PDC.
+                    if(gateWet>1.e-6f) {
+                        const float gateGain=micInputGate.processGain(
+                            std::max(std::abs(preL),std::abs(preR)));
+                        const float applied=1.f+gateWet*micGateDepth*(gateGain-1.f);
+                        frontL*=applied;frontR*=applied;
+                    }
+                    const float micWet=micFrontWet.getNextValue();
+                    if(micWet>1.e-6f) {
+                        const auto colored=micFrontEnd.process(frontL,frontR);
+                        frontL+=(colored[0]-frontL)*micWet;
+                        frontR+=(colored[1]-frontR)*micWet;
+                    }
+                    // Gate -> Mic Mod -> Mic Preamp -> post-MIC detector / rack.
+                    micTube.process(frontL,frontR);
+                }
+                // Real pre-rack input spectrum; no fabricated energy curves.
+                // Global Mix and power bypass share the same latency-aligned
+                // original input; both formerly used identical independent delay
+                // lines, fed the same samples and delay on every callback.
+                const auto dry=dryPdc.process(l,r,blockLatency);
+                rackWork.setSample(0,n,frontL);rackWork.setSample(1,n,frontR);
+                sidechainWork.setSample(0,n,frontL);
+                sidechainWork.setSample(1,n,frontR);
+                dryWork.setSample(0,n,dry[0]);dryWork.setSample(1,n,dry[1]);
             }
-            const float micWet=micFrontWet.getNextValue();
-            if(micWet>1.e-6f) {
-                const auto colored=micFrontEnd.process(frontL,frontR);
-                frontL+=(colored[0]-frontL)*micWet;
-                frontR+=(colored[1]-frontR)*micWet;
-            }
-            // Gate -> Mic Mod -> Mic Preamp -> post-MIC detector / rack.
-            micTube.process(frontL,frontR);
-            // Real pre-rack input spectrum; no fabricated energy curves.
-            // Global Mix and power bypass share the same latency-aligned
-            // original input; both formerly used identical independent delay
-            // lines, fed the same samples and delay on every callback.
-            const auto dry=dryPdc.process(l,r,blockLatency);
-            rackWork.setSample(0,n,frontL);rackWork.setSample(1,n,frontR);
-            sidechainWork.setSample(0,n,frontL);
-            sidechainWork.setSample(1,n,frontR);
-            dryWork.setSample(0,n,dry[0]);dryWork.setSample(1,n,dry[1]);
-        }
+        };
+        if(microphoneIdle)runFrontEnd(std::false_type{});else runFrontEnd(std::true_type{});
         // Write complete contiguous history spans after the front end and
         // before touching host outputs (aux input can alias main output).
         // Always retain history, including when no key is currently enabled.
@@ -1776,20 +1789,26 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         // The matrix is pure gain: no delay, no latency, no added side signal.
         if(auto* raw=rawGlobal.stereoSeparation)
             stereoSeparation.setRaw(juce::roundToInt(raw->load()));
-        for(int n=0;n<frames;++n) {
-            const float mix=mixSmooth.getNextValue();
-            const float dryL=dryWork.getSample(0,n);
-            const float dryR=dryWork.getSample(1,n);
-            // Independent returns are fed from the same post-MIC source.
-            // Align their sum with the complete serial rack before global mix.
-            const auto returns=parallelPdc.process(parallelWork.getSample(0,n),parallelWork.getSample(1,n),blockLatency);
-            const float wetL=rackWork.getSample(0,n)+returns[0];
-            const float wetR=rackWork.getSample(1,n)+returns[1];
-            // The wet scratch becomes the mixed scratch: it is read here and
-            // never needed again, so no extra per-block allocation is added.
-            rackWork.setSample(0,n,mix>=1.f?wetL:mix<=0.f?dryL:dryL+(wetL-dryL)*mix);
-            rackWork.setSample(1,n,mix>=1.f?wetR:mix<=0.f?dryR:dryR+(wetR-dryR)*mix);
-        }
+        if(!parallelHistoryUsed)parallelPdc.advanceKnownZero(frames);
+        const auto mixRack=[&](auto hasReturnHistory){
+            for(int n=0;n<frames;++n) {
+                const float mix=mixSmooth.getNextValue();
+                const float dryL=dryWork.getSample(0,n);
+                const float dryR=dryWork.getSample(1,n);
+                // Independent returns are fed from the same post-MIC source.
+                // Align their sum with the complete serial rack before global mix.
+                std::array<float,2> returns{};
+                if constexpr(decltype(hasReturnHistory)::value)
+                    returns=parallelPdc.process(parallelWork.getSample(0,n),parallelWork.getSample(1,n),blockLatency);
+                const float wetL=rackWork.getSample(0,n)+returns[0];
+                const float wetR=rackWork.getSample(1,n)+returns[1];
+                // The wet scratch becomes the mixed scratch: it is read here and
+                // never needed again, so no extra per-block allocation is added.
+                rackWork.setSample(0,n,mix>=1.f?wetL:mix<=0.f?dryL:dryL+(wetL-dryL)*mix);
+                rackWork.setSample(1,n,mix>=1.f?wetR:mix<=0.f?dryR:dryR+(wetR-dryR)*mix);
+            }
+        };
+        if(parallelHistoryUsed)mixRack(std::true_type{});else mixRack(std::false_type{});
         stereoSeparation.process(rackWork.getWritePointer(0),
                                  rackWork.getWritePointer(1),frames);
         for(int n=0;n<frames;++n) {

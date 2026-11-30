@@ -19,9 +19,14 @@
 #include <memory>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <limits>
 #include <vector>
+#if defined(__linux__)
+#include <time.h>
+#include <sys/resource.h>
+#endif
 
 namespace {
 constexpr int blockSize = 512;
@@ -1681,8 +1686,59 @@ static int plainRackParity() {
 // serialized real processBlock calls, excluding input generation from timing.
 // Profiling one effect at a time identifies likely hotspots; it is not an
 // additive prediction of a complete rack or a DAW scheduling guarantee.
-static int rackPerformance(bool profile,double duration=2.) {
+static int rackTransitionHash() {
     using P=SkellPresetAudioProcessor;
+    for(double sr:{48000.,96000.,192000.}){
+        auto p=std::make_unique<P>();p->clearRackToEmpty();
+        p->setSlotType(0,P::Compressor);p->setSlotOn(0,true);
+        p->setSlotType(1,P::Delay);p->setSlotOn(1,true);
+        p->setSlotType(2,P::Limiter);p->setSlotOn(2,true);
+        auto set=[&](const juce::String& id,float v){
+            if(auto* param=p->state.getParameter(id))param->setValueNotifyingHost(param->convertTo0to1(v));
+        };
+        set("s2_parallelReturn",0.f);set("s2_wet",.55f);
+        p->prepareToPlay(sr,256);
+        juce::AudioBuffer<float> audio(2,2048);juce::MidiBuffer midi;
+        std::uint64_t hash=14695981039346656037ULL;
+        auto add=[&](std::uint32_t bits){hash^=bits;hash*=1099511628211ULL;};
+        std::uint64_t sample=0;
+        for(int block=0;block<400;++block){
+            if(block==45){set("micTubeDrive",.4f);set("micTubeGain",2.f);set("micTubeAir",3.f);}
+            if(block==95){set("micTubeOn",1.f);set("micGateOn",1.f);set("micPreOn",1.f);}
+            if(block==128){set("s2_parallelReturn",1.f);}
+            if(block==180){set("micTubeOn",0.f);set("micGateOn",0.f);set("micPreOn",0.f);}
+            if(block==210){set("s2_parallelReturn",0.f);p->setSlotType(2,P::StudioPitchFormantFX);p->setSlotOn(2,false);}
+            if(block==255){p->setSlotType(2,P::Limiter);p->setSlotOn(2,true);}
+            if(block==280){set("s2_parallelReturn",1.f);set("micTubeOn",1.f);}
+            if(block==340){set("s2_parallelReturn",0.f);set("micTubeOn",0.f);}
+            if(block%19==0)p->setSlotParam(0,0,static_cast<float>(block%57)/57.f);
+            constexpr int sizes[]{64,127,256,511,1024,2048};
+            const int n=sizes[block%6];audio.setSize(2,n,false,false,true);
+            for(int k=0;k<n;++k,++sample){
+                const float v=static_cast<float>(.19*std::sin(double(sample)*.022)+.035*std::cos(double(sample)*.51));
+                audio.setSample(0,k,v);audio.setSample(1,k,-.74f*v);
+            }
+            p->processBlock(audio,midi);
+            add(static_cast<std::uint32_t>(p->getLatencySamples()));
+            for(int ch=0;ch<2;++ch)for(int k=0;k<n;++k){
+                const float v=audio.getSample(ch,k);if(!std::isfinite(v))return 1;
+                std::uint32_t bits{};std::memcpy(&bits,&v,sizeof(bits));add(bits);
+            }
+        }
+        std::printf("RACK-TRANSITION rate=%.0f frames=%llu hash=%016llx\n",sr,
+            static_cast<unsigned long long>(sample),static_cast<unsigned long long>(hash));
+        p->releaseResources();
+    }
+    return 0;
+}
+
+static int rackPerformance(bool profile,double duration=2.,bool diagnostics=false) {
+    using P=SkellPresetAudioProcessor;
+#if defined(__linux__)
+    const auto threadSeconds=[](){timespec ts{};return clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0?double(ts.tv_sec)+1.e-9*double(ts.tv_nsec):-1.;};
+#else
+    if(diagnostics){std::puts("Thread CPU diagnostics are supported on Linux only.");return 2;}
+#endif
     constexpr int types[]{P::Gate,P::EQ,P::Compressor,P::DeEsser,
         P::SkelldizerFX,P::StudioEQFX,P::StudioCompressorFX,P::StudioFastDistFX,
         P::VocalChorusFX,P::VocalFlangerFX,P::StudioDelayFX,P::VoxRackRoom,
@@ -1705,6 +1761,12 @@ static int rackPerformance(bool profile,double duration=2.) {
         const double budget=block/sr;
         double total=0.,peak=0.,sum=0.;int misses=0;
         std::vector<double> ratios;ratios.reserve(static_cast<std::size_t>(blocks));
+#if defined(__linux__)
+        std::vector<double> cpuRatios;
+        if(diagnostics)cpuRatios.reserve(static_cast<std::size_t>(blocks));
+        int cpuMisses=0,wallOnlyMisses=0;
+        rusage before{},after{};
+#endif
         for(int b=-warm;b<blocks;++b){
             for(auto& buf:buffers)for(int n=0;n<block;++n){
                 const auto sample=static_cast<std::int64_t>(b+warm)*block+n;
@@ -1713,16 +1775,38 @@ static int rackPerformance(bool profile,double duration=2.) {
                 buf->setSample(0,n,x);buf->setSample(1,n,.8f*x);
             }
             if(only==-1 && b%13==0)for(auto& p:racks)p->setSlotParam(1,0,static_cast<float>((b+warm)%39)/39.f);
+#if defined(__linux__)
+            if(diagnostics && b==0)getrusage(RUSAGE_THREAD,&before);
+            const double cpuStart=diagnostics?threadSeconds():0.;
+#endif
             const auto start=std::chrono::steady_clock::now();
             for(int k=0;k<count;++k)racks[static_cast<std::size_t>(k)]->processBlock(*buffers[static_cast<std::size_t>(k)],midi);
             const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
             if(b<0)continue;
             const double ratio=elapsed/budget;total+=ratio;ratios.push_back(ratio);if(ratio>1.)++misses;
+#if defined(__linux__)
+            if(diagnostics){
+                const double end=threadSeconds();
+                if(cpuStart<0. || end<cpuStart)return false;
+                const double cpu=(end-cpuStart)/budget;
+                cpuRatios.push_back(cpu);
+                if(cpu>1.)++cpuMisses;
+                else if(ratio>1.)++wallOnlyMisses;
+            }
+#endif
             for(const auto& buf:buffers)for(int ch=0;ch<2;++ch)for(int n=0;n<block;++n){
                 const double x=buf->getSample(ch,n);if(!std::isfinite(x)||std::abs(x)>32.)return false;
                 peak=std::max(peak,std::abs(x));sum+=x;
             }
         }
+#if defined(__linux__)
+        if(diagnostics){
+            getrusage(RUSAGE_THREAD,&after);
+            double cpuTotal=0.;for(double v:cpuRatios)cpuTotal+=v;
+            std::sort(cpuRatios.begin(),cpuRatios.end());
+            std::printf("RACK-THREAD rate=%.0f instances=%d avg=%.5f p95=%.5f p99=%.5f cpu_misses=%d wall_only_misses=%d/%d involuntary_switches=%ld voluntary_switches=%ld minor_faults=%ld major_faults=%ld\n",sr,count,cpuTotal/blocks,cpuRatios[static_cast<std::size_t>(.95*(cpuRatios.size()-1))],cpuRatios[static_cast<std::size_t>(.99*(cpuRatios.size()-1))],cpuMisses,wallOnlyMisses,blocks,after.ru_nivcsw-before.ru_nivcsw,after.ru_nvcsw-before.ru_nvcsw,after.ru_minflt-before.ru_minflt,after.ru_majflt-before.ru_majflt);
+        }
+#endif
         std::sort(ratios.begin(),ratios.end());
         const auto p95=ratios[static_cast<std::size_t>(.95*(ratios.size()-1))];
         const auto p99=ratios[static_cast<std::size_t>(.99*(ratios.size()-1))];
@@ -3252,6 +3336,8 @@ int main(int argc,char** argv) {
     if(argc==2 && juce::String(argv[1])=="--plain-rack-parity")return plainRackParity();
     if(argc==2 && juce::String(argv[1])=="--rack-sustained")return rackPerformance(false);
     if(argc==2 && juce::String(argv[1])=="--rack-sustained-long")return rackPerformance(false,10.);
+    if(argc==2 && juce::String(argv[1])=="--rack-timing-diagnostics")return rackPerformance(false,10.,true);
+    if(argc==2 && juce::String(argv[1])=="--rack-transition-hash")return rackTransitionHash();
     if(argc==2 && juce::String(argv[1])=="--smoke-mono")return monoSmoke();
     if(argc==2 && juce::String(argv[1])=="--stereo-separation")return stereoSeparationSmoke();
     if(argc==7 && juce::String(argv[1])=="--factory-override") {

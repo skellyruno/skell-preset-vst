@@ -92,6 +92,12 @@ struct MicTubeStage {
         wet.set(on?1.:0.,length);gain.set(linear(inputDb),length);
         drive.set(safe(amount,0.,1.),length);air.set(linear(safe(airDb,0.,6.))-1.,length);trim.set(linear(outputDb),length);
     }
+    // No sample-dependent state changes in the fully settled OFF state.
+    // Keep every ramp and the tube's deferred reset alive during transitions.
+    bool settledOff() const noexcept {
+        return !running && wet.current<=0. && wet.remaining==0 && drive.remaining==0 &&
+            gain.remaining==0 && air.remaining==0 && trim.remaining==0;
+    }
     void process(float& l,float& r) noexcept {
         const double w=wet.tick(),a=drive.tick(),g=gain.tick(),hi=air.tick(),out=trim.tick();
         if(w<=0. || (a==0. && g==1. && hi==0. && out==1.)){
