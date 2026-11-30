@@ -1049,11 +1049,27 @@ bool ChainPanel::testRackRailNavigation(){
     const float previousGrab=railGrabOffset;
     std::array<int,SkellPresetAudioProcessor::slotCount> order{};
     for(int i=0;i<count;++i)order[(size_t)i]=processor.slotIdAt(i);
-    scrollOffset=0;railGrabOffset=0.f;
-    moveRailTo(rowStart+visibleRows*rowStep-4);
+    // Exercise the actual mouse handlers, not just the geometry helper.
+    // Grab the middle of the thumb, drag to both extremes, and release.
+    dismissContext();scrollOffset=0;railGrabOffset=0.f;
+    const float height=(float)(visibleRows*rowStep-4);
+    const float thumb=height*(float)visibleRows/(float)count;
+    const juce::Point<float> down((float)getWidth()-2.f,(float)rowStart+thumb*.5f);
+    const auto now=juce::Time::getCurrentTime();
+    const auto source=juce::Desktop::getInstance().getMainMouseSource();
+    const auto event=[&](juce::Point<float> point,bool pressed,bool moved){
+        return juce::MouseEvent(source,point,juce::ModifierKeys(pressed?juce::ModifierKeys::leftButtonModifier:0),
+            1.f,0.f,0.f,0.f,0.f,this,this,now,down,now,1,moved);
+    };
+    mouseDown(event(down,true,false));
+    const bool grabbed=railDragging && scrollOffset==0;
+    const juce::Point<float> bottom(down.x,(float)rowStart+height-1.f);
+    mouseDrag(event(bottom,true,true));
     const bool atBottom=scrollOffset==count-visibleRows;
-    moveRailTo(rowStart);
-    bool valid=atBottom && scrollOffset==0;
+    mouseDrag(event(down,true,true));
+    const bool atTop=scrollOffset==0;
+    mouseUp(event(down,false,true));
+    bool valid=grabbed && atBottom && atTop && !railDragging;
     for(int i=0;i<count;++i)
         valid=valid && processor.slotIdAt(i)==order[(size_t)i];
     scrollOffset=previousScroll;railGrabOffset=previousGrab;

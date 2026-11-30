@@ -520,7 +520,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     // Finalize the previous take on the non-realtime preparation path.
     capture.stop();
     liveScope.reset();
-    liveSpectrumInput.reset();liveSpectrumOutput.reset();slotVisual.invalidate();
+    liveSpectrumInput.reset();liveSpectrumOutput.reset();liveSpectrumActive=false;slotVisual.invalidate();
     rate=(std::isfinite(sampleRate)&&sampleRate>=8000.)?sampleRate:48000.;
     displayedRate.store(rate,std::memory_order_release);
     slotVisual.prepare(rate);
@@ -958,6 +958,13 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     if(channels<1 || total<=0)return;
     skellpreset::host::HostedVST3::AudioReadScope hostedBlock(hosted);
     const int visualSlot=slotVisual.beginBlock();
+    const bool spectrumRequested=liveSpectrumRequested.load(std::memory_order_acquire);
+    if(spectrumRequested!=liveSpectrumActive){
+        // Only the producer resets capture. Never let a closed editor make
+        // every rack instance write two full-rate atomic histories.
+        if(spectrumRequested){liveSpectrumInput.reset();liveSpectrumOutput.reset();}
+        liveSpectrumActive=spectrumRequested;
+    }
     const bool monoSource=getMainBusNumInputChannels()==1;
     // Capture the actual main dry input before input trim, MIC, gate or rack.
     if(getMainBusNumInputChannels()>0)liveMatchCapture.push(buffer.getReadPointer(0),monoSource||buffer.getNumChannels()<2?nullptr:buffer.getReadPointer(1),total,rate);
@@ -1299,7 +1306,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             dryWork.setSample(0,n,dry[0]);dryWork.setSample(1,n,dry[1]);
         }
         // Capture the exact post-MIC signal before any rack effect mutates it.
-        liveSpectrumInput.pushBlock(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
+        if(liveSpectrumActive)liveSpectrumInput.pushBlock(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
         // The rack is processed one block per stage. Hosted VST3 effects
         // receive proper blocks instead of one-sample callbacks.
         for(int pos=0;pos<chainCount;++pos) {
@@ -1732,7 +1739,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         }
         // Read only the processed output chunk here; the pointers above
         // are scoped to this host block and remain valid during capture.
-        liveSpectrumOutput.pushBlock(inL,inR,frames);
+        if(liveSpectrumActive)liveSpectrumOutput.pushBlock(inL,inR,frames);
         liveScope.push(inL,inR,frames);
         capture.push(inL,inR,frames);
     }
@@ -1740,13 +1747,13 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     outputPeak.store(outPeak,std::memory_order_relaxed);
     for(int s=0;s<slotCount;++s) {
         slotPeaks[(size_t)s].store(meter[(size_t)s],std::memory_order_relaxed);
-        slotDuckReductionDb[(size_t)s].store(std::max(0.f,-gainToDb(duckMinimum[(size_t)s])),std::memory_order_relaxed);
+        slotDuckReductionDb[(size_t)s].store(duckMinimum[(size_t)s]>=1.f?0.f:std::max(0.f,-gainToDb(duckMinimum[(size_t)s])),std::memory_order_relaxed);
         const auto& eq=controlCache[(size_t)s];
         const bool showEq=eq.type==StudioEQFX&&eq.on&&eq.wet>0.f;
         for(int band=0;band<8;++band)slotEqReductionDb[(size_t)s][(size_t)band].store(showEq?engines[(size_t)s].studioEq.reductionDb((size_t)band):0.f,std::memory_order_relaxed);
         const bool suite=controlCache[(size_t)s].type==VocalFeelSuiteFX;
         const auto& dsp=engines[(size_t)s].vocalSuite;
-        const float measured=std::max(grMeter[(size_t)s],-gainToDb(minimumGain[(size_t)s]));
+        const float measured=minimumGain[(size_t)s]>=1.f?grMeter[(size_t)s]:std::max(grMeter[(size_t)s],-gainToDb(minimumGain[(size_t)s]));
         slotGainReductionDb[(size_t)s].store(suite?dsp.compressorReductionDb():
                                             measured,std::memory_order_relaxed);
         slotDeessReductionDb[(size_t)s].store(suite?dsp.deesserReductionDb():0.f,

@@ -2432,8 +2432,10 @@ SkellPresetAudioProcessorEditor::SkellPresetAudioProcessorEditor(SkellPresetAudi
     guidedTour=std::make_unique<skellcore::ui::GuidedTourController>(
         *this,"skell-preset-vst",2);
     showGuidedTour(true);
+    processor.setLiveSpectrumConsumer(true);
 }
 SkellPresetAudioProcessorEditor::~SkellPresetAudioProcessorEditor(){
+    processor.setLiveSpectrumConsumer(false);
     guidedTour.reset(); // destroy spotlight before its Canvas target controls
     canvas.reset();
 }

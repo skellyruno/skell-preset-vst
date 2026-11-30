@@ -3091,10 +3091,35 @@ int phaseStateSmoke(){
  std::cout<<"PASS: appended 16 flags, zero latency, native package and state roundtrip, legacy state clears phase flags\n";return 0;
 }
 
+// Actual processor/editor lifetime: no hidden full-rate capture; open/close
+// and reopen only affects telemetry, never the samples or reported latency.
+static int spectrumDemandSmoke(){
+    auto p=std::make_unique<SkellPresetAudioProcessor>();p->clearRackToEmpty();
+    p->prepareToPlay(48000.,256);
+    juce::MidiBuffer midi;juce::AudioBuffer<float> b(2,256);
+    const auto block=[&](){for(int c=0;c<2;++c)for(int n=0;n<256;++n)b.setSample(c,n,.1f);p->processBlock(b,midi);};
+    block();if(p->liveSpectrumFramesCaptured()!=0 || p->liveScopeSampleCount()==0)return 1;
+    std::array<float,256> expected{};for(int n=0;n<256;++n)expected[(size_t)n]=b.getSample(0,n);
+    {
+        auto editor=std::make_unique<SkellPresetAudioProcessorEditor>(*p);
+        for(int k=0;k<5;++k)block();
+        if(p->liveSpectrumFramesCaptured()!=1280)return 2;
+        for(int n=0;n<256;++n)if(b.getSample(0,n)!=expected[(size_t)n])return 3;
+    }
+    block();if(p->liveSpectrumFramesCaptured()!=1280)return 4;
+    {
+        auto editor=std::make_unique<SkellPresetAudioProcessorEditor>(*p);
+        block();if(p->liveSpectrumFramesCaptured()!=256)return 5;
+    }
+    if(p->getLatencySamples()!=0)return 6;
+    p->releaseResources();std::puts("PASS editor spectrum capture demand, resume, unchanged audio and zero latency");return 0;
+}
+
 } // namespace
 
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI initialiser;
+    if(argc==2 && juce::String(argv[1])=="--spectrum-demand-smoke")return spectrumDemandSmoke();
     if(argc==2 && juce::String(argv[1])=="--phase-state-smoke")return phaseStateSmoke();
     if(argc==2 && juce::String(argv[1])=="--preview-smoke")return vocalPreviewSmoke();
     if(argc==2 && juce::String(argv[1])=="--artist-gain-smoke")return artistGainSmoke();

@@ -163,6 +163,12 @@ public:
     // Audio producer progress is lock-free; the editor can avoid repainting
     // an unchanged waveform while FL Studio's transport is idle.
     unsigned liveScopeSampleCount() const noexcept {return liveScope.samplesCaptured();}
+    // The full-rate spectrum is UI telemetry, not part of the audio path.
+    // The editor lifetime controls demand; the callback owns capture/reset.
+    void setLiveSpectrumConsumer(bool enabled) noexcept {
+        liveSpectrumRequested.store(enabled,std::memory_order_release);
+    }
+    std::uint64_t liveSpectrumFramesCaptured() const noexcept {return liveSpectrumOutput.samplesCaptured();}
     void getLiveSpectrumInput(
         std::array<float,skellpreset::visual::LiveSpectrumCapture::capacity>& samples) const noexcept {
         liveSpectrumInput.snapshot(samples);
@@ -370,6 +376,8 @@ private:
     std::atomic<float> inputPeak{0},outputPeak{0};
     skellpreset::visual::LiveAudioScope liveScope;
     skellpreset::visual::LiveSpectrumCapture liveSpectrumInput,liveSpectrumOutput;
+    std::atomic<bool> liveSpectrumRequested{false};
+    bool liveSpectrumActive=false; // audio-thread only (prepare when stopped)
     skellpreset::capture::ClipRecorder capture;
     skellpreset::liveMatch::Capture liveMatchCapture;
     double rate=48000;

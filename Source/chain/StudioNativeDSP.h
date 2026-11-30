@@ -218,19 +218,23 @@ public:
     void prepare(double sampleRate) noexcept {
         sr=std::clamp(std::isfinite(sampleRate)?sampleRate:48000.,8000.,192000.);
         rmsCount=std::clamp((int)std::nearbyint(detail::timeMs(650)*.001*sr),1,(int)window.size());
-        reset();
+        configured=false;reset();
     }
     void reset() noexcept {window.fill(0.f);index=0;sum=0.;envelope=0.;}
     void set(float threshold,float ratio,float attack,float release,float knee=0.f) noexcept {
-        const float thr=detail::level((int)std::lround(detail::unit(threshold)*1000.),7.);
+        const std::array<float,5> next{{detail::unit(threshold),detail::unit(ratio),
+            detail::unit(attack),detail::unit(release),detail::unit(knee)}};
+        if(configured && next==lastParameters)return;
+        configured=true;lastParameters=next;
+        const float thr=detail::level((int)std::lround(next[0]*1000.),7.);
         thresholdAmp=std::max(thr,0.001f);
         thresholdDb=20.f*std::log10(thresholdAmp);
-        const float c=(float)(std::exp((double)(detail::unit(ratio)*(float)std::log(51.)))-1.);
+        const float c=(float)(std::exp((double)(next[1]*(float)std::log(51.)))-1.);
         slope=1.f/(1.f+c*.38f)-1.f;
-        const float k=(float)(std::exp((double)(detail::unit(knee)*(float)std::log(201.)))-1.);
+        const float k=(float)(std::exp((double)(next[4]*(float)std::log(201.)))-1.);
         kneeA=k*.005f;kneeB=kneeA>0.f?1.f/std::log1p(kneeA):0.f;
-        attackPole=std::exp(-1./(sr*.001*std::max(.2,detail::timeMs((int)(detail::unit(attack)*10000.)))));
-        releasePole=std::exp(-1./(sr*.001*std::max(3.,detail::timeMs((int)(detail::unit(release)*10000.))*2.)));
+        attackPole=std::exp(-1./(sr*.001*std::max(.2,detail::timeMs((int)(next[2]*10000.)))));
+        releasePole=std::exp(-1./(sr*.001*std::max(3.,detail::timeMs((int)(next[3]*10000.))*2.)));
     }
     float gain(float left,float right) noexcept {
         const double l=(double)detail::safe(left),r=(double)detail::safe(right);
@@ -256,6 +260,7 @@ public:
     }
     float gainReductionDb() const noexcept {return measuredReductionDb;}
 private:
+    std::array<float,5> lastParameters{};bool configured=false;
     double sr=48000.,sum=0.,envelope=0.,attackPole=.9,releasePole=.999;
     float measuredGain=1.f,measuredReductionDb=0.f;
     float thresholdAmp=.25f,thresholdDb=-12.f,slope=-.7f,kneeA=0.f,kneeB=0.f;
@@ -269,13 +274,16 @@ class Gate final {
 public:
     void prepare(double sampleRate) noexcept {
         sr=std::clamp(std::isfinite(sampleRate)?sampleRate:48000.,8000.,192000.);
-        gain=1.;
+        gain=1.;configured=false;
     }
     void set(float threshold,float reduction,float release) noexcept {
+        const std::array<float,3> next{{detail::unit(threshold),detail::unit(reduction),detail::unit(release)}};
+        if(configured && next==lastParameters)return;
+        configured=true;lastParameters=next;
         // Level below -inf when threshold zero, otherwise Studio level law.
-        below=detail::level((int)std::lround(detail::unit(threshold)*1000.),7.);
-        floor=std::clamp(detail::unit(reduction),0.f,1.f);
-        closePole=std::exp(-4.60517018598809/(std::max(1.,detail::timeMs((int)std::lround(detail::unit(release)*10000.))*2.)*.001*sr));
+        below=detail::level((int)std::lround(next[0]*1000.),7.);
+        floor=std::clamp(next[1],0.f,1.f);
+        closePole=std::exp(-4.60517018598809/(std::max(1.,detail::timeMs((int)std::lround(next[2]*10000.))*2.)*.001*sr));
         openPole=std::exp(-1./(sr*.002));
     }
     float processGain(float l,float r) noexcept {
@@ -287,6 +295,7 @@ public:
         return (float)gain;
     }
 private:
+    std::array<float,3> lastParameters{};bool configured=false;
     double sr=48000.,gain=1.,closePole=.999,openPole=.99;
     float below=0.f,floor=1.f;
 };

@@ -114,8 +114,9 @@ struct VoxRackRoom {
         float output[2]{};
         const size_t capacity=predelay[0].size();
         const float alpha=std::clamp(fade,0.f,1.f);
-        const size_t tapNow=(head+capacity-(size_t)delaySamples)%capacity;
-        const size_t tapOld=(head+capacity-(size_t)oldDelaySamples)%capacity;
+        const size_t now=(size_t)delaySamples,old=(size_t)oldDelaySamples;
+        const size_t tapNow=head>=now?head-now:head+capacity-now;
+        const size_t tapOld=head>=old?head-old:head+capacity-old;
         for(int ch=0;ch<2;++ch) {
             highpass[(size_t)ch]+=(input[ch]-highpass[(size_t)ch])*hpCoeff;
             if(std::abs(highpass[(size_t)ch])<1.e-20f)highpass[(size_t)ch]=0.f;

@@ -95,6 +95,13 @@ struct SmoothedBiquad {
         --remaining;
     }
     std::array<float,2> process(float left,float right) noexcept {
+        // A settled unity transfer with empty history needs no biquad work.
+        // Retain every sample of automation and residual filter state; exact
+        // coefficient comparisons deliberately avoid a near-unity tolerance.
+        if(remaining<=0 && current.b0==1. && current.b1==current.a1 &&
+           current.b2==current.a2 && current.z1[0]==0. && current.z1[1]==0. &&
+           current.z2[0]==0. && current.z2[1]==0.)
+            return {std::isfinite(left)?left+0.f:0.f,std::isfinite(right)?right+0.f:0.f};
         tick();return {current.process(left,0),current.process(right,1)};
     }
 };
@@ -225,8 +232,9 @@ struct Delay {
     std::array<float,2> process(float l,float r) noexcept {
         if(memory[0].empty())return {l,r};
         const size_t cap=memory[0].size();
-        const size_t read=(pos+cap-(size_t)samples)%cap;
-        const size_t oldRead=(pos+cap-(size_t)previousSamples)%cap;
+        const size_t tap=(size_t)samples,oldTap=(size_t)previousSamples;
+        const size_t read=pos>=tap?pos-tap:pos+cap-tap;
+        const size_t oldRead=pos>=oldTap?pos-oldTap:pos+cap-oldTap;
         const float blend=std::clamp(transition,0.f,1.f);
         const float wetL=memory[0][oldRead]*(1.f-blend)+memory[0][read]*blend;
         const float wetR=memory[1][oldRead]*(1.f-blend)+memory[1][read]*blend;
@@ -396,11 +404,13 @@ struct AdlibDoubler {
             const auto whole=(size_t)delay;
             const float alpha=(float)(delay-whole);
             const auto cap=memory[c].size();
-            const float a=memory[c][(head+cap-whole)%cap];
-            const float b=memory[c][(head+cap-whole-1)%cap];
+            const size_t read=head>=whole?head-whole:head+cap-whole;
+            const size_t prior=read==0?cap-1:read-1;
+            const float a=memory[c][read];
+            const float b=memory[c][prior];
             out[(size_t)c]=a+(b-a)*alpha;
         }
-        head=(head+1)%memory[0].size();
+        if(++head==memory[0].size())head=0;
         return out;
     }
 };

@@ -55,8 +55,9 @@ public:
         const float d=std::clamp(samples,1.f,(float)data.size()-3.f);
         const size_t whole=(size_t)d;
         const float fraction=d-(float)whole;
-        const size_t a=(head+data.size()-whole)%data.size();
-        const size_t b=(a+data.size()-1)%data.size();
+        const size_t size=data.size();
+        const size_t a=head>=whole?head-whole:head+size-whole;
+        const size_t b=a==0?size-1:a-1;
         return data[a]+(data[b]-data[a])*fraction;
     }
 private:

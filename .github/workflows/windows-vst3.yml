@@ -306,6 +306,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Studio rack audio/PDC/state regression failed: $LASTEXITCODE" }
           & $renderer.FullName --ui-smoke
           if ($LASTEXITCODE -ne 0) { throw "Real JUCE editor layout/interaction smoke failed: $LASTEXITCODE" }
+          & $renderer.FullName --spectrum-demand-smoke
+          if ($LASTEXITCODE -ne 0) { throw "Editor spectrum demand regression failed: $LASTEXITCODE" }
           & $renderer.FullName --native-trials-smoke
           if ($LASTEXITCODE -ne 0) { throw "Native factory recall/audio/PDC/state regression failed: $LASTEXITCODE" }
           & $renderer.FullName --lowend-override-smoke
