@@ -15,6 +15,7 @@
 #include "chain/VocalEffects.h"
 #include "chain/ModulationFX.h"
 #include "chain/NativeFlangus.h"
+#include "chain/FlPresetImport.h"
 #include "chain/RecordingLeveler.h"
 #include "chain/StudioChorusDSP.h"
 #include "chain/StudioNativeDSP.h"
@@ -43,7 +44,7 @@
 
 class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorValueTreeState::Listener {
 public:
-    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NumberOfModules };
+    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NumberOfModules };
     static constexpr int slotCount=16;
     juce::String moduleDisplayName(int type) const;
     static bool supportsWetSidechain(int type) noexcept {
@@ -107,6 +108,10 @@ public:
     // ever touching APVTS or host parameter state off the message thread.
     juce::Result makePresetDocument(skellpreset::package::Document&) const;
     juce::Result importPreset(const juce::File& file);
+    // Message-thread only: replace one effect or create a new standalone rack.
+    juce::Result importFlEffect(int physicalSlot,const skellpreset::flimport::Settings&);
+    juce::Result importFlStandalone(const skellpreset::flimport::Settings&,const juce::String& name);
+    juce::Result importFlRack(const skellpreset::flimport::RackPlan&,const juce::String& name);
     void reorderSlot(int from,int to);
     // Remove an extra rack row without renumbering any APVTS slot identity.
     // The first ten physical rack positions remain for legacy-state safety.
@@ -324,6 +329,7 @@ private:
         std::atomic<float>* extension13=nullptr;
         std::atomic<float>* extension14=nullptr;
         std::atomic<float>* extension15=nullptr;
+        std::atomic<float>* extension16=nullptr;
         std::atomic<float>* on=nullptr;
         std::atomic<float>* wet=nullptr;
         std::atomic<float>* eqLowCut=nullptr,*eqHighCut=nullptr;
@@ -333,6 +339,7 @@ private:
                           *duckAttack=nullptr;
         std::atomic<float>* limitAttack=nullptr,*limitRelease=nullptr;
         std::array<std::atomic<float>*,16> p{};
+        std::array<std::atomic<float>*,12> chorusRaw{};
         std::array<std::atomic<float>*,8> q{};
         std::array<std::atomic<float>*,8> studioEqKind{};
         std::array<std::atomic<float>*,8> studioEqOn{},studioEqDynamic{},studioEqThreshold{},studioEqAttack{},studioEqRelease{},studioEqSlope{},studioEqExtraShape{};

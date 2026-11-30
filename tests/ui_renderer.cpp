@@ -2,6 +2,7 @@
 // Linux: run under Xvfb. Never instantiate a mock editor or call the audio thread.
 #include "../Source/PluginEditor.h"
 #include "../Source/PluginProcessor.h"
+#include "../Source/ui/FlPresetImportUI.h"
 #include "../Source/chain/AlchemistNativePreset.h"
 #include "../Source/chain/NativeSoundMatchTrials.h"
 #include "../Source/chain/VocalFeelRecipes.h"
@@ -34,8 +35,8 @@ constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 } // namespace
 
 int main(int argc, char** argv) {
-    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false;
-    juce::String argument="ui-screenshots";
+    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false;
+    juce::String argument="ui-screenshots",flFixtures;
     for(int i=1;i<argc;++i) {
         if(juce::String(argv[i])=="--output"){
             if(i+1>=argc || juce::String(argv[i+1]).startsWith("--")){
@@ -49,6 +50,8 @@ int main(int argc, char** argv) {
         if(juce::String(argv[i])=="--quick4")quick4=true; // compatibility with older launchers
         if(juce::String(argv[i])=="--extras")extras=true;
         if(juce::String(argv[i])=="--polish-audit")polishAudit=true;
+        if(juce::String(argv[i])=="--fl-import-audit")flImportAudit=true;
+        if(juce::String(argv[i])=="--fl-fixtures"&&i+1<argc)flFixtures=juce::String::fromUTF8(argv[++i]);
         if(juce::String(argv[i])=="--factory-slots"){factorySlots=true;quick4=false;}
     }
      const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(argument);
@@ -349,7 +352,7 @@ int main(int argc, char** argv) {
         options.scenes.push_back({"obsidian-factory-noise-70",818,482,0,1,false});
         // Dedicated verified captures for every native effect visualization.
         // No mock UI: each scene switches the actual rack module/editor.
-        const std::array<std::pair<const char*,int>,47> effectScenes {{
+        const std::array<std::pair<const char*,int>,48> effectScenes {{
             {"empty",SkellPresetAudioProcessor::Empty},
             {"eq",SkellPresetAudioProcessor::EQ},
             {"studio-eq",SkellPresetAudioProcessor::StudioEQFX},
@@ -396,7 +399,8 @@ int main(int argc, char** argv) {
             {"phase-rotation",SkellPresetAudioProcessor::PhaseRotationFX},
             {"match-polish",SkellPresetAudioProcessor::MatchPolishFX},
             {"native-flangus",SkellPresetAudioProcessor::NativeFlangusFX},
-            {"recording-leveler",SkellPresetAudioProcessor::LevelerFX}
+            {"recording-leveler",SkellPresetAudioProcessor::LevelerFX},
+            {"native-chorus",SkellPresetAudioProcessor::NativeChorusFX}
         }};
         for(const auto& effect:effectScenes) {
             options.scenes.push_back({juce::String("obsidian-effect-")+effect.first+"-70",818,482,0,1,false});
@@ -904,6 +908,70 @@ int main(int argc, char** argv) {
         } // Flush the Windows graphics context before PNG encoding.
         if (!skellcore::ui::headless::writePng(overview, folder.getChildFile("contact-sheet.png")))
             ++failures;
+        if(quick4 && flImportAudit) {
+            namespace F=skellpreset::flimport;
+            const auto check=[&](bool ok,const char* name){if(!ok){++failures;std::fprintf(stderr,"FL audit failed: %s\n",name);}};
+            const auto shot=[&](const juce::String& name){for(int w:{818,1168,1460}){const auto v=skellcore::ui::headless::capture(editor,w,w==818?482:w==1168?688:860);check(v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile(name+"-"+juce::String(w)+".png")),"image capture");}};
+            processor.clearRackToEmpty();F::Settings fl;fl.effect=F::Effect::flangus;fl.params.fill(.5f);fl.q.fill(.5f);
+            check(processor.importFlStandalone(fl,"FL audit").wasOk()&&processor.slotType(0)==47,"standalone Flangus");
+            processor.setSlotOn(0,false);fl.params[0]=.25f;
+            check(processor.importFlEffect(0,fl).wasOk()&&std::abs(processor.getSlotParam(0,0)-.25f)<.001f,"slot apply");
+            skellpreset::package::Document doc;check(processor.makePresetDocument(doc).wasOk()&&!doc.slots[0].enabled,"slot bypass preserved");
+            F::Settings eq;eq.effect=F::Effect::eq2;eq.params.fill(.5f);eq.q.fill(.5f);eq.on[0]=true;eq.kind[0]=3;
+            check(processor.importFlEffect(0,eq).failed(),"wrong effect rejected");
+            processor.setSlotOn(0,true);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("flangus-import");
+            F::RackPlan plan;plan.entries={{2,eq,true,.5f},{8,fl,false,1.f}};
+            check(processor.importFlRack(plan,"FL partial audit").wasOk(),"partial rack apply");
+            check(processor.makePresetDocument(doc).wasOk()&&doc.slots[2].type==34&&doc.slots[2].enabled&&std::abs(doc.slots[2].wet-.5f)<.001f&&doc.slots[8].type==47&&!doc.slots[8].enabled&&doc.slots[0].type==0,"rack positions wet bypass");
+            juce::MemoryBlock saved;processor.getStateInformation(saved);processor.clearRackToEmpty();processor.setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
+            check(processor.slotType(2)==34&&processor.slotType(8)==47,"state recall");
+            eq.mainDb=1.f;check(processor.importFlEffect(2,eq).failed(),"per-effect gain rejection");
+            editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(2,0);shot("eq2-import");
+            F::Settings chorus;chorus.effect=F::Effect::chorus;chorus.params.fill(.5f);chorus.q.fill(.5f);
+            using C=skellpreset::studio::Chorus;
+            constexpr C::Values raw{241,4337,415,123,789,783,5,66,1023,64,4637,95};
+            for(std::size_t i=0;i<raw.size();++i)chorus.params[i]=float(raw[i])/float(C::maxima[i]);
+            processor.setSlotType(2,SkellPresetAudioProcessor::VocalChorusFX);processor.setSlotOn(2,false);
+            check(processor.importFlEffect(2,chorus).wasOk()&&processor.slotType(2)==49,"legacy Chorus converts to full-control module");
+            check(processor.makePresetDocument(doc).wasOk()&&!doc.slots[2].enabled&&std::abs(doc.slots[2].wet-.5f)<.001f&&C::rawFromNormalized(doc.slots[2].params)==raw,"all twelve raw controls and wet/bypass retained");
+            processor.getStateInformation(saved);processor.clearRackToEmpty();processor.setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
+            check(processor.makePresetDocument(doc).wasOk()&&doc.slots[2].type==49&&C::rawFromNormalized(doc.slots[2].params)==raw,"full-control Chorus host state recall");
+            const auto tmp=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("skell-fl-chorus-test",".skellpreset");
+            check(processor.exportPreset(tmp).wasOk(),"full-control Chorus package write");
+            processor.clearRackToEmpty();check(processor.importPreset(tmp).wasOk()&&processor.makePresetDocument(doc).wasOk()&&doc.slots[2].type==49&&C::rawFromNormalized(doc.slots[2].params)==raw,"full-control Chorus package recall");tmp.deleteFile();
+            F::RackPlan stereo;stereo.stereoOnly=true;stereo.stereoSeparation=-64;
+            check(processor.importFlRack(stereo,"Stereo QA").wasOk()&&processor.makePresetDocument(doc).wasOk()&&doc.stereoSeparation==-64&&doc.slots[2].type==49&&doc.slots[8].type==47,"stereo-only keeps rack");
+            processor.setSlotOn(2,true);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(2,0);shot("chorus-fl-import");
+            editor.configureForScreenshot(0,1,true);check(editor.configureBrowserForScreenshot(0,0,0,true),"preset browser");shot("preset-fl-import");
+            if(flFixtures.isNotEmpty()){
+                int imported=0,rejected=0;
+                const auto directory=juce::File(flFixtures);
+                for(const auto& file:directory.findChildFiles(juce::File::findFiles,false,"*.fst")){
+                    auto inventory=F::readFile(file);const auto rack=F::planRack(inventory);
+                    bool loaded=false;
+                    if(rack.error.empty()){
+                        loaded=processor.importFlRack(rack,"Fixture QA").wasOk();check(loaded,"real mixer import");
+                        check(processor.makePresetDocument(doc).wasOk(),"real mixer document");
+                        if(rack.stereoSeparation)check(doc.stereoSeparation==*rack.stereoSeparation,"real stereo separation");
+                        for(const auto& e:rack.entries)check(doc.slots[static_cast<size_t>(e.slot)].type==F::module(e.settings.effect)&&doc.slots[static_cast<size_t>(e.slot)].enabled==e.enabled&&std::abs(doc.slots[static_cast<size_t>(e.slot)].wet-e.wet)<.001f,"real mixer slot");
+                    }else if(!inventory.mixer&&inventory.records.size()==1){
+                        auto v=F::translate(inventory.records.front());
+                        if(!v.error.empty()&&inventory.records.front().name.empty()){v=F::translate(inventory.records.front(),F::Effect::flangus);if(!v.error.empty())v=F::translate(inventory.records.front(),F::Effect::chorus);}
+                        if(v.error.empty()){loaded=processor.importFlStandalone(v,"Fixture QA").wasOk();check(loaded,"real Flangus import");}
+                    }
+                    if(loaded){++imported;for(double rate:{44100.,48000.,96000.,192000.}){
+                        processor.prepareToPlay(rate,256);juce::MidiBuffer midi;juce::AudioBuffer<float> audio(2,256);double sum=0;
+                        for(int b=0;b<32;++b){for(int c=0;c<2;++c)for(int n=0;n<256;++n)audio.setSample(c,n,.1f*std::sin(6.283185307179586*(220.+c*110.)*(b*256+n)/rate));
+                            processor.processBlock(audio,midi);for(int c=0;c<2;++c)for(int n=0;n<256;++n){const auto x=audio.getSample(c,n);check(std::isfinite(x)&&std::abs(x)<10.f,"finite imported rack output");sum+=std::abs(x);}}
+                        check(sum>0,"nonzero imported rack output");processor.releaseResources();
+                    }}else ++rejected;
+                    std::fprintf(stderr,"FL fixture %s: %s\n",file.getFileName().toRawUTF8(),loaded?"native loaded and rendered":"unsupported or unmapped (not applied)");
+                }
+                std::fprintf(stderr,"FL real fixtures: %d imported, %d unsupported\n",imported,rejected);
+                check(imported>0,"real fixture coverage");
+            }
+            std::fprintf(stderr,"FL import native audit complete; total failures %d\n",failures);
+        }
         if(quick4 && polishAudit) {
             // Real click on Match and Polish, with occupied-rack rejection.
             const auto shot=[&](const char* file,int w,int h){const auto v=skellcore::ui::headless::capture(editor,w,h);return v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile(file));};

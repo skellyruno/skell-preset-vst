@@ -1,3 +1,4 @@
+#include "FlPresetImportUI.h"
 #include "PresetBrowser.h"
 #include "../chain/VocalStarterChains.h"
 #include "Theme.h"
@@ -165,7 +166,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
         scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;showcaseOffset=0;showcaseDragging=false;stopTimer();if(showcaseMode)resized();repaint();
     };
     addAndMakeVisible(categoryEditor);
-    for(auto* button:{&importButton,&exportButton,&saveAsButton,&artworkButton,
+    for(auto* button:{&flImportButton,&importButton,&exportButton,&saveAsButton,&artworkButton,
                       &artistButton,&genreButton,&detailsButton,&addCategoryButton,
                       &clearSearchButton})
         addAndMakeVisible(*button);
@@ -197,6 +198,8 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     refreshArtwork();
     detailsButton.onClick=[this]{showDetails(!detailsOpen);};
     importButton.onClick=[this] {chooseImport();};
+    flImportButton.setTooltip("Import .fst effect presets or inspect an FL mixer preset");
+    flImportButton.onClick=[this]{chooseFlImport();};
     exportButton.onClick=[this] {saveActivePreset(false);};
     saveAsButton.onClick=[this] {saveActivePreset(true);};
     artworkButton.onClick=[this] {chooseArtwork();};
@@ -293,7 +296,7 @@ void PresetBrowser::applyTheme() {
     categoryEditor.setColour(juce::TextEditor::backgroundColourId,Theme::plot);
     categoryEditor.setColour(juce::TextEditor::textColourId,Theme::white);
     categoryEditor.setColour(juce::TextEditor::outlineColourId,Theme::stroke);
-    for(auto* button:{&importButton,&exportButton,&saveAsButton,&artworkButton,
+    for(auto* button:{&flImportButton,&importButton,&exportButton,&saveAsButton,&artworkButton,
                        &artistButton,&genreButton,&detailsButton,&addCategoryButton,
                        &clearSearchButton}) {
         button->setColour(juce::TextButton::buttonColourId,Theme::panel);
@@ -629,14 +632,14 @@ void PresetBrowser::dockTo(juce::Rectangle<int> workspace){
     if(popup!=getBounds())setBounds(popup);
 }
 void PresetBrowser::resized(){
-    search.setBounds(50,48,getWidth()-163,42);
+    search.setBounds(50,48,juce::jmax(1,getWidth()-361),42);
     search.setColour(juce::TextEditor::backgroundColourId,juce::Colours::transparentBlack);
     search.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
     search.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colours::transparentBlack);
     search.setFont(juce::Font(juce::FontOptions(15.f)));
     search.setEnabled(!detailsOpen && !chooserActive);search.setVisible(!detailsOpen);clearSearchButton.setVisible(!detailsOpen);
     clearSearchButton.setEnabled(!detailsOpen && !chooserActive && search.getText().isNotEmpty());
-    clearSearchButton.setBounds(getWidth()-104,54,85,30);
+    clearSearchButton.setBounds(getWidth()-300,54,85,30);
     closeBrowser.setBounds(getWidth()-44,10,26,26);closeBrowser.setColour(juce::TextButton::buttonColourId,Theme::panelAlt);closeBrowser.setColour(juce::TextButton::textColourOffId,Theme::muted);
     sortPicker.setVisible(!detailsOpen && directoryMode()==DirectoryMode::none);
     sortPicker.setBounds(18,getHeight()-77,166,29);
@@ -667,6 +670,8 @@ void PresetBrowser::resized(){
     directoryBack.setVisible(!detailsOpen && hasDirectoryParent());
     directoryBack.setBounds(185,9,61,28);
     detailsButton.setBounds(18,detailsOpen?62:getHeight()-38,exhibition?142:166,28);
+    flImportButton.setVisible(true);
+    flImportButton.setBounds(getWidth()-205,54,186,30);
     importButton.setVisible(detailsOpen);exportButton.setVisible(detailsOpen);
     saveAsButton.setVisible(detailsOpen);
     for(auto* control:{static_cast<juce::Component*>(&artistEditor),
@@ -723,6 +728,60 @@ void PresetBrowser::setChooserActive(bool active) {
     addCategoryButton.setEnabled(!active);
     categoryEditor.setEnabled(!active);
     refreshOrganizationEditor();
+}
+void PresetBrowser::chooseFlImport() {
+    using namespace skellpreset::flimport;
+    if(chooserActive||saveInFlight||loadInFlight||coverWriteInFlight)return;
+    setChooserActive(true);
+    const auto revision=selectionRevision;
+    const int program=processor.getCurrentProgram();
+    fileChooser=std::make_unique<juce::FileChooser>("Import FL Studio preset",juce::File{},"*.fst");
+    juce::Component::SafePointer<PresetBrowser> safe(this);
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+        [safe,revision,program](const juce::FileChooser& chooser){
+            if(!safe)return;
+            const auto file=chooser.getResult();
+            if(file==juce::File{}){safe->setChooserActive(false);return;}
+            auto release=[safe]{if(safe)safe->setChooserActive(false);};
+            chooseRecord(readFile(file),Effect::unknown,safe->flImportButton,
+                [safe,file,revision,program,release](Settings settings,bool mixer){
+                    if(!safe)return;
+                    juce::String message="Replace the active rack with one imported effect?\n\n"+juce::String(settings.notes);
+                    if(mixer)message+="\n\nThis is extraction from a mixer preset, not a full mixer import. Other slots, routing, bypass and wet settings are not transferred.";
+                    if(settings.mainDb!=0.f)message+="\nEQ main gain maps to the new standalone rack output.";
+                    confirm(message,[safe,file,revision,program,settings=std::move(settings),release]{
+                        if(!safe)return;
+                        release();
+                        if(safe->selectionRevision!=revision||safe->processor.getCurrentProgram()!=program){warning("The active preset changed. Import again.");return;}
+                        if(safe->onBeforeLoad)safe->onBeforeLoad();
+                        const auto status=safe->processor.importFlStandalone(settings,file.getFileNameWithoutExtension());
+                        if(status.failed()){if(safe->onLoadFailed)safe->onLoadFailed();warning(status.getErrorMessage());return;}
+                        ++safe->selectionRevision;safe->activeUserPreset=juce::File{};safe->refreshArtwork();safe->setSaveStatus("FL EFFECT LOADED - SAVE COPY");
+                        safe->refreshSaveControls();if(safe->onLoaded)safe->onLoaded();if(safe->onCoverChanged)safe->onCoverChanged();
+                    },release);
+                },release,[safe,file,revision,program,release](RackPlan plan){
+                    if(!safe)return;
+                    juce::String message="Replace the current rack with a PARTIAL FL mixer import?\n\n";
+                    message+=juce::String(static_cast<int>(plan.entries.size()))+" supported effects retain source slot positions and approximate wet/bypass settings.";
+                    if(!plan.omitted.empty()){
+                        message+="\n\nNot imported (slots remain empty):\n";
+                        for(const auto& missing:plan.omitted)message+=juce::String(missing)+"\n";
+                    }
+                    if(plan.stereoSeparation)message+="\nMixer stereo separation: "+juce::String(*plan.stereoSeparation)+" (native candidate law).";
+                    message+="\nMixer fader, pan, EQ, sends/routing and unsupported third-party states are not transferred. EQ filter response may differ.";
+                    if(plan.stereoOnly)message="Import only mixer stereo separation ("+juce::String(*plan.stereoSeparation)+")? The active rack, effects and other controls are preserved. Native separation law is not yet FL-audio verified.";
+                    confirm(message,[safe,file,revision,program,plan=std::move(plan),release]{
+                        if(!safe)return;
+                        release();
+                        if(safe->selectionRevision!=revision||safe->processor.getCurrentProgram()!=program){warning("The active preset changed. Import again.");return;}
+                        if(safe->onBeforeLoad)safe->onBeforeLoad();
+                        const auto status=safe->processor.importFlRack(plan,file.getFileNameWithoutExtension());
+                        if(status.failed()){if(safe->onLoadFailed)safe->onLoadFailed();warning(status.getErrorMessage());return;}
+                        ++safe->selectionRevision;safe->activeUserPreset=juce::File{};safe->refreshArtwork();safe->setSaveStatus(plan.stereoOnly?"FL STEREO LOADED - SAVE COPY":"PARTIAL FL RACK - SAVE COPY");
+                        safe->refreshSaveControls();if(safe->onLoaded)safe->onLoaded();if(safe->onCoverChanged)safe->onCoverChanged();
+                    },release);
+                });
+        });
 }
 void PresetBrowser::chooseImport() {
     if(chooserActive || saveInFlight || loadInFlight || coverWriteInFlight)return;
@@ -961,7 +1020,7 @@ void PresetBrowser::setSaveStatus(const juce::String& text) {
 }
 void PresetBrowser::refreshSaveControls() {
     const bool idle=!chooserActive && !saveInFlight && !loadInFlight && !coverWriteInFlight;
-    importButton.setEnabled(idle);
+    importButton.setEnabled(idle);flImportButton.setEnabled(idle);
     exportButton.setEnabled(idle);
     saveAsButton.setEnabled(idle);
     artworkButton.setEnabled(idle && canEditCover());
@@ -1669,6 +1728,9 @@ bool PresetBrowser::testBrowserLayoutForTest() {
         if(!bounds.contains(search.getBounds()) ||
            !bounds.contains(clearSearchButton.getBounds()) ||
            search.getBounds().intersects(clearSearchButton.getBounds()) ||
+           !flImportButton.isVisible() || !bounds.contains(flImportButton.getBounds()) ||
+           flImportButton.getBounds().intersects(search.getBounds()) ||
+           flImportButton.getBounds().intersects(clearSearchButton.getBounds()) ||
            !bounds.contains(sortPicker.getBounds()) ||
            !bounds.contains(detailsButton.getBounds()) ||
            sortPicker.isVisible()!=(!expanded && directoryMode()==DirectoryMode::none) ||
@@ -1686,7 +1748,8 @@ bool PresetBrowser::testBrowserLayoutForTest() {
            addCategoryButton.isVisible()!=expanded ||
            genreFilter.isVisible() || artistTierFilter.isVisible() || artistFilter.isVisible() || typeFilter.isVisible())return false;
         for(const auto& tab:vocalTabs)if(tab.isVisible()!=showVocalTabs() || (tab.isVisible() && !bounds.contains(tab.getBounds())))return false;
-        const std::array<const juce::Component*,21> widgets{{
+        const std::array<const juce::Component*,22> widgets{{
+            &flImportButton,
             &detailsButton,&genrePicker,&genreButton,&artistEditor,
             &artistButton,&importButton,&exportButton,&saveAsButton,&artworkButton,
             &categoryEditor,&addCategoryButton,&genreFilter,&artistTierFilter,&artistFilter,&typeFilter,
@@ -2271,7 +2334,7 @@ void PresetBrowser::paint(juce::Graphics&g) {
     g.setColour(Theme::stroke);g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),8.f,1.0f);
     g.setColour(Theme::white.withAlpha(.045f));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f),6.f,.65f);
     if(!detailsOpen){
-    const juce::Rectangle<float> searchFrame(18.f,46.f,(float)getWidth()-130.f,46.f);
+    const juce::Rectangle<float> searchFrame(18.f,46.f,(float)getWidth()-328.f,46.f);
     g.setColour(Theme::plot);g.fillRoundedRectangle(searchFrame,9.f);g.setColour(search.hasKeyboardFocus(true)?Theme::green.withAlpha(.65f):Theme::stroke);g.drawRoundedRectangle(searchFrame.reduced(.5f),9.f,1.f);
     g.setColour(Theme::muted);g.drawEllipse(30.f,60.f,12.f,12.f,1.5f);g.drawLine(40.f,70.f,46.f,76.f,1.5f);
     }

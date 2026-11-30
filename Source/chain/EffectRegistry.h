@@ -15,7 +15,7 @@ struct Effect {
     const char* terms;
     const char* reference322; // provenance/equivalent only, no Web Audio import
 };
-inline constexpr std::array<Effect,49> effects{{
+inline constexpr std::array<Effect,50> effects{{
     {0,"Empty","Utility","none clear empty bypass",""},
     {1,"EQ (Classic)","Tone","frequency bands low high shelf bell filter","322.EQ"},
     {2,"Compressor","Dynamics","compression level loud voice threshold knee","322.COMP"},
@@ -64,19 +64,20 @@ inline constexpr std::array<Effect,49> effects{{
     {45,"Phase Rotation","Tone","allpass phase alignment polarity rotation frequency q trim",""},
     {46,"Match Polish","Vocal","subtle vocal tone dynamics selective de-essing end of chain",""},
     {47,"Native Flangus","Motion","native flangus chorus flanger order depth speed delay spread cross dry wet","Skell Flang"},
-    {48,"Recording Leveler","Dynamics","zero latency peak limiter recording gain loudness ceiling release","Skelliere Brick"}
+    {48,"Recording Leveler","Dynamics","zero latency peak limiter recording gain loudness ceiling release","Skelliere Brick"},
+    {49,"Native Chorus","Motion","FL Fruity Chorus full 12 controls import stereo lfo crossover",""}
 }};
-static_assert(effects.size()==49,"Keep registry in sync with ModuleType");
+static_assert(effects.size()==50,"Keep registry in sync with ModuleType");
 constexpr const Effect& at(int id) noexcept {
     return effects[static_cast<std::size_t>(id<0||id>=(int)effects.size()?0:id)];
 }
-inline constexpr std::array<const char*,49> displayNames{{"Empty","Skelly EQ Classic","Skelly Compressor Classic","Skelly Limiter Classic","Skelly Gate","Skelly Drive","Skelly Reverb Classic","Skelly Delay Classic","Skelly Exciter","Skelly Throw","Skelly Doubler","Skelly De-Esser","External VST3","Skelly Radio","Skelly Crush","Skelly Tremolo","Skelly Width","Skelly Multiband","Skelly Room","Skelly Smooth Comp","Skelly Chorus","Skelly Flanger","Skelly Ring Mod","Skelly Rider","Skelly Duck Delay","Skelly Vibrato","Skelly EQ 8","Skelly Dual Comp","Skelly Resonance","Skelly Noise Gate","Skelly Pitch","Skelly Vocal Finish","Skelly Mic","Skelldizer","Skelly EQ","Skelly Limiter","Skelly Compressor","Skelly Distortion","Skelly Delay","Skelly Chop","Skelly Motion","Skelly Filter","Skelly Adlib Drive","Skelly Opto","Skelly Vocal Suite","Skelly Phase","Skelly Polish","Skelly Flangus","Skelly Leveler"}};
+inline constexpr std::array<const char*,50> displayNames{{"Empty","Skelly EQ Classic","Skelly Compressor Classic","Skelly Limiter Classic","Skelly Gate","Skelly Drive","Skelly Reverb Classic","Skelly Delay Classic","Skelly Exciter","Skelly Throw","Skelly Doubler","Skelly De-Esser","External VST3","Skelly Radio","Skelly Crush","Skelly Tremolo","Skelly Width","Skelly Multiband","Skelly Room","Skelly Smooth Comp","Skelly Chorus","Skelly Flanger","Skelly Ring Mod","Skelly Rider","Skelly Duck Delay","Skelly Vibrato","Skelly EQ 8","Skelly Dual Comp","Skelly Resonance","Skelly Noise Gate","Skelly Pitch","Skelly Vocal Finish","Skelly Mic","Skelldizer","Skelly EQ","Skelly Limiter","Skelly Compressor","Skelly Distortion","Skelly Delay","Skelly Chop","Skelly Motion","Skelly Filter","Skelly Adlib Drive","Skelly Opto","Skelly Vocal Suite","Skelly Phase","Skelly Polish","Skelly Flangus","Skelly Leveler","Skelly Chorus FL"}};
 constexpr const char* displayName(int id) noexcept {
-    return displayNames[static_cast<std::size_t>(id<0 || id>=49?0:id)];
+    return displayNames[static_cast<std::size_t>(id<0 || id>=50?0:id)];
 }
 // Curated insertion list. Legacy DSP stays addressable by its original ID.
 constexpr bool recommended(int id) noexcept {
-    switch(id){case 1:case 2:case 3:case 6:case 7:case 19:case 26:case 31:case 32:return false;default:return id>=0&&id<49&&id!=12;}
+    switch(id){case 1:case 2:case 3:case 6:case 7:case 19:case 26:case 31:case 32:return false;default:return id>=0&&id<50&&id!=12;}
 }
 constexpr int count() noexcept {return static_cast<int>(effects.size());}
 // Useful for automated tests and documentation. The 322 processors all have

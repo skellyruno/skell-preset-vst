@@ -189,7 +189,7 @@ void SlotEditor::paintHardware(juce::Graphics& g,int type) {
                        cx+109.f*std::sin(angle),cy-109.f*std::cos(angle),1.7f);
         }
         const juce::String caption=type==10?"DOUBLE":type==13?"RADIO":type==14?"CRUSH":
-            type==15?"PULSE":type==16?"WIDTH":type==20?"ENSEMBLE":type==21?"FLANGE":
+            type==15?"PULSE":type==16?"WIDTH":(type==20||type==49)?"ENSEMBLE":type==21?"FLANGE":
             type==22?"CARRIER":type==25?"VIBRATO":type==39?"CHOP":type==41?"FILTER":
             type==8?"AIR":type==33?"ENHANCE":type==45?"PHASE":type==46?"POLISH":"CHARACTER";
         livePanel.paintSignalOrb(g,{cx,cy-10.f},76.f);

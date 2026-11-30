@@ -11,6 +11,7 @@
 #include <functional>
 #include "Theme.h"
 #include "SkellLiveEffectPanel.h"
+#include "FlPresetImportUI.h"
 
 // The actual DSP parameter value is always painted beside the dial by
 // SlotEditor. The old normalized 0-100 hover badge was contradictory (e.g.
@@ -216,6 +217,10 @@ private:
     // adapter; the user-facing selector is the searchable native overlay.
     juce::ComboBox moduleBox;
     SkellSlotPowerDot slotPower;
+    skellpreset::flimport::ImportIcon flImport;
+    std::unique_ptr<juce::FileChooser> flChooser;
+    bool flImportBusy=false;
+    void chooseFlImport();
     SkellModulePicker modulePicker;
     SkellActionButton browseEffects{"BROWSE ALL EFFECTS"},browseExternal{"LOAD A VST3"};
     class CategoryTile final:public juce::Button {

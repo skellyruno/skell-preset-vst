@@ -341,3 +341,7 @@ add_test(NAME SkellPresetCallbackKernelParityTest COMMAND SkellPresetCallbackKer
 
 add_executable(SkellPresetTubeExactCacheTest test_tube_exact_cache.cpp)
 add_test(NAME SkellPresetTubeExactCacheTest COMMAND SkellPresetTubeExactCacheTest)
+
+add_executable(SkellPresetFlPresetImportTest test_fl_preset_import.cpp)
+target_link_libraries(SkellPresetFlPresetImportTest PRIVATE SkellNativeFlangus)
+add_test(NAME SkellPresetFlPresetImportTest COMMAND SkellPresetFlPresetImportTest)

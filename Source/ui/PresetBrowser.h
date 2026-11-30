@@ -100,6 +100,7 @@ private:
     juce::ComboBox genrePicker,genreFilter,sortPicker,artistTierFilter,artistFilter,typeFilter,tierEditor,typeEditor;
     juce::TextEditor pairEditor;
     juce::TextButton metadataButton{"SAVE ORGANIZATION"},relatedButton{"MATCHING PRESETS"},directoryBack{"BACK"};
+    juce::TextButton flImportButton{"Import FL Studio Preset"};
     juce::TextButton importButton{"IMPORT"},exportButton{"SAVE"},
         saveAsButton{"SAVE AS"},
         artworkButton{"SET COVER"},artistButton{"SET ARTIST"},
@@ -109,6 +110,7 @@ private:
     bool chooserActive=false;
     void setChooserActive(bool active);
     void chooseImport();
+    void chooseFlImport();
     // SAVE overwrites the selected personal preset; factories and never-saved
     // chains open SAVE AS. A second click can never queue a duplicate write.
     void saveActivePreset(bool chooseName);

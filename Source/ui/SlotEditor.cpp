@@ -120,6 +120,7 @@ std::array<juce::String,4> titles(int type) {
         case 45:return {"Frequency","Q","Polarity","Trim"};
         case 46:return {"Body","Presence","Control","De-ess"};
         case 48:return {"Drive","Ceiling","Release",""};
+        case 49:return {"Delay","Depth","Stereo","LFO 1 Freq"};
         case 47:return {"Order","Depth","Speed","Delay"};
         default:return {"Level","Tone","Time","Blend"};
     }
@@ -146,6 +147,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     };
     slotPower.setWantsKeyboardFocus(true);
     addAndMakeVisible(slotPower);
+    addChildComponent(flImport);flImport.onClick=[this]{chooseFlImport();};
     modulePicker.onSelect=[this](int type){
         if(onBeforeNativeEdit)onBeforeNativeEdit();
         const bool wasEmpty=processor.slotType(slot)==SkellPresetAudioProcessor::Empty;
@@ -558,6 +560,7 @@ void SlotEditor::applyKnobReadouts() {
             }
             const int module=selectedType;
             if(module==SkellPresetAudioProcessor::LevelerFX){using F=skellpreset::dsp::RecordingLeveler;return i==0?juce::String(F::driveDb(float(v)),1)+" dB":i==1?juce::String(F::ceilingDb(float(v)),1)+" dBFS":juce::String(F::releaseMs(float(v)),0)+" ms";}
+            if(module==SkellPresetAudioProcessor::NativeChorusFX){const auto k=static_cast<std::size_t>(juce::jlimit(0,2,suitePage)*4+i);return juce::String(juce::roundToInt(v*skellpreset::studio::Chorus::maxima[k]));}
             if(module==SkellPresetAudioProcessor::NativeFlangusFX)return juce::String(skellpreset::dsp::NativeFlangus::raw(juce::jlimit(0,1,suitePage)*4+i,float(v)));
             if(module==SkellPresetAudioProcessor::MatchPolishFX){if(i<2)return juce::String((v-.5)*4.,1)+" dB";if(i==2)return juce::String(1.+.65*v,2)+":1";return juce::String(v*5.,1)+" dB max";}
             if(module==SkellPresetAudioProcessor::PhaseRotationFX && i==2)return v>=.5?juce::String("INVERT"):juce::String("NORMAL");
@@ -780,6 +783,7 @@ void SlotEditor::applyKnobReadouts() {
             }
             const int module=selectedType;
             if(module==SkellPresetAudioProcessor::LevelerFX)return juce::jlimit(0.,1.,i==0?(value+12.)/36.:i==1?(value+12.)/12.:(value-20.)/230.);
+            if(module==SkellPresetAudioProcessor::NativeChorusFX){const auto k=static_cast<std::size_t>(juce::jlimit(0,2,suitePage)*4+i);return juce::jlimit(0.,1.,double(juce::roundToInt(juce::jlimit(0.,double(skellpreset::studio::Chorus::maxima[k]),value)))/skellpreset::studio::Chorus::maxima[k]);}
             if(module==SkellPresetAudioProcessor::NativeFlangusFX){using F=skellpreset::dsp::NativeFlangus;const int k=juce::jlimit(0,1,suitePage)*4+i;return F::normalized(k,juce::roundToInt(juce::jlimit(double(F::minimum[k]),double(F::maximum[k]),value)));}
             if(module==SkellPresetAudioProcessor::MatchPolishFX){if(i<2)return juce::jlimit(0.,1.,.5+value/4.);if(i==2)return juce::jlimit(0.,1.,(value-1.)/.65);return juce::jlimit(0.,1.,value/5.);}
             if(module==SkellPresetAudioProcessor::PhaseRotationFX && i==2)return text.contains("invert") || value>0?1.:0.;
@@ -1282,14 +1286,14 @@ void SlotEditor::bindLimiterControls() {
 void SlotEditor::showLimiterPage(int) {limiterPage=0;bindLimiterControls();}
 void SlotEditor::showSuitePage(int page) {
     const int type=processor.slotType(slot);
-    if(type!=SkellPresetAudioProcessor::VocalFeelSuiteFX && type!=SkellPresetAudioProcessor::NativeFlangusFX)return;
-    suitePage=juce::jlimit(0,type==SkellPresetAudioProcessor::NativeFlangusFX?1:3,page);
+    if(type!=SkellPresetAudioProcessor::VocalFeelSuiteFX && type!=SkellPresetAudioProcessor::NativeFlangusFX && type!=SkellPresetAudioProcessor::NativeChorusFX)return;
+    suitePage=juce::jlimit(0,type==SkellPresetAudioProcessor::NativeFlangusFX?1:type==SkellPresetAudioProcessor::NativeChorusFX?2:3,page);
     for(auto& attachment:knobAttachment)attachment.reset();
     const auto prefix="s"+juce::String(slot+1)+"_";
     for(int i=0;i<4;++i)
         knobAttachment[(size_t)i]=
             std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                processor.state,prefix+"p"+juce::String(suitePage*4+i+1),
+                processor.state,prefix+(type==SkellPresetAudioProcessor::NativeChorusFX?"chorusRaw":"p")+juce::String(suitePage*4+i+1),
                 knobs[(size_t)i]);
     for(int i=0;i<4;++i) {
         auto& button=suitePageButtons[(size_t)i];
@@ -1637,7 +1641,7 @@ void SlotEditor::select(int newSlot) {
         showLimiterPage(0);
     if(processor.slotType(slot)==SkellPresetAudioProcessor::StudioDelayFX)
         showDelayPage(0);
-    if(processor.slotType(slot)==SkellPresetAudioProcessor::VocalFeelSuiteFX || processor.slotType(slot)==SkellPresetAudioProcessor::NativeFlangusFX)
+    if(processor.slotType(slot)==SkellPresetAudioProcessor::VocalFeelSuiteFX || processor.slotType(slot)==SkellPresetAudioProcessor::NativeFlangusFX || processor.slotType(slot)==SkellPresetAudioProcessor::NativeChorusFX)
         showSuitePage(0);
     repaint();
 }
@@ -1647,6 +1651,38 @@ void SlotEditor::syncPresentation() {
     liveView.setVisible(false);
     livePanel.setVisible(false);
     processor.requestSlotVisual(eligible && hostedPresentation && isShowing()?slot:-1);
+}
+void SlotEditor::chooseFlImport(){
+    using namespace skellpreset::flimport;
+    const int selected=slot;const auto target=effectForModule(processor.slotType(selected));
+    if(flImportBusy||target==Effect::unknown)return;
+    flImportBusy=true;flImport.setEnabled(false);
+    flChooser=std::make_unique<juce::FileChooser>("Import FL Studio effect preset",juce::File{},"*.fst");
+    juce::Component::SafePointer<SlotEditor> safe(this);
+    flChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+        [safe,selected,target](const juce::FileChooser& chooser){
+            if(!safe)return;
+            auto release=[safe]{if(safe){safe->flImportBusy=false;safe->flImport.setEnabled(true);}};
+            const auto file=chooser.getResult();if(file==juce::File{}){release();return;}
+            if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){release();warning("The selected effect changed. Import again.");return;}
+            chooseRecord(readFile(file),target,safe->flImport,[safe,selected,target,release](Settings settings,bool mixer){
+                if(!safe)return;
+                if(settings.mainDb!=0.f){release();warning("This EQ includes main gain. Import from the main preset menu to preserve it as a standalone rack.");return;}
+                juce::String message="Replace only this effect's controls? Rack routing, wet mix and power remain unchanged.\n\n"+juce::String(settings.notes);
+                if(target==Effect::chorus&&safe->processor.slotType(selected)==SkellPresetAudioProcessor::VocalChorusFX)message+="\n\nThe legacy four-control Chorus becomes the full twelve-control native Chorus.";
+                if(mixer)message+="\n\nExtract one effect only; no other mixer slots or mixer settings are imported.";
+                confirm(message,[safe,selected,target,settings=std::move(settings),release]{
+                    if(!safe)return;
+                    release();
+                    if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){warning("The selected effect changed. Import again.");return;}
+                    if(safe->onBeforeNativeEdit)safe->onBeforeNativeEdit();
+                    const auto result=safe->processor.importFlEffect(selected,settings);
+                    if(safe->onAfterNativeEdit)safe->onAfterNativeEdit();
+                    if(result.failed()){warning(result.getErrorMessage());return;}
+                    safe->select(selected);safe->repaint();
+                },release);
+            },release);
+        });
 }
 void SlotEditor::refreshIfChanged() {
     const auto prefix="s"+juce::String(slot+1)+"_";
@@ -1662,6 +1698,7 @@ void SlotEditor::refreshIfChanged() {
     const bool powerOn=power && power->load()>.5f && type!=SkellPresetAudioProcessor::Empty;
     slotPower.setStatus(powerOn,type!=SkellPresetAudioProcessor::Empty);
     slotPower.setVisible(type!=SkellPresetAudioProcessor::Empty);
+    flImport.setVisible(skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     bool changed=!graphSnapshotValid || type!=lastType || powerOn!=lastPowerOn;
     // 0.5 dB steps bound GUI repaints. The meter is measured on the audio
     // callback and published atomically; no synthetic GR animation.
@@ -1833,7 +1870,7 @@ void SlotEditor::refreshIfChanged() {
                 processor.state,prefix+"p5",studioCompKnee);
         else if(type==SkellPresetAudioProcessor::StudioDelayFX)
             showDelayPage(0);
-        else if(type==SkellPresetAudioProcessor::VocalFeelSuiteFX || type==SkellPresetAudioProcessor::NativeFlangusFX)
+        else if(type==SkellPresetAudioProcessor::VocalFeelSuiteFX || type==SkellPresetAudioProcessor::NativeFlangusFX || type==SkellPresetAudioProcessor::NativeChorusFX)
             showSuitePage(0);
         else if(type==SkellPresetAudioProcessor::StudioLimiterFX) {
             gateFloorAttachment=
@@ -1886,9 +1923,11 @@ void SlotEditor::refreshIfChanged() {
         auto& button=suitePageButtons[(size_t)page];
         constexpr const char* suiteCaptions[]{"VOICE + TONE","DE-ESS + COMP","COLOUR + SPACE","ENERGY + OUT"};
         const bool native=type==SkellPresetAudioProcessor::NativeFlangusFX;
-        button.setButtonText(native?(page==0?"MODULATION":"SPREAD + MIX"):suiteCaptions[page]);
-        button.setTooltip(native?"Native Flangus raw controls":"Vocal Feel Suite: 16 real parameters across four pages");
-        button.setVisible(type==SkellPresetAudioProcessor::VocalFeelSuiteFX || (native && page<2));
+        const bool rawChorus=type==SkellPresetAudioProcessor::NativeChorusFX;
+        constexpr const char* chorusCaptions[]{"MODULATION","LFO SHAPES","CROSSOVER",""};
+        button.setButtonText(rawChorus?chorusCaptions[page]:native?(page==0?"MODULATION":"SPREAD + MIX"):suiteCaptions[page]);
+        button.setTooltip(rawChorus?"Fruity Chorus raw controls":native?"Native Flangus raw controls":"Vocal Feel Suite: 16 real parameters across four pages");
+        button.setVisible(type==SkellPresetAudioProcessor::VocalFeelSuiteFX || (native && page<2) || (rawChorus && page<3));
     }
     vocalFeelStyleButton.setVisible(type==SkellPresetAudioProcessor::VocalFeelSuiteFX);
     suiteSpectrumButton.setVisible(false);suiteSpectrumButton.setBounds({});
@@ -1962,6 +2001,7 @@ void SlotEditor::resized() {
     // A common bounded parameter area for every native effect. Individual
     // family treatments are painted behind these real APVTS controls.
     slotPower.setBounds(843,22,40,40);
+    flImport.setBounds(792,27,46,31);
     layoutParameterControls(processor.slotType(slot));
 }
 void SlotEditor::layoutParameterControls(int type){
@@ -2021,6 +2061,10 @@ bool SlotEditor::testPopupLayoutsForTest() const {
 }
 std::array<juce::String,4> SlotEditor::titlesForHardware(int type) const {
     auto labels=titles(type);
+    if(type==SkellPresetAudioProcessor::NativeChorusFX){
+        constexpr const char* names[3][4]={{"Delay","Depth","Stereo","LFO 1 Freq"},{"LFO 2 Freq","LFO 3 Freq","LFO 1 Wave","LFO 2 Wave"},{"LFO 3 Wave","Cross Type","Cross Cutoff","Wet Only"}};
+        for(std::size_t i=0;i<4;++i)labels[i]=names[juce::jlimit(0,2,suitePage)][i];
+    }
     if(type==SkellPresetAudioProcessor::NativeFlangusFX && suitePage==1)labels={"Spread","Cross","Dry","Wet"};
     if(type==SkellPresetAudioProcessor::AlchemistMatchFinishFX && matchPage==1)
         labels={"Envelope Centre","Reference Level","Output Trim","Gain Smoothing"};
@@ -4482,6 +4526,8 @@ bool SlotEditor::testIntegratedEffectLayout() const {
     for(const auto& button:matchPageButtons)
         if(button.isVisible() && categoryBounds.intersects(button.getBounds()))return false;
     if(slotPower.isVisible()!=(faceType!=SkellPresetAudioProcessor::Empty))return false;
+    if(flImport.isVisible()!=(skellpreset::flimport::effectForModule(faceType)!=skellpreset::flimport::Effect::unknown)||
+       flImport.getBounds().intersects(slotPower.getBounds())||!getLocalBounds().contains(flImport.getBounds()))return false;
     const bool empty=faceType==SkellPresetAudioProcessor::Empty &&
         !modulePicker.isVisible() && !installedBrowser.isVisible();
     if(browseEffects.isVisible()!=empty || browseExternal.isVisible()!=empty)return false;
