@@ -710,7 +710,7 @@ void PresetBrowser::resized(){
         importButton.setBounds(18,getHeight()-70,166,28);
         exportButton.setBounds(18,getHeight()-36,166,28);
     }
-    if(!detailsOpen){const int count=resultCount();scroll=juce::jlimit(0,std::max(0,count-pageCapacity()),scroll);}
+    if(!detailsOpen){const int totalResults=resultCount();scroll=juce::jlimit(0,std::max(0,totalResults-pageCapacity()),scroll);}
 }
 void PresetBrowser::setChooserActive(bool active) {
     chooserActive=active;

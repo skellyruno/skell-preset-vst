@@ -1681,7 +1681,7 @@ static int plainRackParity() {
 // serialized real processBlock calls, excluding input generation from timing.
 // Profiling one effect at a time identifies likely hotspots; it is not an
 // additive prediction of a complete rack or a DAW scheduling guarantee.
-static int rackPerformance(bool profile) {
+static int rackPerformance(bool profile,double duration=2.) {
     using P=SkellPresetAudioProcessor;
     constexpr int types[]{P::Gate,P::EQ,P::Compressor,P::DeEsser,
         P::SkelldizerFX,P::StudioEQFX,P::StudioCompressorFX,P::StudioFastDistFX,
@@ -1725,8 +1725,10 @@ static int rackPerformance(bool profile) {
         }
         std::sort(ratios.begin(),ratios.end());
         const auto p95=ratios[static_cast<std::size_t>(.95*(ratios.size()-1))];
-        std::printf("RACK-PERF rate=%.0f instances=%d only=%d effect=%d avg=%.5f p95=%.5f max=%.5f misses=%d/%d peak=%.9f sum=%.12f latency=%d\n",
-            sr,count,only,only>=0?types[only]:-1,total/blocks,p95,ratios.back(),misses,blocks,peak,sum,racks.front()->getLatencySamples());
+        const auto p99=ratios[static_cast<std::size_t>(.99*(ratios.size()-1))];
+        const auto p50=ratios[static_cast<std::size_t>(.50*(ratios.size()-1))];
+        std::printf("RACK-PERF rate=%.0f instances=%d only=%d effect=%d avg=%.5f p50=%.5f p95=%.5f p99=%.5f max=%.5f misses=%d/%d peak=%.9f sum=%.12f latency=%d\n",
+            sr,count,only,only>=0?types[only]:-1,total/blocks,p50,p95,p99,ratios.back(),misses,blocks,peak,sum,racks.front()->getLatencySamples());
         std::fflush(stdout);
         for(auto& p:racks)p->releaseResources();
         return peak>0.;
@@ -1736,7 +1738,7 @@ static int rackPerformance(bool profile) {
         for(int n=0;n<P::slotCount;++n)if(!run(96000.,1,n,1.))return 1;
         return run(96000.,1,-1,1.)?0:1;
     }
-    return run(48000.,20,-1,2.)&&run(96000.,10,-1,2.)&&run(96000.,20,-1,2.)?0:1;
+    return run(48000.,20,-1,duration)&&run(96000.,10,-1,duration)&&run(96000.,20,-1,duration)?0:1;
 }
 
 int stress() {
@@ -3249,6 +3251,7 @@ int main(int argc,char** argv) {
     if(argc==2 && juce::String(argv[1])=="--rack-profile")return rackPerformance(true);
     if(argc==2 && juce::String(argv[1])=="--plain-rack-parity")return plainRackParity();
     if(argc==2 && juce::String(argv[1])=="--rack-sustained")return rackPerformance(false);
+    if(argc==2 && juce::String(argv[1])=="--rack-sustained-long")return rackPerformance(false,10.);
     if(argc==2 && juce::String(argv[1])=="--smoke-mono")return monoSmoke();
     if(argc==2 && juce::String(argv[1])=="--stereo-separation")return stereoSeparationSmoke();
     if(argc==7 && juce::String(argv[1])=="--factory-override") {

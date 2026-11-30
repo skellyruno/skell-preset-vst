@@ -8,6 +8,10 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#if (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)) && !defined(__FMA__) && !defined(__AVX2__)
+#include <emmintrin.h>
+#define SKELL_ROOM_SSE2 1
+#endif
 
 namespace skellpreset::dsp {
 
@@ -42,6 +46,38 @@ struct VoxRackRoom {
             return output;
         }
     };
+    static float combBank(std::array<Comb,8>& bank,float input,float damping,float feedback) noexcept {
+#if defined(SKELL_ROOM_SSE2)
+        // Eight independent combs: compute four recurrences in parallel,
+        // preserve the original sequential reduction (no reassociation).
+        const __m128 d=_mm_set1_ps(damping), inv=_mm_set1_ps(1.f-damping);
+        const __m128 f=_mm_set1_ps(feedback), x=_mm_set1_ps(input);
+        const __m128 hi=_mm_set1_ps(8.f),lo=_mm_set1_ps(-8.f);
+        const __m128 sign=_mm_set1_ps(-0.f), tiny=_mm_set1_ps(1.e-20f);
+        float sum=0.f;
+        for(size_t k=0;k<8;k+=4){
+            auto& a=bank[k];auto& b=bank[k+1];auto& c=bank[k+2];auto& e=bank[k+3];
+            float& pa=a.data[a.pos];float& pb=b.data[b.pos];float& pc=c.data[c.pos];float& pe=e.data[e.pos];
+            const float oa=pa,ob=pb,oc=pc,oe=pe;
+            const __m128 out=_mm_setr_ps(oa,ob,oc,oe);
+            const __m128 prior=_mm_setr_ps(a.filter,b.filter,c.filter,e.filter);
+            __m128 next=_mm_add_ps(_mm_mul_ps(out,inv),_mm_mul_ps(prior,d));
+            next=_mm_andnot_ps(_mm_cmplt_ps(_mm_andnot_ps(sign,next),tiny),next);
+            const __m128 wr=_mm_max_ps(lo,_mm_min_ps(hi,_mm_add_ps(x,_mm_mul_ps(next,f))));
+            alignas(16) float state[4],value[4];_mm_store_ps(state,next);_mm_store_ps(value,wr);
+            a.filter=state[0];b.filter=state[1];c.filter=state[2];e.filter=state[3];
+            pa=value[0];pb=value[1];pc=value[2];pe=value[3];
+            if(++a.pos==a.data.size())a.pos=0;
+            if(++b.pos==b.data.size())b.pos=0;
+            if(++c.pos==c.data.size())c.pos=0;
+            if(++e.pos==e.data.size())e.pos=0;
+            sum+=oa;sum+=ob;sum+=oc;sum+=oe;
+        }
+        return sum;
+#else
+        float sum=0.f;for(auto& c:bank)sum+=c.tickPrepared(input,damping,feedback);return sum;
+#endif
+    }
     struct Allpass {
         std::vector<float> data;
         size_t pos=0;
@@ -140,8 +176,7 @@ struct VoxRackRoom {
             auto& pre=predelay[(size_t)ch];
             pre[head]=input[ch]-highpass[(size_t)ch];
             const float after=(pre[tapOld]*(1.f-alpha)+pre[tapNow]*alpha)*.015f;
-            float y=0.f;
-            for(auto& c:combs[(size_t)ch])y+=c.tickPrepared(after,damping,feedback);
+            float y=combBank(combs[(size_t)ch],after,damping,feedback);
             for(auto& diffusionStage:allpasses[(size_t)ch])
                 y=diffusionStage.tickPrepared(y);
             output[ch]=clamp(y*3.f,-8.f,8.f);
@@ -207,3 +242,6 @@ struct VoxRackSmoothCompressor {
     }
 };
 } // namespace skellpreset::dsp
+#ifdef SKELL_ROOM_SSE2
+#undef SKELL_ROOM_SSE2
+#endif

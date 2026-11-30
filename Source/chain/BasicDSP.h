@@ -5,6 +5,8 @@
 #include <cmath>
 #include <vector>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 
 namespace skellpreset::dsp {
 constexpr double pi = 3.14159265358979323846;
@@ -151,6 +153,19 @@ struct Gate {
     bool open=false;
     double timingRate=0.,detectPole=0.,attackPole=0.,releasePole=0.;
     float timingAttack=0.f,timingRelease=0.f;
+    float cachedOpenDb=std::numeric_limits<float>::quiet_NaN(),cachedCloseDb=std::numeric_limits<float>::quiet_NaN();
+    float openAmp=0.f,closeAmp=0.f;
+    // Find the binary32 detector value at the actual rounded dB comparison
+    // boundary. Use the original libm law, not an approximate inverse.
+    static float gateBoundary(float db) noexcept {
+        std::uint32_t lo=0,hi=0x7f7fffffu;
+        while(lo<hi){
+            const std::uint32_t mid=lo+(hi-lo)/2;
+            float x=0.f;std::memcpy(&x,&mid,sizeof(x));
+            if(gainToDb(x)>=db)hi=mid;else lo=mid+1;
+        }
+        float x=0.f;std::memcpy(&x,&lo,sizeof(x));return x;
+    }
     void prepare(double rate) noexcept {sr=std::max(8000.,rate);envelope=0;gain=0;holdRemaining=0;open=false;}
     float processGain(float detector) noexcept {
         // Schmitt thresholds and a hold timer prevent quiet-consonant chatter.
@@ -164,14 +179,29 @@ struct Gate {
         const double input=std::isfinite(detector)?std::abs((double)detector):0.;
         envelope=a*envelope+(1-a)*input;
         if(envelope<1.e-20)envelope=0.;
-        const float level=gainToDb((float)envelope);
-        if(level>=threshold){open=true;holdRemaining=(int)(sr*.001*clamp(holdMs,0.f,250.f));}
+        const float detectorLevel=(float)envelope;
+        const float closeDb=threshold-clamp(hysteresisDb,0.f,12.f);
+        bool above=false,below=false;
+        if constexpr(sizeof(float)==sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559){
+            if(std::isfinite(threshold)&&threshold>=-180.f&&threshold<=60.f&&closeDb>=-180.f){
+                if(cachedOpenDb!=threshold){cachedOpenDb=threshold;openAmp=gateBoundary(threshold);}
+                if(cachedCloseDb!=closeDb){cachedCloseDb=closeDb;closeAmp=gateBoundary(closeDb);}
+                above=detectorLevel>=openAmp;below=detectorLevel<closeAmp;
+                // Retain direct evaluation in a conservative neighborhood of
+                // either rounding boundary, including non-monotone libm edge
+                // rounding on a different supported compiler/platform.
+                if(std::abs(detectorLevel-openAmp)<=openAmp*1.e-5f ||
+                   std::abs(detectorLevel-closeAmp)<=closeAmp*1.e-5f){
+                    const float level=gainToDb(detectorLevel);above=level>=threshold;below=level<closeDb;
+                }
+            } else {const float level=gainToDb(detectorLevel);above=level>=threshold;below=level<closeDb;}
+        }else {const float level=gainToDb(detectorLevel);above=level>=threshold;below=level<closeDb;}
+        if(above){open=true;holdRemaining=(int)(sr*.001*clamp(holdMs,0.f,250.f));}
         else {
             // Count real elapsed hold samples even inside the hysteresis band.
             // Otherwise an intermediate-level signal pauses the hold timer.
             if(holdRemaining>0)--holdRemaining;
-            if(open && holdRemaining==0 && level<threshold-clamp(hysteresisDb,0.f,12.f))
-                open=false;
+            if(open && holdRemaining==0 && below)open=false;
         }
         const float goal=open?1.f:0.f;
         const auto smooth=goal>gain?attackPole:releasePole;

@@ -368,8 +368,12 @@ public:
         const double p=std::abs((double)x*scale);
         double shape=0.;
         if(p<2147483648.){
-            const size_t at=(size_t)std::min(8191.,p);
-            const double frac=p-std::trunc(p);
+            // p is nonnegative and strictly below INT32_MAX+1. One
+            // exact integer truncation supplies both the table index and
+            // fractional interpolation, including out-of-table magnitudes.
+            const auto whole=static_cast<std::uint32_t>(p);
+            const size_t at=static_cast<size_t>(std::min(std::uint32_t{8191},whole));
+            const double frac=p-static_cast<double>(whole);
             const auto& tab=table?*table:tables()[index];
             shape=(tab[at]+(tab[at+1]-tab[at])*frac)*(double)wet;
             if(std::signbit(x))shape=-shape;

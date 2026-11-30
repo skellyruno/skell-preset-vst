@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <limits>
 using namespace skellpreset::dsp;
 struct LegacyCompressor {
     double sampleRate=48000, envelope=0;
@@ -84,8 +85,36 @@ static bool timingParity() {
     return true;
 }
 
+static bool gateBoundaryParity() {
+    // Drive the exact detector across each rounded threshold, including
+    // neighboring floats, floor behavior, reset and changed thresholds.
+    for(double rate:{32000.,44100.,48000.,88200.,96000.,192000.}) {
+        Gate a;LegacyGate b;a.prepare(rate);b.prepare(rate);
+        for(float threshold:{-181.f,-180.f,-90.f,-75.f,-54.333f,-38.f,-5.f,0.f,60.f,61.f}) {
+            for(float hysteresis:{0.f,.001f,4.f,12.f}) {
+                a.threshold=b.threshold=threshold;a.hysteresisDb=b.hysteresisDb=hysteresis;
+                a.holdMs=b.holdMs=0.f;
+                for(float edge:{threshold,threshold-hysteresis}) {
+                    const float near=dbToGain(edge);
+                    for(float x:{0.f,std::nextafter(near,0.f),near,
+                                 std::nextafter(near,std::numeric_limits<float>::infinity()),
+                                 near*.9999f,near*1.0001f,std::numeric_limits<float>::quiet_NaN()}) {
+                        // Initialize the envelope at the same input to make
+                        // threshold equality exercise the original rounding.
+                        a.envelope=b.envelope=std::isfinite(x)?x:0.f;
+                        a.open=b.open=true;a.holdRemaining=b.holdRemaining=0;
+                        if(a.processGain(x)!=b.processGain(x)||a.open!=b.open||
+                            a.holdRemaining!=b.holdRemaining||a.gain!=b.gain)return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
 int main() {
-    if(!timingParity()){std::cerr<<"FAIL timing parity\n";return 1;}
+    if(!timingParity() || !gateBoundaryParity()){std::cerr<<"FAIL timing parity\n";return 1;}
     for(double rate:{44100.,48000.,96000.}) {
         Biquad bell,cut;
         bell.setPeak(rate,1800.,9.,1.2); cut.setHighPass(rate,100.);

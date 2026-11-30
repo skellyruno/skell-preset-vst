@@ -70,6 +70,22 @@ int main() {
         assert(oldComb.tick(x,d,f)==newComb.tickPrepared(x,d,f));
         assert(oldPass.tick(x)==newPass.tickPrepared(x));
     }
+    // Test the entire SIMD bank against the original sequential recurrence.
+    // Include unequal delay lengths, wrapping, resets and changing controls.
+    for(double rate:{32000.,44100.,48000.,88200.,96000.,192000.}) {
+        std::array<VoxRackRoom::Comb,8> scalar,batched;
+        for(size_t i=0;i<scalar.size();++i){
+            const int length=(int)(rate/44100.*VoxRackRoom::combLengths[i]);
+            scalar[i].prepare(length);batched[i].prepare(length);
+        }
+        for(int n=0;n<100000;++n){
+            if(n%17011==0)for(size_t i=0;i<scalar.size();++i){scalar[i].reset();batched[i].reset();}
+            const float x=8.f*std::sin(n*.037f),d=.4f*(.5f+.5f*std::cos(n*.005f)),f=.7f+.28f*(.5f+.5f*std::sin(n*.007f));
+            float expected=0.f;for(auto& c:scalar)expected+=c.tickPrepared(x,d,f);
+            assert(expected==VoxRackRoom::combBank(batched,x,d,f));
+            for(size_t i=0;i<scalar.size();++i){assert(scalar[i].pos==batched[i].pos);assert(scalar[i].filter==batched[i].filter);}
+        }
+    }
     for(double rate:{32000.,44100.,48000.,88200.,96000.,192000.})run(rate);
     std::cout<<"PASS authorized VoxRack stereo Freeverb and smooth-knee compressor\n";
 }
