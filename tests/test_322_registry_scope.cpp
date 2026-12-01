@@ -18,7 +18,12 @@
 using skellpreset::registry::effects;
 using skellpreset::visual::LiveAudioScope;
 int main(){
-    static_assert(skellpreset::registry::count()==54);
+    static_assert(skellpreset::registry::count()==58);
+    SKELL_REQUIRE(std::string_view(skellpreset::registry::at(53).name)=="Native FL Compressor Trial");
+    SKELL_REQUIRE(std::string_view(skellpreset::registry::at(54).name)=="Fruity Limiter / Imported");
+    SKELL_REQUIRE(std::string_view(skellpreset::registry::at(55).name)=="Maximus / Imported");
+    SKELL_REQUIRE(std::string_view(skellpreset::registry::at(56).name)=="Soundgoodizer / Imported");
+    SKELL_REQUIRE(std::string_view(skellpreset::registry::at(57).name)=="Fruity Reeverb 2 / Imported");
     for(int id=0;id<skellpreset::registry::count();++id){
         const auto& effect=skellpreset::registry::at(id);
         SKELL_REQUIRE(effect.id==id);
