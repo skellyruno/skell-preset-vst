@@ -56,7 +56,7 @@ int main(){
               && loaded.micGateRelease==160.f
               && loaded.micGateHold==55.f
                && loaded.micGateAttackMs==4.f && loaded.micGateHysteresisDb==3.f && loaded.micGateDepth==1.f
-              && !loaded.auxTapMain[0] && !loaded.auxTapMain[1] && !loaded.auxTapMain[2]
+              && !loaded.auxTapMain[0] && !loaded.auxTapMain[1] && !loaded.auxTapMain[2]&&!loaded.auxInlineReturn[0]&&loaded.slots[0].duckRack==0
               && loaded.stereoSeparation==0
               && !loaded.slots[0].duckOn
               && !loaded.slots[0].rightFirst && !loaded.slots[0].dubDuckOn
@@ -97,7 +97,7 @@ int main(){
         slot.params.fill(.5f);
     }
     first.activeSlotCount=14;
-    first.auxTapMain[1]=true;
+    first.auxTapMain[1]=true;first.auxInlineReturn[1]=true;first.slots[2].duckRack=1;
     first.micPreOn=true;
     first.micPreInput=1;  // generic condenser input
     first.micPreTarget=3; // generic air output
@@ -123,7 +123,7 @@ int main(){
           &&second.micGateOn &&second.micGateThreshold==-31.f
           &&second.micGateRelease==250.f &&second.micGateHold==83.f
            &&second.micGateAttackMs==11.f &&second.micGateHysteresisDb==7.f &&second.micGateDepth==.6f
-          &&!second.auxTapMain[0]&&second.auxTapMain[1]&&!second.auxTapMain[2]
+          &&!second.auxTapMain[0]&&second.auxTapMain[1]&&!second.auxTapMain[2]&&second.auxInlineReturn[1]&&second.slots[2].duckRack==1
           &&second.stereoSeparation==-43
           &&second.slots[2].duckOn &&!second.slots[3].duckOn
           &&second.slots[2].rightFirst && !second.slots[3].rightFirst

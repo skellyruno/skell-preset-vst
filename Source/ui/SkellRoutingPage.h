@@ -14,8 +14,9 @@ public:
     explicit SkellRoutingPage(P& p):processor(p),auxRacks(p){
         source.addItem("Your vocal (default)",1);source.addItem("Raw microphone",2);
         source.addItem("Effect input",3);source.addItem("External DAW input",4);
+        for(int lane=1;lane<=P::auxRackCount;++lane)source.addItem("Rack "+juce::String(lane)+" (pre-return)",4+lane);
         source.setSelectedId(1,juce::dontSendNotification);
-        source.setTooltip("Choose the signal that ducks the effect. Link or update to apply.");
+        source.setTooltip("Rack keys use the earlier completed pre-return signal, even when muted. Source latency must not exceed the target timeline. Invalid rack keys are silent. Link or update to apply.");
         addAndMakeVisible(source);source.onChange=[this]{refresh();};
         connect.setButtonText("CONNECT");disconnect.setButtonText("DISCONNECT");
         edit.setButtonText("EDIT EFFECT");back.setButtonText("CLOSE");add.setButtonText("+ ADD EFFECT");add.setTooltip("Link an existing effect or insert a new sidechained effect");add.onClick=[this]{showAddMenu();};
@@ -163,7 +164,7 @@ public:
             Theme::fittedText(g,"Add an existing effect or create a new one.",{318,230,getWidth()-342,24},13.f,Theme::muted,false,juce::Justification::centred);
         }
         Theme::fittedText(g,juce::String(linkedCount)+" linked effects",{318,482,getWidth()-342,19},12.f,Theme::muted);
-        Theme::fittedText(g,"External source requires a DAW sidechain input.",
+        Theme::fittedText(g,"External needs a DAW input. Rack keys need an earlier, latency-compatible source.",
             {24,getHeight()-37,getWidth()-48,22},11.f,Theme::muted);
     }
     bool testAddRackForTest(){
@@ -180,7 +181,7 @@ public:
         showRackView(false);if(!valid(id))return false;
         const auto prefix=slotPrefix(id);
         const auto suffix=prefix+P::sidechainEnableSuffix(processor.slotType(id));
-        const float oldOn=read(suffix),oldExternal=read(prefix+"duckExternal"),oldSource=read(prefix+"duckSource");
+        const float oldOn=read(suffix),oldExternal=read(prefix+"duckExternal"),oldSource=read(prefix+"duckSource"),oldRack=read(prefix+"duckRack");
         selectTarget(id);source.setSelectedId(4,juce::dontSendNotification);
         const bool unchanged=read(suffix)==oldOn && read(prefix+"duckExternal")==oldExternal;
         apply(true,false);const bool linked=isConnected(id) && read(prefix+"duckExternal")>.5f;
@@ -198,7 +199,7 @@ public:
         const bool previewPreserved=source.getSelectedId()==1 && committedSource(id)==4 &&
             connect.getButtonText()=="UPDATE SOURCE";
         apply(false,false);const bool removed=!isConnected(id);
-        set(suffix,oldOn);set(prefix+"duckExternal",oldExternal);set(prefix+"duckSource",oldSource);
+        set(suffix,oldOn);set(prefix+"duckExternal",oldExternal);set(prefix+"duckSource",oldSource);set(prefix+"duckRack",oldRack);
         refresh();const bool stable=!refresh();
         return unchanged&&linked&&unlinkLabel&&previewSafe&&updated&&hostFollow&&previewPreserved&&removed&&stable;
     }
@@ -282,7 +283,8 @@ private:
     }
     int committedSource(int id) const {
         const auto prefix=slotPrefix(id);
-        return read(prefix+"duckExternal")>.5f?4:juce::jlimit(1,3,1+(int)read(prefix+"duckSource"));
+        const int rack=juce::jlimit(0,P::auxRackCount,(int)read(prefix+"duckRack"));
+        return read(prefix+"duckExternal")>.5f?4:rack>0?4+rack:juce::jlimit(1,3,1+(int)read(prefix+"duckSource"));
     }
     void apply(bool on,bool journal=true){
         if(!valid(target))return;
@@ -294,6 +296,7 @@ private:
             const int chosen=source.getSelectedId();
             set(prefix+"duckSource",(float)juce::jlimit(0,2,chosen-1));
             set(prefix+"duckExternal",chosen==4?1.f:0.f);
+            set(prefix+"duckRack",(float)juce::jlimit(0,P::auxRackCount,chosen-4));
         }
         set(prefix+P::sidechainEnableSuffix(processor.slotType(target)),on?1.f:0.f);
         if(journal && onAfterChange)onAfterChange();

@@ -67,6 +67,8 @@ public:
     int auxLane(int slot) const noexcept;
     bool auxRackEnabled(int lane) const noexcept;
     bool auxRackTapMain(int lane) const noexcept;
+    bool auxRackInlineReturn(int lane) const noexcept;
+    void setAuxRackInlineReturn(int lane,bool inlineReturn);
     void setAuxRackTapMain(int lane,bool tapMain);
     void setAuxRackEnabled(int lane,bool enabled);
     bool assignAuxLane(int slot,int lane);
@@ -308,13 +310,16 @@ private:
     std::array<juce::AudioBuffer<float>,auxRackCount> auxWork;
     std::array<skellpreset::dsp::StereoSampleDelay,auxRackCount+1> lanePdc;
     std::array<bool,auxRackCount+1> laneHistoryUsed{};
+    std::array<skellpreset::dsp::StereoSampleDelay,auxRackCount> inlineMainPdc;
+    std::array<skellpreset::dsp::DetectorHistory,auxRackCount> auxKeyHistory;
+    std::array<bool,auxRackCount> inlineHistoryUsed{};
     std::array<juce::SmoothedValue<float>,auxRackCount> auxSendSmooth,auxReturnSmooth;
-    std::array<std::atomic<float>*,auxRackCount> rawAuxEnabled{},rawAuxSend{},rawAuxReturn{},rawAuxTapMain{};
+    std::array<std::atomic<float>*,auxRackCount> rawAuxEnabled{},rawAuxSend{},rawAuxReturn{},rawAuxTapMain{},rawAuxInlineReturn{};
     int hostChunkCapacity=512;
     struct Controls {
         int type=0;bool on=false;float wet=1;float eqLowCut=0,eqHighCut=0;
         bool duckOn=false,rightFirst=false,parallelReturn=false,duckExternal=false;
-        int duckSource=0,lane=0;
+        int duckSource=0,lane=0,duckRack=0;
         float duckDepth=.65f,duckThreshold=-32.f,duckRelease=320.f,
               duckAttack=12.f;
         float limitAttack=0.f,limitRelease=70.f;
@@ -354,7 +359,7 @@ private:
         std::atomic<float>* wet=nullptr;
         std::atomic<float>* eqLowCut=nullptr,*eqHighCut=nullptr;
         std::atomic<float>* duckOn=nullptr,*duckDepth=nullptr;
-        std::atomic<float>* rightFirst=nullptr,*dubDuckOn=nullptr,*duckSource=nullptr,*parallelReturn=nullptr,*duckExternal=nullptr,*duckEffect=nullptr;
+        std::atomic<float>* rightFirst=nullptr,*dubDuckOn=nullptr,*duckSource=nullptr,*parallelReturn=nullptr,*duckExternal=nullptr,*duckEffect=nullptr,*duckRack=nullptr;
         std::atomic<float>* duckThreshold=nullptr,*duckRelease=nullptr,
                           *duckAttack=nullptr;
         std::atomic<float>* limitAttack=nullptr,*limitRelease=nullptr;

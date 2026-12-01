@@ -41,7 +41,7 @@ struct Slot {
     // Native v2 optional extension, default OFF on original archives.
     bool duckOn=false;
     bool rightFirst=false,dubDuckOn=false; // optional v2, legacy off
-    int duckSource=0,auxLane=0;
+    int duckSource=0,auxLane=0,duckRack=0;
     bool parallelReturn=false,duckExternal=false,duckEffect=false;
     float duckDepth=.65f,duckThreshold=-32.f,duckRelease=320.f,
           duckAttack=12.f;
@@ -68,7 +68,7 @@ struct Document {
     // -96..+96 (negative widens, positive merges, 0 neutral). Absent in older
     // packages, so every existing preset loads at verified neutral.
     int stereoSeparation = 0;
-    std::array<bool,3> auxEnabled{},auxTapMain{};
+    std::array<bool,3> auxEnabled{},auxTapMain{},auxInlineReturn{};
     std::array<float,3> auxSend{{1.f,1.f,1.f}},auxReturn{{.35f,.35f,.35f}};
     // Independent optional MIC preamp; legacy archives remain neutral/off.
     bool micTubeOn=false;

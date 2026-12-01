@@ -12,17 +12,17 @@ class SkellAuxRacksPage final : public juce::Component {
     struct Column : juce::Component {
         juce::Component content;
         juce::Viewport viewport;
-        SkellActionButton add{"+ ADD EFFECT"}, power{"ON"},tap{"TAP: MIC"};
+        SkellActionButton add{"+ ADD EFFECT"}, power{"ON"},tap{"TAP: MIC"},join{"RETURN: END"};
         juce::Slider send,returnGain;
         std::array<SkellActionButton,P::slotCount> rows,move;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sendAttachment,returnAttachment;
         Column(){
-            addAndMakeVisible(add);addAndMakeVisible(power);addAndMakeVisible(tap);tap.setTooltip("Choose post-MIC or main chain immediately before the first assigned effect. Return remains at the output; stop playback before changing routing.");addAndMakeVisible(send);addAndMakeVisible(returnGain);
+            addAndMakeVisible(add);addAndMakeVisible(power);addAndMakeVisible(tap);addAndMakeVisible(join);tap.setTooltip("Tap post-MIC or the main chain before the first assigned effect. Stop playback before topology changes.");join.setTooltip("End: sum at output. Inline: sum immediately after the last assigned effect, before later main effects. Stop playback before topology changes.");addAndMakeVisible(send);addAndMakeVisible(returnGain);
             viewport.setViewedComponent(&content,false);viewport.setScrollBarsShown(true,false);addAndMakeVisible(viewport);
             for(auto* s:{&send,&returnGain}){s->setSliderStyle(juce::Slider::LinearHorizontal);s->setTextBoxStyle(juce::Slider::TextBoxRight,false,45,20);}
             for(int i=0;i<P::slotCount;++i){content.addChildComponent(rows[(size_t)i]);content.addChildComponent(move[(size_t)i]);move[(size_t)i].setButtonText("X");move[(size_t)i].setTooltip("Move effect back to main rack");}
         }
-        void resized() override {const int w=getWidth(),h=getHeight();power.setBounds(w-67,9,57,26);tap.setBounds(10,38,w-20,25);send.setBounds(10,84,w-20,25);returnGain.setBounds(10,131,w-20,25);viewport.setBounds(10,167,w-20,juce::jmax(1,h-214));add.setBounds(10,h-40,w-20,30);}
+        void resized() override {const int w=getWidth(),h=getHeight();power.setBounds(w-67,9,57,26);const int half=juce::jmax(1,(w-24)/2);tap.setBounds(10,38,half,25);join.setBounds(14+half,38,juce::jmax(1,w-24-half),25);send.setBounds(10,84,w-20,25);returnGain.setBounds(10,131,w-20,25);viewport.setBounds(10,167,w-20,juce::jmax(1,h-214));add.setBounds(10,h-40,w-20,30);}
     };
 public:
     explicit SkellAuxRacksPage(P& p):processor(p){
@@ -35,6 +35,7 @@ public:
             addChildComponent(c);c.add.onClick=[this,lane]{showAdd(lane);};
             c.power.onClick=[this,lane]{before();processor.setAuxRackEnabled(lane,!processor.auxRackEnabled(lane));after();refresh();};
             c.tap.onClick=[this,lane]{before();processor.setAuxRackTapMain(lane,!processor.auxRackTapMain(lane));after();refresh();};
+            c.join.onClick=[this,lane]{before();processor.setAuxRackInlineReturn(lane,!processor.auxRackInlineReturn(lane));after();refresh();};
             const auto prefix="auxRack"+juce::String(lane);
             c.sendAttachment=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.state,prefix+"Send",c.send);
             c.returnAttachment=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.state,prefix+"Return",c.returnGain);
@@ -55,6 +56,8 @@ public:
             c.power.setToggleState(processor.auxRackEnabled(lane),juce::dontSendNotification);
             const auto tapLabel=processor.auxRackTapMain(lane)?"TAP: MAIN":"TAP: MIC";
             if(c.tap.getButtonText()!=tapLabel){c.tap.setButtonText(tapLabel);changed=true;}
+            const auto joinLabel=processor.auxRackInlineReturn(lane)?"RETURN: IN":"RETURN: END";
+            if(c.join.getButtonText()!=joinLabel){c.join.setButtonText(joinLabel);changed=true;}
             int row=0;
             for(int s=0;s<P::slotCount;++s){const auto k=(size_t)s;const bool assigned=active(s)&&processor.auxLane(s)==lane&&processor.slotType(s)!=P::Empty;
                 if(c.rows[k].isVisible()!=assigned){c.rows[k].setVisible(assigned);c.move[k].setVisible(assigned);changed=true;}}

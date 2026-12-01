@@ -115,6 +115,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         r.parallelReturn=state.getRawParameterValue(prefix+"parallelReturn");
         r.duckExternal=state.getRawParameterValue(prefix+"duckExternal");
         r.duckEffect=state.getRawParameterValue(prefix+"duckEffect");
+        r.duckRack=state.getRawParameterValue(prefix+"duckRack");
         r.duckDepth=state.getRawParameterValue(prefix+"duckDepth");
         r.duckThreshold=state.getRawParameterValue(prefix+"duckThreshold");
         r.duckRelease=state.getRawParameterValue(prefix+"duckRelease");
@@ -169,7 +170,8 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         rawAuxEnabled[(size_t)i]=state.getRawParameterValue(pre+"On");
         rawAuxSend[(size_t)i]=state.getRawParameterValue(pre+"Send");
         rawAuxReturn[(size_t)i]=state.getRawParameterValue(pre+"Return");
-        rawAuxTapMain[(size_t)i]=state.getRawParameterValue(pre+"TapMain");}
+        rawAuxTapMain[(size_t)i]=state.getRawParameterValue(pre+"TapMain");
+        rawAuxInlineReturn[(size_t)i]=state.getRawParameterValue(pre+"InlineReturn");}
     for(int k=0;k<4;k++)rawGlobal.macros[(size_t)k]=state.getRawParameterValue("macro"+juce::String(k+1));
     addProgramIdentityListeners();
     // New instances start with a clean, latency-free rack. APVTS slot type
@@ -484,6 +486,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
             juce::ParameterID{"auxRack"+juce::String(i)+"TapMain",1},
             "Send rack "+juce::String(i)+" tap at first effect",false,
             juce::AudioParameterBoolAttributes().withAutomatable(false)));
+    for(int i=1;i<=auxRackCount;++i)
+        p.add(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID{"auxRack"+juce::String(i)+"InlineReturn",1},
+            "Send rack "+juce::String(i)+" inline return",false,
+            juce::AudioParameterBoolAttributes().withAutomatable(false)));
+    for(int s=1;s<=slotCount;++s)
+        p.add(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{"s"+juce::String(s)+"_duckRack",1},
+            "Slot "+juce::String(s)+" pre-return rack key",
+            juce::StringArray{"Off","Sidechain 1","Sidechain 2","Sidechain 3"},0,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)));
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
@@ -556,8 +569,14 @@ void SkellPresetAudioProcessor::updateHostLatency() {
     const int count=activeSlotCount();
     const auto order=packedOrder.load(std::memory_order_acquire);
     skellpreset::dsp::AuxLaneTiming<auxRackCount> timing;
-    std::array<bool,auxRackCount> tapMain{};
-    for(int i=0;i<auxRackCount;++i)tapMain[(size_t)i]=auxRackTapMain(i+1);
+    std::array<bool,auxRackCount> tapMain{},inlineReturn{};
+    std::array<int,auxRackCount> lastPosition{};lastPosition.fill(-1);
+    for(int i=0;i<auxRackCount;++i){tapMain[(size_t)i]=auxRackTapMain(i+1);inlineReturn[(size_t)i]=auxRackInlineReturn(i+1);}
+    for(int pos=0;pos<count;++pos){
+        const int id=(int)((order>>(4*pos))&0x0fU);
+        if(id<0||id>=slotCount||slotType(id)==Empty)continue;
+        const int lane=auxLane(id);if(lane>0)lastPosition[(size_t)(lane-1)]=pos;
+    }
     for(int position=0;position<count;++position) {
         const int id=(int)((order >> (4*position)) & 0x0fU);
         if(id<0 || id>=slotCount || !rawSlots[(size_t)id].type)continue;
@@ -568,6 +587,7 @@ void SkellPresetAudioProcessor::updateHostLatency() {
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,latency,
             type==ExternalVST3?hosted.getLatency(id):0,
             skellpreset::dsp::SpectralPitchFormant::latencySamples),lane>0&&tapMain[lane-1]);
+        if(lane>0&&inlineReturn[lane-1]&&lastPosition[lane-1]==position)timing.joinLane(lane);
     }
     const int total=*std::max_element(timing.latency.begin(),timing.latency.end());
     if(total!=currentReportedLatency){currentReportedLatency=total;setLatencySamples(total);}
@@ -632,7 +652,9 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     const int pdcCapacity=slotCount*(lookahead+skellpreset::dsp::SpectralPitchFormant::latencySamples)+skellpreset::host::HostedVST3::maxTotalLatency;
     dryPdc.prepare(pdcCapacity);
     parallelPdc.prepare(pdcCapacity);parallelHistoryUsed=false;
-    laneHistoryUsed.fill(false);
+    laneHistoryUsed.fill(false);inlineHistoryUsed.fill(false);
+    for(auto& delayLine:inlineMainPdc)delayLine.prepare(pdcCapacity);
+    for(auto& history:auxKeyHistory)history.prepare(pdcCapacity,hostChunkCapacity);
     for(auto& delayLine:lanePdc)delayLine.prepare(pdcCapacity);
     for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;
         auxWork[k].setSize(2,hostChunkCapacity,false,true);
@@ -742,6 +764,14 @@ void SkellPresetAudioProcessor::setAuxRackTapMain(int lane,bool tapMain) {
     setReal("auxRack"+juce::String(lane)+"TapMain",tapMain?1.f:0.f);
     updateHostLatency();
 }
+bool SkellPresetAudioProcessor::auxRackInlineReturn(int lane) const noexcept {
+    return lane>0&&lane<=auxRackCount&&rawAuxInlineReturn[(size_t)(lane-1)]->load()>.5f;
+}
+void SkellPresetAudioProcessor::setAuxRackInlineReturn(int lane,bool inlineReturn) {
+    if(lane<1||lane>auxRackCount)return;
+    setReal("auxRack"+juce::String(lane)+"InlineReturn",inlineReturn?1.f:0.f);
+    updateHostLatency();
+}
 bool SkellPresetAudioProcessor::auxRackEnabled(int lane) const noexcept {
     return lane>0&&lane<=auxRackCount&&rawAuxEnabled[(size_t)(lane-1)]->load()>.5f;
 }
@@ -761,7 +791,7 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(chosen!=slotType(slot)) {
         setReal(id+"rightFirst",0.f);
         setReal(id+"dubDuckOn",0.f);
-        setReal(id+"duckSource",0.f);setReal(id+"parallelReturn",0.f);setReal(id+"duckExternal",0.f);setReal(id+"duckEffect",0.f);
+        setReal(id+"duckSource",0.f);setReal(id+"parallelReturn",0.f);setReal(id+"duckExternal",0.f);setReal(id+"duckEffect",0.f);setReal(id+"duckRack",0.f);
     }
     const bool newMic=chosen==MicModelFX && slotType(slot)!=MicModelFX;
     const bool newDizer=chosen==SkelldizerFX && slotType(slot)!=SkelldizerFX;
@@ -1152,9 +1182,9 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     const auto packed=packedOrder.load(std::memory_order_acquire);
     const std::uint32_t activeMask=skellpreset::realtime::activeSlotMask(packed,chainCount,slotCount);
     bool hasParallelReturn=false;
-    std::array<bool,auxRackCount> hasLane{},tapMain{};
+    std::array<bool,auxRackCount> hasLane{},tapMain{},inlineReturn{};
     for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;
-        tapMain[k]=auxRackTapMain(i+1);
+        tapMain[k]=auxRackTapMain(i+1);inlineReturn[k]=auxRackInlineReturn(i+1);
         auxSendSmooth[k].setTargetValue(juce::jlimit(0.f,1.f,rawAuxSend[k]->load()));
         auxReturnSmooth[k].setTargetValue(auxRackEnabled(i+1)?juce::jlimit(0.f,1.f,rawAuxReturn[k]->load()):0.f);
     }
@@ -1193,6 +1223,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         c.rightFirst=raw.rightFirst->load()>.5f;
         c.duckSource=juce::jlimit(0,2,(int)raw.duckSource->load());
         c.duckExternal=raw.duckExternal->load()>.5f;
+        c.duckRack=juce::jlimit(0,auxRackCount,juce::roundToInt(raw.duckRack->load()));
         c.parallelReturn=c.lane==0 && supportsParallelReturn(c.type) && raw.parallelReturn->load()>.5f;
         hasParallelReturn=hasParallelReturn||c.parallelReturn;
         c.duckDepth=raw.duckDepth->load();
@@ -1397,6 +1428,14 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     skellpreset::dsp::AuxLaneTiming<auxRackCount> timing;
     const auto& latencyByLane=timing.latency;
     std::array<int,slotCount> precedingLatency{};
+    std::array<int,auxRackCount> lastPosition{};lastPosition.fill(-1);
+    std::array<std::array<int,2>,auxRackCount> joinDelay{};
+    for(int position=0;position<chainCount;++position){
+        const int id=sequence[(size_t)position];
+        if(id<0||id>=slotCount||controlCache[(size_t)id].type==Empty)continue;
+        const int lane=controlCache[(size_t)id].lane;
+        if(lane>0)lastPosition[(size_t)(lane-1)]=position;
+    }
     for(int position=0;position<chainCount;++position) {
         const int id=sequence[(size_t)position];
         if(id<0 || id>=slotCount)continue;
@@ -1407,6 +1446,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,lookahead,
             type==ExternalVST3?hostedBlock.getLatency(id):0,
             skellpreset::dsp::SpectralPitchFormant::latencySamples),lane>0&&tapMain[lane-1]);
+        if(lane>0&&inlineReturn[lane-1]&&lastPosition[lane-1]==position)
+            joinDelay[lane-1]=timing.joinLane(lane);
     }
     const int blockLatency=juce::jlimit(0,slotCount*(lookahead+skellpreset::dsp::SpectralPitchFormant::latencySamples)+
         skellpreset::host::HostedVST3::maxTotalLatency,*std::max_element(latencyByLane.begin(),latencyByLane.end()));
@@ -1492,9 +1533,37 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             if(!hasLane[k]){auxSendSmooth[k].skip(frames);continue;}
             if(!tapMain[k])startSend(k,sidechainWork);
         }
-        // The rack is processed one block per stage. Hosted VST3 effects
-        // receive proper blocks instead of one-sample callbacks.
+        // Capture each completed rack BEFORE its independently smoothed return.
+        // At a stage boundary (including early-continue effect kernels), inline
+        // returns align both paths, then subsequent main effects see the sum.
+        std::array<bool,auxRackCount> completed{};
+        const auto finishBoundary=[&](int previous){
+            for(size_t k=0;k<(size_t)auxRackCount;++k){
+                if(lastPosition[k]!=previous||previous<0)continue;
+                auto& work=auxWork[k];
+                auxKeyHistory[k].pushBlock(work.getReadPointer(0),work.getReadPointer(1),frames);
+                completed[k]=true;
+                if(!inlineReturn[k])continue;
+                inlineHistoryUsed[k]=true;
+                const auto delay=joinDelay[k];
+                for(int n=0;n<frames;++n){
+                    const auto main=inlineMainPdc[k].process(rackWork.getSample(0,n),rackWork.getSample(1,n),delay[0]);
+                    const auto aux=lanePdc[k+1].process(work.getSample(0,n),work.getSample(1,n),delay[1]);
+                    const float gain=auxReturnSmooth[k].getNextValue();
+                    rackWork.setSample(0,n,main[0]+aux[0]*gain);
+                    rackWork.setSample(1,n,main[1]+aux[1]*gain);
+                }
+            }
+        };
+        const auto rackKey=[&](int selected,int n,int targetDelay) noexcept -> std::array<float,2>{
+            if(selected<1||selected>auxRackCount)return {};
+            const auto k=(size_t)(selected-1);
+            const int delay=skellpreset::dsp::rackKeyDelay(completed[k],latencyByLane[k+1],targetDelay);
+            return delay>=0?auxKeyHistory[k].at(frames,n,delay):std::array<float,2>{};
+        };
+        // Hosted effects receive proper blocks rather than one-sample callbacks.
         for(int pos=0;pos<chainCount;++pos) {
+            finishBoundary(pos-1);
             const int s=sequence[(size_t)pos];
             if(s<0 || s>=slotCount)continue;
             const auto& c=controlCache[(size_t)s];
@@ -1671,6 +1740,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     const int keyDelay=c.parallelReturn?0:precedingLatency[(size_t)s];
                     const auto& detector=c.duckSource==1?rawDetectorWork:c.duckSource==2?source:sidechainWork;
                     const auto key=c.duckExternal?externalKeyHistory.at(frames,n,keyDelay):
+                        c.duckRack>0?rackKey(c.duckRack,n,keyDelay):
                         (keyDelay>0 && c.duckSource!=2)?
                         (c.duckSource==1?preMicHistory:postMicHistory).at(frames,n,keyDelay):
                         std::array<float,2>{detector.getSample(0,n),detector.getSample(1,n)};
@@ -1919,6 +1989,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 if(genericKey) {
                     const int delay=precedingLatency[(size_t)s]+ownLatency;
                     const auto key=c.duckExternal?externalKeyHistory.at(frames,n,delay):
+                        c.duckRack>0?rackKey(c.duckRack,n,delay):
                         c.duckSource==2?std::array<float,2>{l,r}:
                         (c.duckSource==1?preMicHistory:postMicHistory).at(frames,n,delay);
                     duckGain=e.voiceDuck.processGain(key[0],key[1]);
@@ -1966,6 +2037,14 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 grMeter[(size_t)s]=std::max(grMeter[(size_t)s],
                                            e.vocalFeel.gainReductionDb());
         }
+        finishBoundary(chainCount-1);
+        for(size_t k=0;k<(size_t)auxRackCount;++k){
+            if(!completed[k])auxKeyHistory[k].pushBlock(nullptr,nullptr,frames);
+            if(!inlineReturn[k]||!completed[k]){
+                if(inlineHistoryUsed[k])for(int n=0;n<frames;++n)(void)inlineMainPdc[k].process(0.f,0.f,0);
+                else inlineMainPdc[k].advanceKnownZero(frames);
+            }
+        }
         // Final output stage. Stereo separation runs after the complete vocal
         // chain (including stereo modulation, delay and reverb) and after the
         // dry/wet blend, so it shapes the finished voice rather than one rack
@@ -1983,6 +2062,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 rackWork.setSample(0,n,main[0]);rackWork.setSample(1,n,main[1]);}
         }else lanePdc[0].advanceKnownZero(frames);
         for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;
+            if(inlineReturn[k]&&completed[k])continue; // already returned at the stage boundary
             if(!laneHistoryUsed[k+1]){lanePdc[k+1].advanceKnownZero(frames);auxReturnSmooth[k].skip(frames);continue;}
             for(int n=0;n<frames;++n){const auto aligned=lanePdc[k+1].process(hasLane[k]?auxWork[k].getSample(0,n):0.f,hasLane[k]?auxWork[k].getSample(1,n):0.f,blockLatency-latencyByLane[k+1]);
                 const float gain=auxReturnSmooth[k].getNextValue();
@@ -2113,7 +2193,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
         setReal(slotPrefix(s)+"duckOn",0.f);
         setReal(slotPrefix(s)+"rightFirst",0.f);
         setReal(slotPrefix(s)+"dubDuckOn",0.f);
-        setReal(slotPrefix(s)+"duckSource",0.f);setReal(slotPrefix(s)+"parallelReturn",0.f);setReal(slotPrefix(s)+"duckExternal",0.f);setReal(slotPrefix(s)+"duckEffect",0.f);
+        setReal(slotPrefix(s)+"duckSource",0.f);setReal(slotPrefix(s)+"parallelReturn",0.f);setReal(slotPrefix(s)+"duckExternal",0.f);setReal(slotPrefix(s)+"duckEffect",0.f);setReal(slotPrefix(s)+"duckRack",0.f);
         setReal(slotPrefix(s)+"duckDepth",.65f);
         setReal(slotPrefix(s)+"duckThreshold",-32.f);
         setReal(slotPrefix(s)+"duckRelease",320.f);
@@ -2352,7 +2432,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
     else if(index==skellpreset::alchemist_serial_dynamics_blend_trial::factoryIndex)
         loadNativeStages(skellpreset::alchemist_serial_dynamics_blend_trial::stages);
     for(int s=0;s<slotCount;++s)setReal(slotPrefix(s)+"auxLane",0.f);
-    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);setReal(pre+"On",0.f);setReal(pre+"Send",1.f);setReal(pre+"Return",.35f);setReal(pre+"TapMain",0.f);}
+    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);setReal(pre+"On",0.f);setReal(pre+"Send",1.f);setReal(pre+"Return",.35f);setReal(pre+"TapMain",0.f);setReal(pre+"InlineReturn",0.f);}
     setReal("mode",1);setReal("mix",1);setReal("input",0);setReal("output",0);
     setReal("delta",0.f); // explicit preset selection restores normal monitoring
     // Every factory program restores the output stage to verified neutral.
@@ -2387,7 +2467,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
     doc={};
     doc.name=name;
     doc.activeSlotCount=activeSlotCount();
-    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;doc.auxEnabled[k]=auxRackEnabled(i+1);doc.auxSend[k]=rawAuxSend[k]->load();doc.auxReturn[k]=rawAuxReturn[k]->load();doc.auxTapMain[k]=auxRackTapMain(i+1);}
+    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;doc.auxEnabled[k]=auxRackEnabled(i+1);doc.auxSend[k]=rawAuxSend[k]->load();doc.auxReturn[k]=rawAuxReturn[k]->load();doc.auxTapMain[k]=auxRackTapMain(i+1);doc.auxInlineReturn[k]=auxRackInlineReturn(i+1);}
     doc.bank=state.state.getProperty("presetBank","My Presets").toString();
     doc.mode=juce::jlimit(0,3,(int)value("mode"));
     doc.inputDb=value("input");doc.mix=value("mix");doc.outputDb=value("output");
@@ -2432,6 +2512,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
         dst.auxLane=auxLane(dst.slotId);
         dst.duckExternal=value(prefix+"duckExternal")>.5f;
         dst.duckEffect=value(prefix+"duckEffect")>.5f;
+        dst.duckRack=juce::jlimit(0,auxRackCount,juce::roundToInt(value(prefix+"duckRack")));
         dst.duckDepth=value(prefix+"duckDepth");
         dst.duckThreshold=value(prefix+"duckThreshold");
         dst.duckRelease=value(prefix+"duckRelease");
@@ -2529,8 +2610,8 @@ juce::Result SkellPresetAudioProcessor::importFlEffect(int physicalSlot,const sk
     if(s.effect==skellpreset::flimport::Effect::chorus&&slotType(physicalSlot)!=NativeChorusFX){
         // Converting a four-control legacy Chorus must not change its power,
         // rack position, wet value or sidechain/parallel routing.
-        constexpr const char* names[]{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"};
-        std::array<float,6> values{};for(std::size_t i=0;i<values.size();++i)values[i]=state.getRawParameterValue(prefix+names[i])->load();
+        constexpr const char* names[]{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack"};
+        std::array<float,7> values{};for(std::size_t i=0;i<values.size();++i)values[i]=state.getRawParameterValue(prefix+names[i])->load();
         setSlotType(physicalSlot,NativeChorusFX);
         for(std::size_t i=0;i<values.size();++i)setReal(prefix+names[i],values[i]);
     }
@@ -2626,6 +2707,7 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
         setReal(prefix+"auxLane",(float)slot.auxLane);
         setReal(prefix+"duckExternal",slot.duckExternal?1.f:0.f);
         setReal(prefix+"duckEffect",slot.duckEffect?1.f:0.f);
+        setReal(prefix+"duckRack",(float)slot.duckRack);
         setReal(prefix+"duckDepth",slot.duckDepth);
         setReal(prefix+"duckThreshold",slot.duckThreshold);
         setReal(prefix+"duckRelease",slot.duckRelease);
@@ -2682,7 +2764,7 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     // so every existing preset loads verified neutral rather than inheriting
     // whatever the previous program left on the control.
     setReal("stereoSeparation",(float)doc.stereoSeparation);
-    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;const auto pre="auxRack"+juce::String(i+1);setReal(pre+"On",doc.auxEnabled[k]?1.f:0.f);setReal(pre+"Send",doc.auxSend[k]);setReal(pre+"Return",doc.auxReturn[k]);setReal(pre+"TapMain",doc.auxTapMain[k]?1.f:0.f);}
+    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;const auto pre="auxRack"+juce::String(i+1);setReal(pre+"On",doc.auxEnabled[k]?1.f:0.f);setReal(pre+"Send",doc.auxSend[k]);setReal(pre+"Return",doc.auxReturn[k]);setReal(pre+"TapMain",doc.auxTapMain[k]?1.f:0.f);setReal(pre+"InlineReturn",doc.auxInlineReturn[k]?1.f:0.f);}
     for(int i=0;i<8;++i)setReal("macro"+juce::String(i+1),doc.macros[(size_t)i]);
     name=doc.name;
     emptyRackIdentity.store(false,std::memory_order_release);
@@ -2860,7 +2942,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
                 ensureDefault("s"+juce::String(slot)+"_fxExt"+juce::String(extension),0.f);
         for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_nativeDelayType",0.f);
         ensureDefault("micGateOn",0.f);
-        for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);ensureDefault(pre+"On",0.f);ensureDefault(pre+"Send",1.f);ensureDefault(pre+"Return",.35f);ensureDefault(pre+"TapMain",0.f);}
+        for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);ensureDefault(pre+"On",0.f);ensureDefault(pre+"Send",1.f);ensureDefault(pre+"Return",.35f);ensureDefault(pre+"TapMain",0.f);ensureDefault(pre+"InlineReturn",0.f);}
         for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_auxLane",0.f);
         struct GateLegacyDefault {const char* id;float initial;};
         constexpr GateLegacyDefault defaults[]{
@@ -2880,7 +2962,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             for(std::size_t k=0;k<C::defaults.size();++k)ensureDefault(prefix+"chorusRaw"+juce::String(static_cast<int>(k+1)),float(C::defaults[k])/float(C::maxima[k]));
         }
         for(int slot=1;slot<=slotCount;++slot)
-            for(const auto* suffix:{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"})
+            for(const auto* suffix:{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack"})
                 ensureDefault("s"+juce::String(slot)+"_"+suffix,0.f);
         const char* eqFields[]{"Dynamic","Threshold","Attack","Release","Slope","ExtraShape"};
         const float eqLegacyDefaults[]{0.f,-24.f,12.f,110.f,0.f,0.f};
@@ -2929,7 +3011,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
                         "stereoSeparation","micTubeOn","micTubeGain","micTubeDrive","micTubeAir","micTubeTrim"})
         add(id);
     for(int macro=1;macro<=8;++macro)add("macro"+juce::String(macro));
-    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);add(pre+"On");add(pre+"Send");add(pre+"Return");add(pre+"TapMain");}
+    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);add(pre+"On");add(pre+"Send");add(pre+"Return");add(pre+"TapMain");add(pre+"InlineReturn");}
     for(const auto* lane:{"A","B","C"}) {
         const auto prefix="lane"+juce::String(lane);
         add(prefix+"_level");add(prefix+"_pan");add(prefix+"_mute");
@@ -2939,7 +3021,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
         for(const auto* suffix:{"type","on","wet","lane","auxLane","fxExt","fxExt2",
                                 "fxExt3","fxExt4","fxExt5","fxExt6","fxExt7",
                                 "fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","fxExt13","fxExt14","fxExt15","fxExt16","nativeDelayType","eqLowCut","eqHighCut",
-                                "rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect"})add(prefix+suffix);
+                                "rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack"})add(prefix+suffix);
         for(int parameter=1;parameter<=16;++parameter)
             add(prefix+"p"+juce::String(parameter));
         for(int parameter=1;parameter<=12;++parameter)add(prefix+"chorusRaw"+juce::String(parameter));
