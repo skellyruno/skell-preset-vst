@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <cstring>
 
 namespace skellpreset::nativeFl {
 namespace {
@@ -97,7 +98,28 @@ bool multibandState(const std::vector<std::uint8_t>& original) {
         const auto v=skell::state::read32(bytes,4+4*(7+13*b+i));
         if(v<bandLow[i]||v>bandHigh[i])return false;
     }
-    if(version>=7){const auto os=skell::state::read32(bytes,4+0x1f4);if(os<0||os>1)return false;}
+    if(version>=7){const auto os=skell::state::read32(bytes,0x1f4);if(os<0||os>1)return false;}
+    const std::size_t fixed=version>=7?0x1fa:version==6?0x1f9:version==5?0x1f5:version==4?0x1f1:0x1ee;
+    std::size_t at=4+fixed;
+    if(version>=14){
+        if(bytes.size()-at<29||(bytes[at+8]&1u))return false; // modern linear-phase engine unavailable
+        at+=29;
+    }
+    if(version>=15){if(bytes.size()-at<4)return false;at+=4;}
+    // Validate every envelope before entering upstream code, including its
+    // version-option lookups. Reject poisoned numbers rather than sanitize
+    // an owner's saved curve into a different transfer function.
+    for(int env=0;env<8;++env){
+        if(at>bytes.size()||bytes.size()-at<32)return false;
+        const int points=skell::state::read32(bytes,at+8);
+        if(points<1||points>4096||static_cast<std::size_t>(points)>(bytes.size()-at-32)/24)return false;
+        for(int i=0;i<points;++i){const auto pos=at+12+24*static_cast<std::size_t>(i);
+            double dx=0.,y=0.;float tension=0.f;
+            std::memcpy(&dx,bytes.data()+pos,8);std::memcpy(&y,bytes.data()+pos+8,8);std::memcpy(&tension,bytes.data()+pos+16,4);
+            if(!std::isfinite(dx)||dx<0.||dx>1.e6||!std::isfinite(y)||std::abs(y)>1.e6||!std::isfinite(tension)||std::abs(tension)>1.f)return false;
+        }
+        at+=32+24*static_cast<std::size_t>(points);
+    }
     return true;
 }
 }

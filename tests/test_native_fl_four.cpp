@@ -2,6 +2,7 @@
 #include "../Source/chain/NativeFlRack.h"
 #include "../Source/chain/FlRawState.h"
 #include "../Source/chain/FlMixerInventory.h"
+#include "fixtures/NativeFlStates.h"
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -53,6 +54,15 @@ int main(int argc,char** argv){
     constexpr int rv[]{75,40,0,50,100,15,40,100,500,0,128,64,64,684,0};
     for(std::size_t k=0;k<15;++k)skell::state::put32(room.original,4+4*k,rv[k]);
     for(double rate:{44100.,48000.,96000.,192000.})if(!exercise(limiter,rate)||!exercise(room,rate))return 2;
+    for(int type:{55,56})for(double rate:{44100.,48000.,96000.,192000.})if(!exercise(nativeFlFixture::make(type),rate))return 14;
+    {
+        auto state=nativeFlFixture::make(55);
+        auto bad=state;bad.original.resize(522);skell::state::put32(bad.original,0,14);
+        if(nativeFl::validate(bad,error))return 15;
+        bad=state;const double poison=std::numeric_limits<double>::quiet_NaN();
+        std::memcpy(bad.original.data()+498+12,&poison,8);
+        if(nativeFl::validate(bad,error))return 16;
+    }
     {
         nativeFl::Rack rack;nativeFl::Rack::States wanted{};wanted[0]=limiter;
         if(!rack.replaceAll(wanted,48000.,1024,error)||!rack.ready(0,54))return 6;

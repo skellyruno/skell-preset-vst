@@ -1,6 +1,8 @@
 #include "../Source/chain/PresetPackage.h"
 #include "../Source/chain/EffectRegistry.h"
 #include "../Source/chain/NativeDelaySerialization.h"
+#include "../Source/chain/NativeFlSerialization.h"
+#include "fixtures/NativeFlStates.h"
 #include "../Source/chain/FlMixerArchive.h"
 #include <iostream>
 #include <string>
@@ -292,6 +294,11 @@ int main(){
             newest.slots[0].type=studio;
             namespace D=skellpreset::nativeDelay;
             newest.slots[0].nativeDelayState={};
+            newest.slots[0].nativeFlState={};
+            if(skellpreset::nativeFl::isType(studio)){
+                check(skellpreset::package::write(testFile(dir,"missing-native-fl"),newest).failed(),"Reject missing native FL engine state");
+                newest.slots[0].nativeFlState=skellpreset::nativeFl::encode(nativeFlFixture::make(studio));
+            }
             if(D::isType(studio)){
                 check(skellpreset::package::write(testFile(dir,"missing-native-delay"),newest).failed(),"Reject missing imported delay state");
                 newest.slots[0].nativeDelayState=D::encode(skellay::defaults(D::model(studio)).bytes);
@@ -301,7 +308,8 @@ int main(){
                   "Write appended Studio module without changing schema");
             skellpreset::package::Document loaded;
             check(skellpreset::package::read(target,loaded).wasOk()
-                  && loaded.slots[0].type==studio && loaded.slots[0].nativeDelayState==newest.slots[0].nativeDelayState,
+                  && loaded.slots[0].type==studio && loaded.slots[0].nativeDelayState==newest.slots[0].nativeDelayState
+                  && loaded.slots[0].nativeFlState==newest.slots[0].nativeFlState,
                   "Recall appended Studio module without renumbering");
         }
         newest.slots[0].nativeDelayState={};

@@ -56,7 +56,9 @@ int main(int argc,char** argv){
         require(missing.deleteFile(),"missing managed fixture");
         require(artistbank::sync(metadataLib,bank(a,2)).conflicts==1 && !missing.exists(),"same-generation relabel cannot restore missing file");
         require(artistbank::sync(metadataLib,relabelNext).installed==1 && digest(missing)==digest(a),"correct generation restores missing file");
-        auto update=artistbank::sync(lib,two);require(update.updated==1&&digest(dest)==digest(b),"revision update");
+        auto update=artistbank::sync(lib,two);
+        if(update.updated!=1||digest(dest)!=digest(b))std::cerr<<"revision diagnostic: error="<<update.error<<" updated="<<update.updated<<" conflicts="<<update.conflicts<<" current="<<update.current<<"\n";
+        require(update.updated==1&&digest(dest)==digest(b),"revision update");
         require(digest(lib.getChildFile("SoundMatchHistory/example_main--trial/"+digest(a)+".skellpreset"))==digest(a),"immutable backup");
         require(artistbank::sync(lib,one).conflicts==1&&digest(dest)==digest(b),"older binary cannot roll back");
         doc.outputDb=-6;require(package::write(dest,doc).wasOk(),"local edit");const auto local=digest(dest);
