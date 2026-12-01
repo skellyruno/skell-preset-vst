@@ -181,7 +181,8 @@ public:
         showRackView(false);if(!valid(id))return false;
         const auto prefix=slotPrefix(id);
         const auto suffix=prefix+P::sidechainEnableSuffix(processor.slotType(id));
-        const float oldOn=read(suffix),oldExternal=read(prefix+"duckExternal"),oldSource=read(prefix+"duckSource"),oldRack=processor.auxKeyRack(id);
+        const float oldOn=read(suffix),oldExternal=read(prefix+"duckExternal"),oldSource=read(prefix+"duckSource");
+        const int oldRack=processor.auxKeyRack(id);
         selectTarget(id);source.setSelectedId(4,juce::dontSendNotification);
         const bool unchanged=read(suffix)==oldOn && read(prefix+"duckExternal")==oldExternal;
         apply(true,false);const bool linked=isConnected(id) && read(prefix+"duckExternal")>.5f;

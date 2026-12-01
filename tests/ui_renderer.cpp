@@ -3,6 +3,7 @@
 #include "../Source/PluginEditor.h"
 #include "../Source/PluginProcessor.h"
 #include "../Source/ui/FlPresetImportUI.h"
+#include "../Source/ui/SkellAuxRacksPage.h"
 #include "../Source/chain/AlchemistNativePreset.h"
 #include "../Source/chain/NativeSoundMatchTrials.h"
 #include "../Source/chain/VocalFeelRecipes.h"
@@ -954,7 +955,18 @@ int main(int argc, char** argv) {
             processor.setAuxRackEnabled(1,true);processor.setAuxRackEnabled(2,true);processor.setSlotType(2,P::StudioDelayFX);processor.setSlotOn(2,true);processor.assignAuxLane(2,1);processor.setSlotType(3,P::StudioEQFX);processor.setSlotOn(3,true);processor.assignAuxLane(3,1);
             processor.setSlotType(4,P::VoxRackRoom);processor.setSlotOn(4,true);processor.assignAuxLane(4,2);processor.setAuxRackTapMain(1,true);processor.setAuxRackInlineReturn(1,true);for(int lane=3;lane<=6;++lane)processor.setAuxRackEnabled(lane,true);processor.prepareToPlay(48000.,512);
             editor.configureForScreenshot(0,1,false);editor.configureEdgesForScreenshot(false,false,false,true);
-            for(int w:{818,1168,1460}){auto v=skellcore::ui::headless::capture(editor,w,w==818?482:w==1168?688:860);check(v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile("aux-racks-"+juce::String(w)+".png")),"send racks screenshot");}
+            const auto findPage=[](auto&& self,juce::Component& root)->SkellAuxRacksPage*{
+                if(auto* page=dynamic_cast<SkellAuxRacksPage*>(&root))return page;
+                for(int child=0;child<root.getNumChildComponents();++child)if(auto* found=self(self,*root.getChildComponent(child)))return found;
+                return nullptr;
+            };
+            for(int w:{818,1168,1460}){
+                const int h=w==818?482:w==1168?688:860;
+                auto v=skellcore::ui::headless::capture(editor,w,h);
+                check(v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile("aux-racks-"+juce::String(w)+".png")),"send racks screenshot");
+                auto* page=findPage(findPage,editor);check(page&&page->focusLaneForTest(6),"horizontal rack strip exposes sixth lane");
+                if(page){auto right=skellcore::ui::headless::capture(editor,w,h);check(right.image.isValid()&&right.distinctColours>12&&skellcore::ui::headless::writePng(right.image,folder.getChildFile("aux-racks-right-"+juce::String(w)+".png")),"expanded right-side screenshot");page->focusLaneForTest(1);}
+            }
             editor.configureEdgesForScreenshot(false,false,false,false);processor.clearRackToEmpty();
         }
         if(quick4 && flImportAudit) {

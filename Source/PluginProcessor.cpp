@@ -1581,12 +1581,18 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         // returns align both paths, then subsequent main effects see the sum.
         std::array<bool,auxRackCount> completed{};
         const auto finishBoundary=[&](int previous){
-            for(size_t k=0;k<(size_t)auxRackCount;++k){
-                if(lastPosition[k]!=previous||previous<0)continue;
+            if(previous<0||previous>=chainCount)return;
+            const int previousSlot=sequence[(size_t)previous];
+            if(previousSlot<0||previousSlot>=slotCount)return;
+            const int previousLane=controlCache[(size_t)previousSlot].lane;
+            if(previousLane<1||previousLane>auxRackCount)return;
+            const auto k=(size_t)(previousLane-1);
+            if(lastPosition[k]!=previous)return;
+            {
                 auto& work=auxWork[k];
                 auxKeyHistory[k].pushBlock(work.getReadPointer(0),work.getReadPointer(1),frames);
                 completed[k]=true;
-                if(!inlineReturn[k])continue;
+                if(!inlineReturn[k])return;
                 inlineHistoryUsed[k]=true;
                 const auto delay=joinDelay[k];
                 for(int n=0;n<frames;++n){

@@ -54,6 +54,11 @@ public:
     }
     std::function<void()> onBeforeChange,onAfterChange;
     std::function<void(int)> onEdit;
+    bool focusLaneForTest(int lane){
+        if(lane<1||lane>P::auxRackCount||!exists(lane))return false;
+        refresh();auto& c=columns[(size_t)(lane-1)];rackViewport.setViewPosition(c.getX(),0);
+        return rackViewport.getViewArea().contains(c.getBounds());
+    }
     bool refresh(){
         bool changed=false;int visible=0;const auto width=juce::jmax(1,(getWidth()-24-2*8)/3);
         int totalVisible=0;for(int lane=1;lane<=P::auxRackCount;++lane)if(exists(lane))++totalVisible;
@@ -82,6 +87,12 @@ public:
                 const juce::Rectangle<int> r(0,row*35,juce::jmax(1,cw-30),30);if(b.getBounds()!=r){b.setBounds(r);changed=true;}c.move[(size_t)s].setBounds(cw-26,row*35,26,30);++row;}
             c.content.setSize(cw,juce::jmax(c.viewport.getHeight(),row*35));
             c.place.setEnabled(row>0);
+            juce::String placement="INSERT AT...";
+            if(row>0&&processor.auxRackTapMain(lane)&&processor.auxRackInlineReturn(lane)){
+                int last=-1;for(int pos=0;pos<processor.activeSlotCount();++pos){const int id=processor.slotIdAt(pos);if(processor.auxLane(id)==lane&&processor.slotType(id)!=P::Empty)last=pos;}
+                if(last>=0){placement="AT END";for(int pos=last+1;pos<processor.activeSlotCount();++pos){const int id=processor.slotIdAt(pos);if(processor.auxLane(id)==0&&processor.slotType(id)!=P::Empty){placement="BEFORE "+processor.moduleDisplayName(processor.slotType(id));break;}}}
+            }
+            if(c.place.getButtonText()!=placement){c.place.setButtonText(placement);changed=true;}
             c.add.setEnabled(true);
         }
         addRack.setEnabled(visible<P::auxRackCount);
