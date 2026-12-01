@@ -1,0 +1,13 @@
+# Experimental Windows x64 bridge (not production)
+This is a separate test VST3 that can be loaded into Skell Preset using its existing External VST3 slot. It does not replace a stock module or remove the in-process FloopHole guard. Original Fruity Limiter uses Studio's existing public native SDK host in a separate process; FloopHole runs in a separate JUCE process. Each worker owns the original plugin's actual editor window. The bridge does not load third-party DLLs into FL Studio itself.
+
+Build with the already recovered JUCE 8.0.12:
+```powershell
+cmake -S tools/isolated-host -B build-isolated -DJUCE_PATH="C:/path/to/JUCE-8.0.12"
+cmake --build build-isolated --config Release --parallel 2
+# Reuse the exact existing Studio checkout and Rust cache:
+./tools/isolated-host/build-studio-worker.ps1 -StudioCheckout C:/path/to/pinned-studio -OutputDirectory C:/SkellTrialWorkers
+```
+The Studio pin is e215efa9845b8eb07c59801ce68472d20df443cf. Preserve its GPL notices and provide corresponding source if distributing the worker. Do not distribute Image-Line DLLs or banks. Set SKELL_NATIVE_BRIDGE_DIR to the local folder containing both worker executables before starting FL Studio, or place them in the local Skell/NativeBridge application-data folder. Install the separate trial VST3 in your usual VST3 folder. Start an empty test project, add Skell Preset, choose External VST3 > Skell Isolated Bridge Trial, stop transport, then select the FL installation folder or the installed FloopHole bundle. Wait for Online before pressing play. Open original editor launches its real worker-owned window. Never use a valuable session for this initial trial.
+
+Transport is 1024 samples plus plugin PDC. The parent never waits for audio IPC; late packets use aligned dry and are counted. Startup timeout 15s; parent-exit and close behavior contained by worker process. One worker per bridge instance; sample-rate or dynamic native PDC changes fail closed. Current limitations: no saved third-party state, no DAW tempo/sidechain IPC, no offline faster-than-real-time rendering, no click-free packet loss crossfade, no worker restart in same instance. This is not a production hosting solution. Windows compilation, actual original plugin/editor behavior, real FL Studio audio, lifecycle and latency stress tests are pending.
