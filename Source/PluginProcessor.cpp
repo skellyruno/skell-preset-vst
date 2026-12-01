@@ -624,8 +624,8 @@ void SkellPresetAudioProcessor::updateHostLatency() {
 juce::Result SkellPresetAudioProcessor::startCapture(const juce::File& file) {
     return capture.start(file,preparedAudioRate());
 }
-void SkellPresetAudioProcessor::stopCapture() {
-    capture.stop();
+juce::Result SkellPresetAudioProcessor::stopCapture() {
+    return capture.stop();
 }
 
 void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBlock) {
@@ -1181,17 +1181,22 @@ void SkellPresetAudioProcessor::handleAsyncUpdate() {
         if(path.isEmpty() || !type || (int)type->load()!=ExternalVST3){
             hostedEditorWindows[(size_t)s].reset();hosted.detach(s);continue;
         }
-        if(!hosted.get(s) || hosted.getFile(s).getFullPathName()!=path ||
+        juce::MemoryBlock bytes;
+        const bool hasPayload=payload.isNotEmpty();
+        if(hasPayload && (payload.length()>=3*1024*1024 || !bytes.fromBase64Encoding(payload) ||
+                          bytes.isEmpty() || bytes.getSize()>=2*1024*1024)) {
+            // Keep the serialized source in the APVTS, but never play an old
+            // effect as a substitute for a corrupt restored project insert.
+            hostedEditorWindows[(size_t)s].reset();hosted.detach(s);continue;
+        }
+        if(hasPayload || !hosted.get(s) || hosted.getFile(s).getFullPathName()!=path ||
            (identifier.isNotEmpty() && hosted.getIdentifier(s)!=identifier)) {
             // Restore directly: unlike interactive replacement, do not change
             // the saved on/off control or clear its serialized state.
-            const auto result=hosted.load(s,juce::File(path),rate,hostChunkCapacity,identifier);
+            const auto result=hosted.load(s,juce::File(path),rate,hostChunkCapacity,identifier,
+                                          nullptr,nullptr,hasPayload?&bytes:nullptr);
             hostedEditorWindows[(size_t)s].reset();
             if(result.failed()){hosted.detach(s);continue;}
-        }
-        if(payload.isNotEmpty() && payload.length()<3*1024*1024) {
-            juce::MemoryBlock bytes;
-            if(bytes.fromBase64Encoding(payload))hosted.setState(s,bytes);
         }
     }
     updateHostLatency();

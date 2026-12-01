@@ -168,8 +168,11 @@ public:
     }
     juce::Result load(int slot,const juce::File& path,double sr,int block,
                       const juce::String& identifier={},const juce::PluginDescription* scanned=nullptr,
-                      const juce::MemoryBlock* vstPreset=nullptr) {
+                      const juce::MemoryBlock* vstPreset=nullptr,
+                      const juce::MemoryBlock* projectState=nullptr) {
         if(!valid(slot))return juce::Result::fail("Invalid rack slot");
+        if((vstPreset&&projectState)||(projectState&&projectState->getSize()>=2*1024*1024))
+            return juce::Result::fail("Invalid hosted state request");
         const auto safety=nestedHostSafety(path.getFileNameWithoutExtension());
         if(safety.failed())return safety;
         std::lock_guard<std::mutex> lock(lifecycle);
@@ -210,6 +213,11 @@ public:
         if(buses.failed())return juce::Result::fail("Bus negotiation for "+chosen->name+": "+buses.getErrorMessage());
         instance->setPlayHead(&transport); // stable, owned copy of DAW timing
         instance->prepareToPlay(std::max(sr,8000.),std::max(block,64));
+        // Host-project recall must not mutate an instance currently rendering
+        // on the audio thread. Apply the saved JUCE state before publication,
+        // then validate its restored latency using the same replacement path.
+        if(projectState)
+            instance->setStateInformation(projectState->getData(),static_cast<int>(projectState->getSize()));
         // Restore into the unpublished replacement only. JUCE's VST3 SDK
         // preset loader compares the complete class FUID and propagates state
         // errors. The active effect remains untouched if anything fails.
@@ -260,7 +268,7 @@ public:
         reclaimRetiredLocked();
         return juce::Result::ok();
        #else
-        (void)path;(void)sr;(void)block;(void)identifier;(void)scanned;(void)vstPreset;
+        (void)path;(void)sr;(void)block;(void)identifier;(void)scanned;(void)vstPreset;(void)projectState;
         return juce::Result::fail("External VST3 hosting is available only in Windows builds");
        #endif
     }
@@ -338,10 +346,6 @@ public:
         juce::MemoryBlock state;
         if(auto* plugin=get(slot))plugin->getStateInformation(state);
         return state;
-    }
-    void setState(int slot,const juce::MemoryBlock& state) {
-        std::lock_guard<std::mutex> lock(lifecycle);
-        if(auto* plugin=get(slot))plugin->setStateInformation(state.getData(),(int)state.getSize());
     }
 private:
     static bool valid(int slot) noexcept {return slot>=0 && slot<slotCount;}

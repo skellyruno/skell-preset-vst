@@ -207,7 +207,7 @@ public:
     // UI-triggered WAV capture of the processed host channel; never opens a
     // microphone independently or overwrites DAW input/recording settings.
     juce::Result startCapture(const juce::File& path);
-    void stopCapture();
+    juce::Result stopCapture();
     bool isCapturing() const noexcept {return capture.isRecording();}
     double capturedSeconds() const noexcept {return capture.secondsWritten();}
     std::uint64_t droppedCaptureSamples() const noexcept {return capture.droppedFrames();}

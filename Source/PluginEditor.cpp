@@ -420,9 +420,12 @@ public:
         record.setVisible(false); // no REC WAV on the main interface
         record.onClick=[this] {
             if(processor.isCapturing()) {
-                processor.stopCapture();
+                const auto stopped=processor.stopCapture();
                 record.setButtonText("REC WAV");
-                if(processor.droppedCaptureSamples()>0)
+                if(stopped.failed())
+                    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
+                        "Recording could not be saved",stopped.getErrorMessage());
+                else if(processor.droppedCaptureSamples()>0)
                     juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
                         "Recording finished with gaps",
                         "The recorder dropped "+juce::String((juce::int64)processor.droppedCaptureSamples())+

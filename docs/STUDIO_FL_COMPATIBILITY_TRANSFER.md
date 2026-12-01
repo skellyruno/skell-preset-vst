@@ -28,3 +28,10 @@ three shadowing locals in native Delay.cpp relative to the previous pin. DSP
 arithmetic, parameter IDs, VST3 identity and approved UI layout remain unchanged.
 Windows CI must validate this revision before its artifact is offered for testing;
 real FL Studio compatibility and audio parity remain separate owner tests.
+
+The subsequent stability audit also moves opaque JUCE host-project state restore
+onto the unpublished replacement. It no longer calls the active instance's state
+setter while an audio callback can use it. This path retains exact-class selection
+and validates restored latency. The opaque setter has no acceptance result, so
+actual third-party recall and audio remain independent validation requirements.
+See `AUDIT_2026-12-01.md` for the private Angelic audit and remaining native effects.

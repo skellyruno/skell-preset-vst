@@ -363,13 +363,10 @@ if(WIN32 AND SKELL_PRESET_HOST_TESTS)
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(SkellHostFixture PRIVATE juce::juce_audio_utils)
 
-    juce_add_console_app(SkellPresetHostProbe PRODUCT_NAME "Skell VST3 Host Probe")
-    juce_generate_juce_header(SkellPresetHostProbe)
-    target_sources(SkellPresetHostProbe PRIVATE
+    add_executable(SkellPresetHostProbe
         Source/host/HostedVST3.h tests/test_hosted_vst3.cpp)
     target_compile_definitions(SkellPresetHostProbe PRIVATE
         JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-    target_link_libraries(SkellPresetHostProbe PRIVATE
-        juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra)
+    skell_link_processor_harness(SkellPresetHostProbe)
     target_include_directories(SkellPresetHostProbe PRIVATE Source)
 endif()

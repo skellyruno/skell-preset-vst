@@ -49,11 +49,42 @@ int main() {
     }
     REQUIRE(energy>10.f);
     reader.reset();
+    // The Save dialog permits confirmed replacement. JUCE's file output
+    // stream opens at EOF, so a shorter second take must truncate the old WAV.
+    const auto originalSize=target.getSize();
+    REQUIRE(recorder.start(target,48000.).wasOk());
+    REQUIRE(target.getSize()==originalSize);
+    recorder.push(left.data(),right.data(),256);
+    recorder.stop();
+    REQUIRE(target.getSize()<originalSize);
+    reader.reset(manager.createReaderFor(target));
+    REQUIRE(reader!=nullptr && reader->lengthInSamples==256);
+    REQUIRE(reader->read(&verify,0,256,0,true,true));
+    for(int i=0;i<256;++i){
+        REQUIRE(std::abs(verify.getSample(0,i)-left[(size_t)i])<2.e-7f);
+        REQUIRE(std::abs(verify.getSample(1,i)-right[(size_t)i])<2.e-7f);
+    }
+    reader.reset();
     target.deleteFile();
     const auto second=folder.getNonexistentChildFile("SkellPresetClipRearm",".wav",false);
     if(recorder.start(second,96000.).failed()||recorder.reservedFrames()!=384000u)return 3;
+    REQUIRE(recorder.start(second.withFileExtension(".txt"),96000.).failed());
+    REQUIRE(recorder.isRecording() && recorder.reservedFrames()==384000u);
+    REQUIRE(recorder.start(second,0.).failed());
+    REQUIRE(recorder.isRecording() && recorder.reservedFrames()==384000u);
     recorder.push(left.data(),right.data(),256);recorder.stop();
     if(recorder.reservedFrames()!=0u||recorder.framesWritten()!=256u)return 4;
     second.deleteFile();
+    // A destination changed by another program cannot discard the new take.
+    const auto blocked=folder.getNonexistentChildFile("SkellPresetClipBlocked",".wav",false);
+    REQUIRE(recorder.start(blocked,48000.).wasOk());
+    REQUIRE(blocked.createDirectory().wasOk());
+    recorder.push(left.data(),right.data(),256);
+    REQUIRE(recorder.stop().failed());
+    const auto recovery=recorder.lastTakeFile();
+    REQUIRE(recovery!=blocked && recovery.existsAsFile() && blocked.isDirectory());
+    reader.reset(manager.createReaderFor(recovery));
+    REQUIRE(reader!=nullptr && reader->lengthInSamples==256);
+    reader.reset();recovery.deleteFile();blocked.deleteFile();
     return 0;
 }

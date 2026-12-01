@@ -147,6 +147,15 @@ int main(int argc,char** argv) {
     if(host.getState(0).isEmpty()) {
         std::fprintf(stderr,"Hosted plug-in state was not captured\n");return 7;
     }
+    // Project recall must publish a fresh, restored instance while an earlier
+    // audio callback can still safely retain the original instance.
+    const auto projectState=host.getState(0);
+    {
+        Host::AudioReadScope held(host);
+        if(host.load(0,fixture,48000.,512,choices[0].identifier,nullptr,nullptr,&projectState).failed()
+           ||host.get(0)==plugin||held.get(0)!=plugin)return 27;
+    }
+    plugin=host.get(0);
     // Exercise the exact JUCE SDK preset loader used by FL wrapper imports.
     struct ReadPreset final : juce::ExtensionsVisitor {
         juce::MemoryBlock preset;

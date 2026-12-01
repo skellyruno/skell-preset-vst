@@ -65,12 +65,23 @@ struct Biquad {
 struct SmoothedBiquad {
     Biquad current, target;
     int remaining = 0, rampSamples = 480;
+    int cachedKind = 0;
+    std::array<double,4> cachedParameters{};
+    bool matches(int kind,double sr,double f,double db=0.,double q=0.) const noexcept {
+        return cachedKind==kind && cachedParameters[0]==sr && cachedParameters[1]==f
+            && cachedParameters[2]==db && cachedParameters[3]==q;
+    }
+    void remember(int kind,double sr,double f,double db=0.,double q=0.) noexcept {
+        cachedKind=kind;cachedParameters={sr,f,db,q};
+    }
     void prepare(double sr) noexcept {
         rampSamples = std::max(1, (int)(std::max(8000.,sr) * .012));
-        current = Biquad{}; target = Biquad{}; remaining = 0;
+        current = Biquad{}; target = Biquad{}; remaining = 0; cachedKind = 0;
     }
     void reset() noexcept {current.reset();}
     void aim(const Biquad& next) noexcept {
+        // Direct callers may replace the target independently of the setters.
+        cachedKind=0;
         const double diff = std::abs(next.b0-target.b0)+std::abs(next.b1-target.b1)
             +std::abs(next.b2-target.b2)+std::abs(next.a1-target.a1)+std::abs(next.a2-target.a2);
         if(diff < 1e-11) return;
@@ -79,13 +90,19 @@ struct SmoothedBiquad {
         remaining=rampSamples;
     }
     void setPeak(double sr,double f,double db,double q) noexcept {
+        if(matches(1,sr,f,db,q))return;
         Biquad next;next.setPeak(sr,f,db,q);aim(next);
+        remember(1,sr,f,db,q);
     }
     void setHighPass(double sr,double f) noexcept {
+        if(matches(2,sr,f))return;
         Biquad next;next.setHighPass(sr,f);aim(next);
+        remember(2,sr,f);
     }
     void setLowPass(double sr,double f) noexcept {
+        if(matches(3,sr,f))return;
         Biquad next;next.setLowPass(sr,f);aim(next);
+        remember(3,sr,f);
     }
     void tick() noexcept {
         if(remaining<=0)return;
