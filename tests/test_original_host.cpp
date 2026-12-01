@@ -3,6 +3,25 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#if JUCE_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <tlhelp32.h>
+static DWORD ownedWorkerPid(){
+    const auto snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);if(snapshot==INVALID_HANDLE_VALUE)return 0;
+    PROCESSENTRY32W entry{};entry.dwSize=sizeof(entry);DWORD result=0;
+    if(Process32FirstW(snapshot,&entry))do{if(entry.th32ParentProcessID==GetCurrentProcessId()&&std::wstring(entry.szExeFile)==L"skell-preset-native-worker.exe"){result=entry.th32ProcessID;break;}}while(Process32NextW(snapshot,&entry));
+    CloseHandle(snapshot);return result;
+}
+struct EditorSearch{DWORD pid=0;HWND window=nullptr;};
+static BOOL CALLBACK findOriginalWindow(HWND window,LPARAM context){
+    auto& search=*reinterpret_cast<EditorSearch*>(context);DWORD pid=0;GetWindowThreadProcessId(window,&pid);
+    if(pid==search.pid&&IsWindowVisible(window)){search.window=window;return FALSE;}return TRUE;
+}
+static BOOL CALLBACK countOriginalChildren(HWND,LPARAM context){++*reinterpret_cast<unsigned*>(context);return TRUE;}
+#endif
 using namespace skellpreset;
 static bool waitOnline(host::HostedNativeFL& rack){
     for(int i=0;i<320;++i){rack.poll();const int event=rack.consumeLoadEvent(0);if(event)return event>0;juce::Thread::sleep(50);}
@@ -32,7 +51,21 @@ int main(int argc,char** argv){
     const auto saved=rack.saved(0);
     std::printf("ORIGINAL name=%s frames=%d energy=%.9g latency=%d state_chars=%d wet_packets=%u missed=%u status=%s\n",wanted.toRawUTF8(),finite,energy,rack.latency(0),saved.payload.length(),rack.receivedForTest(0),rack.missedForTest(0),rack.status(0).toRawUTF8());
     if(energy<=0.||saved.payload.isEmpty()||rack.receivedForTest(0)<10)return 6;
-    if(argc>2&&juce::String(argv[2])=="--editor"){rack.openEditor(0);juce::Thread::sleep(1000);}
+    if(argc>2&&juce::String(argv[2])=="--editor"){
+       #if JUCE_WINDOWS
+        EditorSearch search{ownedWorkerPid(),nullptr};if(search.pid==0)return 8;
+        rack.openEditor(0);
+        for(int i=0;i<100&&!search.window;++i){EnumWindows(findOriginalWindow,reinterpret_cast<LPARAM>(&search));rack.poll();juce::Thread::sleep(25);}
+        if(!search.window)return 9;
+        RECT rect{};GetWindowRect(search.window,&rect);unsigned children=0;EnumChildWindows(search.window,countOriginalChildren,reinterpret_cast<LPARAM>(&children));
+        if(children==0||rect.right-rect.left<100||rect.bottom-rect.top<100)return 10;
+        PostMessageW(search.window,WM_CLOSE,0,0);juce::Thread::sleep(200);
+        if(IsWindowVisible(search.window))return 11;
+        rack.openEditor(0);for(int i=0;i<40&&!IsWindowVisible(search.window);++i){rack.poll();juce::Thread::sleep(25);}
+        if(!IsWindowVisible(search.window))return 12;
+        std::printf("EDITOR vendor_children=%u width=%ld height=%ld dpi=%u close_reopen=PASS\n",children,rect.right-rect.left,rect.bottom-rect.top,GetDpiForWindow(search.window));
+       #endif
+    }
     // Transactional state replacement; a held lease remains valid while the
     // replacement starts and the original saved blob is restored unpublished.
     {

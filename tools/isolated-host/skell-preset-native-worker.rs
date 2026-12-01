@@ -16,6 +16,12 @@ const Q:usize=512;const SLOTS:usize=4;
 #[repr(C)] struct Slot{state:AtomicU32,sequence:u32,input:[f32;Q*2],output:[f32;Q*2]}
 #[repr(C)] struct Shared{magic:u32,version:u32,rate:u32,parent:u32,status:AtomicU32,latency:AtomicU32,quit:AtomicU32,editor:AtomicU32,heartbeat:AtomicU32,tempo_milli:AtomicU32,playing:AtomicU32,slots:[Slot;SLOTS],state_command:AtomicU32,state_size:u32,state_data:[u8;1048576],sdk_version:AtomicU32}
 const _:()=assert!(std::mem::size_of::<Slot>()==8200&&std::mem::size_of::<Shared>()==1081432);
+unsafe fn failure(s:*mut Shared,message:&str){unsafe{
+    let bytes=message.as_bytes();let n=bytes.len().min(508);
+    let target=ptr::addr_of_mut!((*s).state_data).cast::<u8>();
+    ptr::copy_nonoverlapping(b"ERR!".as_ptr(),target,4);ptr::copy_nonoverlapping(bytes.as_ptr(),target.add(4),n);
+    (*s).state_size=(n+4) as u32;(*s).state_command.store(7,Release);
+}}
 fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
 unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{
     unsafe{if m==WM_CLOSE{ShowWindow(h,SW_HIDE);return 0}DefWindowProcW(h,m,w,l)}
@@ -52,8 +58,8 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
     let Ok(expected)=root.join("Plugins/Fruity/Effects").canonicalize() else{return false};
     if expected!=effects{return false}
     let title=format!("Original {} - Skell trial",name.to_string_lossy());
-    let Ok(mut plugin)=Plugin::load(&dll,root,(*s).rate,Q) else{return false};
-    if plugin.info.is_generator()||plugin.info.no_process(){return false}
+    let mut plugin=match Plugin::load(&dll,root,(*s).rate,Q){Ok(p)=>p,Err(e)=>{failure(s,&e.to_string());return false}};
+    if plugin.info.is_generator()||plugin.info.no_process(){failure(s,"Selected native plugin is a generator or does not process effect audio.");return false}
     let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)!=0;
     plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);plugin.set_enabled(true);plugin.set_playing(playing);
     // Restore while unpublished, before measuring the plugin's resulting PDC.
@@ -62,7 +68,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
         if n==0||n>1048576{return false}
         (*s).state_command.store(5,Release);
         let data=std::slice::from_raw_parts(ptr::addr_of!((*s).state_data).cast::<u8>(),n);
-        if !plugin.restore_state(data){(*s).state_command.store(7,Release);return false}
+        if !plugin.restore_state(data){failure(s,"Original SDK rejected or stopped while restoring its state.");return false}
         (*s).state_command.store(6,Release);
     }
     (*s).sdk_version.store(plugin.info.sdk_version as u32,Release);
@@ -106,7 +112,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
             if found.is_null(){break}
             (*found).state.store(2,Release);
             ptr::copy_nonoverlapping(ptr::addr_of!((*found).input).cast::<f32>(),inter.as_mut_ptr(),Q*2);
-            if !plugin.eff_render(&mut inter)||plugin.latency()!=latency{return false}
+            if !plugin.eff_render(&mut inter)||plugin.latency()!=latency{failure(s,"Original SDK stopped while rendering, or changed its latency.");return false}
             ptr::copy_nonoverlapping(inter.as_ptr(),ptr::addr_of_mut!((*found).output).cast::<f32>(),Q*2);
             (*found).state.store(3,Release);
         }

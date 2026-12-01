@@ -278,6 +278,7 @@ if(SKELL_PRESET_BUILD_UI_RENDERER)
     "${skelladlibfxheaders_SOURCE_DIR}/SkellCore/include"
         "${CMAKE_CURRENT_BINARY_DIR}/SkellPreset_artefacts/JuceLibraryCode")
     skell_link_processor_harness(SkellPresetUIRenderer)
+
     target_compile_definitions(SkellPresetUIRenderer PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     if(WIN32)
         target_compile_definitions(SkellPresetUIRenderer PRIVATE JUCE_PLUGINHOST_VST3=1)

@@ -29,6 +29,11 @@ struct HostedNativeFL::Impl {
     std::array<juce::String,16> loadErrors{};
     std::atomic<unsigned> readers{0};
     std::mutex lifecycle;
+    static juce::String workerError(const isolated::Shared& s,const char* fallback){
+        if(s.stateCommand.load(std::memory_order_acquire)==isolated::stateError&&s.stateSize>=4&&s.stateSize<=512&&std::memcmp(s.stateData.data(),"ERR!",4)==0)
+            return "Original FL worker: "+juce::String::fromUTF8(reinterpret_cast<const char*>(s.stateData.data()+4),static_cast<int>(s.stateSize-4));
+        return fallback;
+    }
     void reclaimLocked(){
         if(readers.load(std::memory_order_seq_cst))return;
         for(std::size_t i=0;i<owned.size();++i){auto* keep=active[i].load(std::memory_order_seq_cst);for(auto& e:owned[i])if(e.get()!=keep)e.reset();}
@@ -99,9 +104,9 @@ public:
             auto& s=*e->mapping.shared;const auto status=s.status.load(std::memory_order_acquire);
             if(!e->process.isRunning()||(status==isolated::starting&&now-e->launched>15000u)||
                (status==isolated::online&&e->watchdog.stalled(s.heartbeat.load(std::memory_order_acquire),now))){
-                s.status.store(isolated::failed,std::memory_order_release);e->process.kill();e->message="Original FL worker stopped or timed out. Stop playback and reload.";failPending();continue;
+                s.status.store(isolated::failed,std::memory_order_release);e->process.kill();e->message=workerError(s,"Original FL worker stopped or timed out. Stop playback and reload.");failPending();continue;
             }
-            if(status==isolated::failed||status==isolated::stopped){e->message="Original effect failed in its isolated worker. Saved state retained; stop playback and reload.";failPending();continue;}
+            if(status==isolated::failed||status==isolated::stopped){e->message=workerError(s,"Original effect failed in its isolated worker. Saved state retained; stop playback and reload.");failPending();continue;}
             if(status!=isolated::online)continue;
             // A new selection is not published until its initial native state
             // has also been captured. Undo and immediate preset save must not

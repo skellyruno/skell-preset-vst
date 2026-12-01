@@ -36,7 +36,7 @@ constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 } // namespace
 
 int main(int argc, char** argv) {
-    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,auxRackAudit=false;
+    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,originalAudit=false,auxRackAudit=false;
     juce::String argument="ui-screenshots",flFixtures;
     for(int i=1;i<argc;++i) {
         if(juce::String(argv[i])=="--output"){
@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
         if(juce::String(argv[i])=="--polish-audit")polishAudit=true;
         if(juce::String(argv[i])=="--aux-rack-audit")auxRackAudit=true;
         if(juce::String(argv[i])=="--fl-import-audit")flImportAudit=true;
+        if(juce::String(argv[i])=="--original-fl-audit")originalAudit=true;
         if(juce::String(argv[i])=="--fl-fixtures"&&i+1<argc)flFixtures=juce::String::fromUTF8(argv[++i]);
         if(juce::String(argv[i])=="--factory-slots"){factorySlots=true;quick4=false;}
     }
@@ -435,6 +436,7 @@ int main(int argc, char** argv) {
         // Complete module inventory: external and vocal suite have independent scenes.
         std::array<bool,SkellPresetAudioProcessor::NumberOfModules> covered{};
         covered[SkellPresetAudioProcessor::ExternalVST3]=true;
+        covered[SkellPresetAudioProcessor::OriginalFLFX]=true; // Dedicated original-host audit.
         covered[SkellPresetAudioProcessor::VocalFeelSuiteFX]=true;
         // Imported-only native delay faces require a real state; FL audit below exercises them.
         covered[SkellPresetAudioProcessor::NativeDelay2FX]=true;
@@ -993,6 +995,25 @@ int main(int argc, char** argv) {
             }
             editor.configureEdgesForScreenshot(false,false,false,false);processor.clearRackToEmpty();
         }
+        if(quick4&&originalAudit){
+            const auto check=[&](bool ok,const char* label){if(!ok){++failures;std::fprintf(stderr,"Original UI audit failed: %s\n",label);}};
+            const auto shot=[&](const juce::String& name){for(int w:{818,1168,1460}){const auto frame=skellcore::ui::headless::capture(editor,w,w==818?482:w==1168?688:860);check(frame.image.isValid()&&skellcore::ui::headless::writePng(frame.image,folder.getChildFile(name+"-"+juce::String(w)+".png")),"real capture");}};
+            const auto button=[&](auto&& self,juce::Component& component,const juce::String& text)->juce::Button*{
+                if(auto* b=dynamic_cast<juce::TextButton*>(&component))if(b->isVisible()&&b->getButtonText()==text)return b;
+                for(auto* child:component.getChildren())if(auto* b=self(self,*child,text))return b;
+                return nullptr;
+            };
+            processor.clearRackToEmpty();editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("original-sources");
+            auto nativeEntries=skellpreset::nativecatalog::installedEffects();for(const auto& e:nativeEntries)if(skellpreset::nativecatalog::displayPath(e.name)=="Fruity Limiter"){check(processor.loadOriginalFL(1,e).wasOk(),"original load requested");break;}
+            auto* original=button(button,editor,"FL STUDIO");check(original!=nullptr,"original source action");
+            if(original){original->triggerClick();struct ScanWait final:juce::Timer {int ticks=0;std::function<bool()> ready;void timerCallback()override{if(++ticks>=100||ready()){stopTimer();juce::MessageManager::getInstance()->stopDispatchLoop();}}} wait; wait.ready=[&]{const auto findList=[&](auto&& self,juce::Component& c)->bool{if(auto* list=dynamic_cast<juce::ListBox*>(&c))if(list->getName()=="Installed VST3 bundles"&&list->isVisible()&&list->getModel()&&list->getModel()->getNumRows()>0)return true;for(auto* child:c.getChildren())if(self(self,*child))return true;return false;};return findList(findList,editor)&&processor.slotType(1)==SkellPresetAudioProcessor::OriginalFLFX;};wait.startTimer(50);juce::MessageManager::getInstance()->runDispatchLoop();check(wait.ready(),"installed original catalog rows");shot("original-installed-browser");}
+            editor.selectRackSlotForScreenshot(1,0);shot("original-loaded");
+            // A real missing-plugin state, without executing a serialized path.
+            processor.clearRackToEmpty();processor.setSlotType(0,SkellPresetAudioProcessor::OriginalFLFX);processor.state.state.setProperty("s1_originalFLId","Missing original effect",nullptr);
+            editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("original-missing");
+            check(button(button,editor,"OPEN ORIGINAL EDITOR")!=nullptr,"original editor action");
+            processor.clearRackToEmpty();
+        }
         if(quick4 && flImportAudit) {
             namespace F=skellpreset::flimport;
             const auto check=[&](bool ok,const char* name){if(!ok){++failures;std::fprintf(stderr,"FL audit failed: %s\n",name);}};
@@ -1433,3 +1454,5 @@ int main(int argc, char** argv) {
     processor.releaseResources();
     return failures == 0 ? 0 : 1;
 }
+
+

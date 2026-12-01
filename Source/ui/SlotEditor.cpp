@@ -2014,6 +2014,7 @@ void SlotEditor::refreshIfChanged() {
     syncEmbeddedEditor();
     const bool original=type==SkellPresetAudioProcessor::OriginalFLFX;
     loadExternal.setVisible(external||original);
+    loadExternal.setButtonText(original?"RELINK ORIGINAL":"LOAD VST3");
     editExternal.setButtonText(original?"OPEN ORIGINAL EDITOR":"OPEN UI");
     editExternal.setTooltip(original?"Open the actual FL interface in its isolated worker":"Open the hosted VST3 editor");
     editExternal.setVisible(original||(external && processor.hasHostedVST3(slot) && processor.hostedVST3InstanceForUI(slot)->hasEditor()));
@@ -4949,3 +4950,4 @@ bool SlotEditor::testModulePickerInteraction() {
         && (int)type->load()==SkellPresetAudioProcessor::RingModFX
         && moduleSelectorMatchesAudio();
 }
+
