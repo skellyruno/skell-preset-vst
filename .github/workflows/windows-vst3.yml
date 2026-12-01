@@ -79,7 +79,7 @@ jobs:
           retention-days: 1
 
   quick4-source-cache:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/studio-dynamics-delay-ui-20261121'
+    if: github.event_name == 'pull_request' && (github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' || github.head_ref == 'codex/stability-audit-20261201')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -108,6 +108,7 @@ jobs:
           fetch https://github.com/skellyruno/skellcore-vst-template.git c4ae09c896fa84279d3cc42f19925f97a7e5c124 presence
           fetch https://github.com/skellyruno/skellcore-vst-template.git cf2d182a1c4b1b45f97253f5e1b17dd91343aeaa adlib
           fetch https://github.com/skellyruno/skellay.git ceb72dd8c87b57fa50b1cfe23224dce2ae9564f9 skellay
+          fetch https://github.com/Ka1-S/LYNX-SHARE.git 88ec555ea2bce9714c92707cc06a5abfd317c900 native-fl-four
           fetch https://github.com/skellyruno/skell-flang-vst.git a5e5d9e3ba411c28229824bfd19e3e9362f2cf61 flang
           mv "$root/flang/Source/NativeFlangus" "$root/native-flangus"
           rm -rf "$root/flang"
@@ -124,7 +125,7 @@ jobs:
 
   quick4-linux-local-runner:
     needs: [quick4-source-cache, artwork-cache]
-    if: ${{ !cancelled() && needs.quick4-source-cache.result == 'success' && needs.artwork-cache.result == 'success' && github.event_name == 'pull_request' && github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' }}
+    if: ${{ !cancelled() && needs.quick4-source-cache.result == 'success' && needs.artwork-cache.result == 'success' && github.event_name == 'pull_request' && (github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' || github.head_ref == 'codex/stability-audit-20261201') }}
     runs-on: ubuntu-latest
     container: debian:13
     timeout-minutes: 45
@@ -162,7 +163,7 @@ jobs:
             -DFETCHCONTENT_SOURCE_DIR_SKELLWORLDPRESENCEHEADERS="$root/presence" \
             -DFETCHCONTENT_SOURCE_DIR_SKELLADLIBFXHEADERS="$root/adlib" \
             -DSKELL_FLANGUS_SOURCE_DIR="$root/native-flangus" \
-            -DSKELLAY_SOURCE_DIR="$root/skellay" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+            -DSKELLAY_SOURCE_DIR="$root/skellay" -DSKELL_NATIVE_FL_SOURCE_DIR="$root/native-fl-four" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
           cmake --build "$root/build" --target SkellPresetUIRenderer --parallel 2
           mkdir -p Quick4-Linux
           exe="$(find "$root/build" -type f -name SkellPresetUIRenderer -print -quit)"

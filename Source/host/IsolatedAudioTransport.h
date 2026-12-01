@@ -1,0 +1,94 @@
+#pragma once
+#include <array>
+#include <atomic>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cmath>
+#include <type_traits>
+namespace skellpreset::isolated {
+constexpr std::uint32_t magic=0x534b464c,version=1,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
+enum : std::uint32_t { vacant,submitted,working,completed };
+enum : std::uint32_t { starting,online,failed,stopped };
+struct alignas(4) Slot {
+    std::atomic<std::uint32_t> state{vacant};
+    std::uint32_t sequence=0;
+    std::array<float,quantum*2> input{},output{};
+};
+struct alignas(4) Shared {
+    std::uint32_t signature=magic,protocol=version,sampleRate=48000,parentPid=0;
+    std::atomic<std::uint32_t> status{starting},latency{0},quit{0},editor{0};
+    std::array<Slot,slots> audio{};
+};
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+static_assert(sizeof(std::atomic<std::uint32_t>)==4 && alignof(std::atomic<std::uint32_t>)==4);
+static_assert(std::is_standard_layout<Shared>::value && offsetof(Shared,audio)==32);
+static_assert(sizeof(Slot)==8200 && sizeof(Shared)==32832);
+// Only the worker touches input/output while its slot is working. The
+// producer can reclaim completed stale packets, never submitted/busy ones.
+inline bool older(std::uint32_t a,std::uint32_t b) noexcept {
+    return a!=b && std::uint32_t(b-a)<0x80000000u;
+}
+inline Slot* nextWork(Shared& s) noexcept {
+    Slot* found=nullptr;
+    for(auto& slot:s.audio)
+        if(slot.state.load(std::memory_order_acquire)==submitted&&(!found||older(slot.sequence,found->sequence)))found=&slot;
+    if(found)found->state.store(working,std::memory_order_release);
+    return found;
+}
+inline void finishWork(Slot& s) noexcept {s.state.store(completed,std::memory_order_release);}
+// Fixed packet size handles arbitrary DAW buffer lengths. At a quantum
+// boundary the wet packet is either ready or dropped. Missing/late packets
+// use identically delayed dry, not zeros, waits, mutexes or another DSP graph.
+class AudioEndpoint {
+    std::array<float,quantum*2> input{},wet{};
+    std::array<float,(delayFrames+maxPluginLatency)*2> dry{};
+    std::uint32_t packet=0,offset=0,head=0,filled=0,latency=0;
+    bool validWet=false,attached=false;
+public:
+    void reset(std::uint32_t pluginLatency) noexcept {
+        packet=offset=head=filled=0;latency=std::min(pluginLatency,maxPluginLatency);
+        validWet=attached=false;input.fill(0);wet.fill(0);dry.fill(0);
+    }
+    std::uint32_t totalLatency() const noexcept {return delayFrames+latency;}
+    std::uint32_t missingPackets() const noexcept {return missed;}
+    void process(Shared& s,float* l,float* r,std::uint32_t frames) noexcept {
+        const bool healthy=s.status.load(std::memory_order_acquire)==online&&s.latency.load(std::memory_order_acquire)==latency;
+        for(std::uint32_t n=0;n<frames;++n){
+            if(offset==0){
+                validWet=false;
+                if(healthy){
+                    for(auto& slot:s.audio){
+                        if(slot.state.load(std::memory_order_acquire)!=completed)continue;
+                        const auto seq=slot.sequence;
+                        if(filled>=2&&seq==packet-2){wet=slot.output;validWet=true;}
+                        if(filled>=2&&(seq==packet-2||older(seq,packet-2)))slot.state.store(vacant,std::memory_order_release);
+                    }
+                    if(filled>=2&&!validWet)++missed;
+                }
+                attached=healthy;
+            }
+            const float a=std::isfinite(l[n])?l[n]:0.f,b=std::isfinite(r[n])?r[n]:0.f;
+            const auto k=offset*2,d=head*2;
+            input[k]=a;input[k+1]=b;
+            const float dl=dry[d],dr=dry[d+1];
+            dry[d]=a;dry[d+1]=b;
+            if(++head==totalLatency())head=0;
+            const bool useWet=healthy&&attached&&validWet&&std::isfinite(wet[k])&&std::isfinite(wet[k+1]);
+            l[n]=useWet?wet[k]:dl;r[n]=useWet?wet[k+1]:dr;
+            if(++offset==quantum){
+                if(healthy&&attached){
+                    for(auto& slot:s.audio){
+                        if(slot.state.load(std::memory_order_acquire)!=vacant)continue;
+                        slot.sequence=packet;slot.input=input;
+                        slot.state.store(submitted,std::memory_order_release);break;
+                    }
+                }
+                offset=0;++packet;if(filled<2)++filled;
+            }
+        }
+    }
+private:
+    std::uint32_t missed=0;
+};
+}
