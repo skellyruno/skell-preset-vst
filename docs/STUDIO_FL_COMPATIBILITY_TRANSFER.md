@@ -13,3 +13,18 @@ This change enables importing a single supported Fruity Wrapper FST into an alre
 Native FL plugins: retain existing native Skell adapters and the FloopHole in-process block (previous host hang). Do not bundle FL DLLs or bypass licensing. Before integrating direct native FL SDK hosting into a DAW-hosted VST3, build a Windows x64 helper/probe using the public SDK, explicit user-installed paths, per-version timeout/crash containment, state-preservation tests and an audited audio/control transport. A probe alone does not contain later in-process crashes; independent process isolation, latency reporting, failure/bypass behavior, multiple instance stress and real FL Studio tests are release gates. The helper is not implemented in this commit.
 
 Portable codec framing/rejection tests ran under ASan/UBSan locally; actual third-party restore and nested host fixture tests require Windows validation. No UI screenshots or FL audio parity claimed.
+
+## Windows build recovery (2026-12-01)
+
+Replace the deprecated JUCE preset helper with an `ExtensionsVisitor::VST3Client`
+and `setPreset()` on the unpublished replacement. A missing VST3 extension or
+rejected preset still fails before publication. Existing Windows host tests cover
+wrong-class rejection, retention of the original instance, successful matching
+restore and rendered audio after replacement.
+
+Rename the compressor control labels local to avoid shadowing the effect names.
+Pin Skellay `ceb72dd8c87b57fa50b1cfe23224dce2ae9564f9`, which only renames the
+three shadowing locals in native Delay.cpp relative to the previous pin. DSP
+arithmetic, parameter IDs, VST3 identity and approved UI layout remain unchanged.
+Windows CI must validate this revision before its artifact is offered for testing;
+real FL Studio compatibility and audio parity remain separate owner tests.

@@ -107,7 +107,7 @@ jobs:
           fetch https://github.com/skellyruno/skellcore-vst-template.git 6a2077b3275819dcc1166f8c5a4a04a5f3558caf guided
           fetch https://github.com/skellyruno/skellcore-vst-template.git c4ae09c896fa84279d3cc42f19925f97a7e5c124 presence
           fetch https://github.com/skellyruno/skellcore-vst-template.git cf2d182a1c4b1b45f97253f5e1b17dd91343aeaa adlib
-          fetch https://github.com/skellyruno/skellay.git 8a0904b99dba671195f139907e09ac86a09ad5f4 skellay
+          fetch https://github.com/skellyruno/skellay.git ceb72dd8c87b57fa50b1cfe23224dce2ae9564f9 skellay
           fetch https://github.com/skellyruno/skell-flang-vst.git a5e5d9e3ba411c28229824bfd19e3e9362f2cf61 flang
           mv "$root/flang/Source/NativeFlangus" "$root/native-flangus"
           rm -rf "$root/flang"

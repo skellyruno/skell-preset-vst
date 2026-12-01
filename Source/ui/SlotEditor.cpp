@@ -1728,13 +1728,13 @@ void SlotEditor::refreshNativeDelayControls(int type){
         using FC=skellpreset::dsp::FlCompressor;
         const bool changed=nativeDelayUiSlot!=slot||nativeDelayUiType!=type;
         nativeDelayUiSlot=slot;nativeDelayUiType=type;nativeDelayUiReady=true;
-        const char* names[]{"THRESHOLD (0.1 dB)","RATIO (0.1:1)","MAKEUP (0.1 dB)","ATTACK (0.1 ms)","RELEASE (ms)","KNEE TYPE (0-7)"};
+        const char* compressorControlNames[]{"THRESHOLD (0.1 dB)","RATIO (0.1:1)","MAKEUP (0.1 dB)","ATTACK (0.1 ms)","RELEASE (ms)","KNEE TYPE (0-7)"};
         nativeDelayIndices.fill(-1);Theme::selectFor(processor.state);
         for(std::size_t i=0;i<nativeDelayControls.size();++i){
             auto& c=nativeDelayControls[i];auto& l=nativeDelayLabels[i];
             if(i<6){
                 nativeDelayIndices[i]=static_cast<int>(i);
-                if(changed){c.setComponentID("native-comp-control-"+juce::String(static_cast<int>(i)));c.setRange(skell::state::compressorMin[i],skell::state::compressorMax[i],1.);c.setTooltip("Native FL compressor control in raw units.");l.setText(names[i],juce::dontSendNotification);}
+                if(changed){c.setComponentID("native-comp-control-"+juce::String(static_cast<int>(i)));c.setRange(skell::state::compressorMin[i],skell::state::compressorMax[i],1.);c.setTooltip("Native FL compressor control in raw units.");l.setText(compressorControlNames[i],juce::dontSendNotification);}
                 if(!c.isMouseButtonDown())c.setValue(FC::raw(static_cast<int>(i),processor.getSlotParam(slot,static_cast<int>(i))),juce::dontSendNotification);
             }
             c.setColour(juce::Slider::trackColourId,Theme::green.withAlpha(.45f));c.setColour(juce::Slider::thumbColourId,Theme::green);

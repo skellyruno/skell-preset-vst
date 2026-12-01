@@ -1,7 +1,7 @@
 # Shared DSP, with explicit revision and an opt-in local source checkout.
 # Do not configure Skellay's plugin/UI or duplicate native engine code.
 include(FetchContent)
-set(SKELLAY_ENGINE_REVISION "8a0904b99dba671195f139907e09ac86a09ad5f4")
+set(SKELLAY_ENGINE_REVISION "ceb72dd8c87b57fa50b1cfe23224dce2ae9564f9")
 set(SKELLAY_SOURCE_DIR "" CACHE PATH "Optional local Skellay source checkout")
 if(SKELLAY_SOURCE_DIR)
     set(_skellay_root "${SKELLAY_SOURCE_DIR}")

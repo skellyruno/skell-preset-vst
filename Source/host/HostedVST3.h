@@ -213,9 +213,20 @@ public:
         // Restore into the unpublished replacement only. JUCE's VST3 SDK
         // preset loader compares the complete class FUID and propagates state
         // errors. The active effect remains untouched if anything fails.
-        if(vstPreset && !juce::VST3PluginFormat::setStateFromVSTPresetFile(instance.get(),*vstPreset)) {
-            instance->releaseResources();
-            return juce::Result::fail("FL VST3 state was rejected or belongs to a different effect class. Original slot retained.");
+        if(vstPreset) {
+            struct PresetRestoreVisitor final : juce::ExtensionsVisitor {
+                explicit PresetRestoreVisitor(const juce::MemoryBlock& data):preset(data) {}
+                void visitVST3Client(const VST3Client& client) override {
+                    restored=client.setPreset(preset);
+                }
+                const juce::MemoryBlock& preset;
+                bool restored=false;
+            } visitor(*vstPreset);
+            instance->getExtensions(visitor);
+            if(!visitor.restored) {
+                instance->releaseResources();
+                return juce::Result::fail("FL VST3 state was rejected or belongs to a different effect class. Original slot retained.");
+            }
         }
         const int latency=instance->getLatencySamples();
         if(latency<0 || latency>maxTotalLatency) {
