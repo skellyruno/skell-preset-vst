@@ -1,0 +1,217 @@
+#include "HostedNativeFL.h"
+#if JUCE_WINDOWS
+#include "IsolatedProcess.h"
+#endif
+#include <mutex>
+#include <new>
+namespace skellpreset::host {
+struct HostedNativeFL::Impl {
+    struct Entry {
+        OriginalFLState saved;
+        std::atomic<int> latency{static_cast<int>(isolated::delayFrames)};
+        std::atomic<bool> offline{false};
+        std::atomic<unsigned> received{0},missed{0};
+        juce::String message="Starting original FL effect...";
+       #if JUCE_WINDOWS
+        isolated::Mapping mapping;
+        isolated::WorkerProcess process;
+        isolated::AudioEndpoint endpoint;
+        isolated::WorkerWatchdog watchdog;
+        unsigned audioLatency=~0u;
+        juce::uint32 launched=0,lastSave=0;
+        ~Entry(){if(mapping.shared)mapping.shared->quit.store(1,std::memory_order_release);process.kill();}
+       #endif
+    };
+    std::array<std::atomic<Entry*>,16> active{};
+    std::array<std::array<std::unique_ptr<Entry>,3>,16> owned{};
+    std::array<std::unique_ptr<Entry>,16> pending{};
+    std::array<int,16> loadEvents{};
+    std::array<juce::String,16> loadErrors{};
+    std::atomic<unsigned> readers{0};
+    std::mutex lifecycle;
+    void reclaimLocked(){
+        if(readers.load(std::memory_order_seq_cst))return;
+        for(std::size_t i=0;i<owned.size();++i){auto* keep=active[i].load(std::memory_order_seq_cst);for(auto& e:owned[i])if(e.get()!=keep)e.reset();}
+    }
+public:
+    Impl(){for(auto& e:active)e.store(nullptr,std::memory_order_relaxed);}
+    static std::optional<juce::MemoryBlock> decodePayload(const juce::String& text){
+        const auto utf8=text.toStdString();
+        if(!skellpreset::stateEncoding::declaredSize(utf8,1,isolated::maxStateBytes))return {};
+        juce::MemoryBlock bytes;
+        if(!bytes.fromBase64Encoding(text)||bytes.toBase64Encoding()!=text)return {};
+        return bytes;
+    }
+    static bool validIdentity(const juce::String& id){return id.isNotEmpty()&&id.length()<=128&&!id.containsAnyOf("/\\:\r\n\t")&&id!="."&&id!="..";}
+    static bool valid(const OriginalFLState& s){
+        return validIdentity(s.identity)&&s.installation.length()<=256&&
+            (s.payload.isEmpty()||decodePayload(s.payload).has_value());
+    }
+    juce::Result load(int slot,const nativecatalog::Effect& effect,double rate,const juce::String& payload={}){
+        if(slot<0||slot>=16||!std::isfinite(rate)||rate<8000.||rate>192000.)return juce::Result::fail("Invalid original FL preparation request.");
+        OriginalFLState saved{nativecatalog::displayPath(effect.name),nativecatalog::displayPath(effect.root.filename()),payload};
+        if(!valid(saved)||nativecatalog::validateEffect(effect.root,effect.dll).empty())return juce::Result::fail("Original FL identity or installed path is invalid.");
+       #if JUCE_WINDOWS
+        auto next=std::make_unique<Entry>();next->saved=saved;
+        const auto key="Local\\SkellTrial-"+juce::Uuid().toString();
+        if(!next->mapping.create(key,static_cast<std::uint32_t>(rate)))return juce::Result::fail("Could not create isolated audio mapping.");
+        if(payload.isNotEmpty()){
+            auto bytes=decodePayload(payload);
+            auto& shared=*next->mapping.shared;shared.stateSize=static_cast<std::uint32_t>(bytes->getSize());
+            std::memcpy(shared.stateData.data(),bytes->getData(),bytes->getSize());shared.stateCommand.store(isolated::stateRestore,std::memory_order_release);
+        }
+        const auto exe=workerExecutable();
+        if(!exe.existsAsFile())return juce::Result::fail("Original FL worker is missing. Install the complete matching Skell Preset bundle.");
+        if(!next->process.start(exe,key,juce::File(nativecatalog::displayPath(effect.dll))))return juce::Result::fail("Could not launch isolated original FL worker.");
+        next->launched=juce::Time::getMillisecondCounter();
+        std::lock_guard<std::mutex> lock(lifecycle);reclaimLocked();
+        const auto k=static_cast<std::size_t>(slot);pending[k]=std::move(next);loadEvents[k]=0;loadErrors[k].clear();
+        return juce::Result::ok();
+       #else
+        juce::ignoreUnused(effect,payload);return juce::Result::fail("Original FL hosting requires Windows x64.");
+       #endif
+    }
+    juce::Result restore(int slot,const OriginalFLState& saved,double rate){
+        if(!valid(saved))return juce::Result::fail("Invalid saved original FL identity/state.");
+        auto entries=nativecatalog::installedEffects();
+        const nativecatalog::Effect* candidate=nullptr;int matches=0;
+        for(const auto& e:entries)if(nativecatalog::displayPath(e.name)==saved.identity){
+            if(nativecatalog::displayPath(e.root.filename())==saved.installation)return load(slot,e,rate,saved.payload);
+            candidate=&e;++matches;
+        }
+        if(matches==1)return load(slot,*candidate,rate,saved.payload);
+        return juce::Result::fail(matches>1?"Multiple FL installations match. Relink the original effect.":"Original FL effect is missing. Install or relink it; its saved state is retained.");
+    }
+    void detach(int slot){if(slot>=0&&slot<16){const auto k=static_cast<std::size_t>(slot);std::lock_guard<std::mutex> lock(lifecycle);pending[k].reset();loadEvents[k]=0;active[k].store(nullptr,std::memory_order_seq_cst);}}
+    void detachAll(){for(int s=0;s<16;++s)detach(s);}
+    int consumeLoadEvent(int slot){std::lock_guard<std::mutex> lock(lifecycle);auto& event=loadEvents[static_cast<std::size_t>(slot)];const int result=event;event=0;return result;}
+    int totalLatency(){ReadScope read(*this);int total=0;for(int s=0;s<16;++s)if(active[static_cast<std::size_t>(s)].load())total+=read.latency(s);return total;}
+    void poll(int budget=65536){
+        std::lock_guard<std::mutex> lock(lifecycle);reclaimLocked();
+       #if JUCE_WINDOWS
+        const auto now=juce::Time::getMillisecondCounter();
+        int remaining=budget;
+        for(auto& ptr:active)if(auto* e=ptr.load())remaining-=e->latency.load();
+        for(std::size_t slot=0;slot<active.size();++slot){
+            auto* previous=active[slot].load(std::memory_order_seq_cst);
+            auto* e=pending[slot]?pending[slot].get():previous;if(!e)continue;
+            auto failPending=[&]{if(pending[slot]){loadErrors[slot]=e->message;loadEvents[slot]=-1;pending[slot].reset();}};
+            auto& s=*e->mapping.shared;const auto status=s.status.load(std::memory_order_acquire);
+            if(!e->process.isRunning()||(status==isolated::starting&&now-e->launched>15000u)||
+               (status==isolated::online&&e->watchdog.stalled(s.heartbeat.load(std::memory_order_acquire),now))){
+                s.status.store(isolated::failed,std::memory_order_release);e->process.kill();e->message="Original FL worker stopped or timed out. Stop playback and reload.";failPending();continue;
+            }
+            if(status==isolated::failed||status==isolated::stopped){e->message="Original effect failed in its isolated worker. Saved state retained; stop playback and reload.";failPending();continue;}
+            if(status!=isolated::online)continue;
+            // A new selection is not published until its initial native state
+            // has also been captured. Undo and immediate preset save must not
+            // record a new effect with an empty/default placeholder state.
+            if(pending[slot]&&e->saved.payload.isEmpty()){
+                const auto request=s.stateCommand.load(std::memory_order_acquire);
+                if(request==isolated::stateSaved&&s.stateSize>0&&s.stateSize<=isolated::maxStateBytes){
+                    e->saved.payload=juce::MemoryBlock(s.stateData.data(),s.stateSize).toBase64Encoding();s.stateCommand.store(isolated::stateIdle,std::memory_order_release);
+                }else if(request==isolated::stateError){e->message="Original effect could not capture a bounded native state.";e->process.kill();failPending();continue;}
+                else{if(request==isolated::stateIdle)s.stateCommand.store(isolated::stateSave,std::memory_order_release);continue;}
+            }
+            const auto latency=s.latency.load(std::memory_order_acquire);
+                        const int allowance=remaining+(previous?previous->latency.load():0);
+            if(latency>isolated::maxPluginLatency||static_cast<int>(isolated::delayFrames+latency)>allowance){s.status.store(isolated::failed);e->process.kill();e->message="Original effect exceeds the combined rack latency budget.";failPending();continue;}
+            const int wanted=static_cast<int>(isolated::delayFrames+latency);
+            if(pending[slot]){
+                bool installed=false;
+                for(auto& ownedEntry:owned[slot])if(!ownedEntry){
+                    e->latency.store(wanted,std::memory_order_release);ownedEntry=std::move(pending[slot]);active[slot].store(e,std::memory_order_seq_cst);loadEvents[slot]=1;installed=true;remaining=allowance-wanted;break;
+                }
+                if(!installed){e->message="Previous original instance is still in use; waiting for audio reader.";continue;}
+            }else if(wanted!=e->latency.load()){
+                s.status.store(isolated::failed);e->process.kill();e->message="Dynamic native latency changed. Dry fallback; stop playback and reload.";continue;
+            }
+            const auto command=s.stateCommand.load(std::memory_order_acquire);
+            if(command==isolated::stateSaved){
+                if(s.stateSize>0&&s.stateSize<=isolated::maxStateBytes)e->saved.payload=juce::MemoryBlock(s.stateData.data(),s.stateSize).toBase64Encoding();
+                s.stateCommand.store(isolated::stateIdle,std::memory_order_release);
+            }else if(command==isolated::stateRestored)s.stateCommand.store(isolated::stateIdle,std::memory_order_release);
+            if(s.stateCommand.load()==isolated::stateIdle&&now-e->lastSave>=250u){s.stateCommand.store(isolated::stateSave,std::memory_order_release);e->lastSave=now;}
+            e->message=e->offline.load()?"Offline export is unsupported for original FL workers. Use real-time capture.":
+                command==isolated::stateError?"Original editor/audio online; plugin state capture failed.":"Original FL effect online / isolated worker / "+juce::String(e->latency.load())+" samples";
+        }
+       #endif
+    }
+    OriginalFLState saved(int slot){std::lock_guard<std::mutex> lock(lifecycle);auto* e=slot>=0&&slot<16?active[static_cast<std::size_t>(slot)].load():nullptr;return e?e->saved:OriginalFLState{};}
+    juce::String status(int slot){std::lock_guard<std::mutex> lock(lifecycle);auto* e=slot>=0&&slot<16?active[static_cast<std::size_t>(slot)].load():nullptr;return slot>=0&&slot<16&&loadErrors[static_cast<std::size_t>(slot)].isNotEmpty()?loadErrors[static_cast<std::size_t>(slot)]:e?e->message:juce::String("Original effect is unavailable. Relink it; saved settings are retained.");}
+    void openEditor(int slot){
+       #if JUCE_WINDOWS
+        std::lock_guard<std::mutex> lock(lifecycle);auto* e=slot>=0&&slot<16?active[static_cast<std::size_t>(slot)].load():nullptr;
+        if(e&&e->mapping.shared->status.load()==isolated::online)e->mapping.shared->editor.store(1,std::memory_order_release);
+       #else
+        juce::ignoreUnused(slot);
+       #endif
+    }
+    class ReadScope {
+        Impl& host;std::array<Entry*,16> entries{};
+        std::array<int,16> latencies{};
+    public:
+        explicit ReadScope(Impl& h):host(h){host.readers.fetch_add(1,std::memory_order_seq_cst);for(std::size_t i=0;i<entries.size();++i){entries[i]=h.active[i].load(std::memory_order_seq_cst);latencies[i]=entries[i]?entries[i]->latency.load(std::memory_order_acquire):static_cast<int>(isolated::delayFrames);}}
+        ~ReadScope(){host.readers.fetch_sub(1,std::memory_order_seq_cst);}
+        ReadScope(const ReadScope&)=delete;ReadScope& operator=(const ReadScope&)=delete;
+        int latency(int slot)const noexcept {return latencies[static_cast<std::size_t>(slot)];}
+        bool process(int slot,float* l,float* r,int n,double bpm,bool playing,bool offline)noexcept {
+           #if JUCE_WINDOWS
+            auto* e=entries[static_cast<std::size_t>(slot)];if(!e)return false;
+            auto& s=*e->mapping.shared;e->offline.store(offline,std::memory_order_relaxed);
+            s.tempoMilli.store(isolated::tempoMilliBpm(bpm),std::memory_order_relaxed);s.playing.store(playing?1u:0u,std::memory_order_relaxed);
+            const auto native=static_cast<unsigned>(latency(slot))-isolated::delayFrames;
+            if(e->audioLatency!=native){e->endpoint.reset(native,true);e->audioLatency=native;}
+            if(offline){for(int i=0;i<n;++i)l[i]=r[i]=0.f;return true;}
+            e->endpoint.process(s,l,r,static_cast<unsigned>(n));
+            e->received.store(e->endpoint.receivedPackets(),std::memory_order_relaxed);e->missed.store(e->endpoint.missingPackets(),std::memory_order_relaxed);return true;
+           #else
+            juce::ignoreUnused(slot,l,r,n,bpm,playing,offline);return false;
+           #endif
+        }
+    };
+    int latency(int slot){ReadScope read(*this);return read.latency(slot);}
+    unsigned receivedForTest(int slot){auto* e=active[static_cast<std::size_t>(slot)].load();return e?e->received.load():0;}
+    unsigned missedForTest(int slot){auto* e=active[static_cast<std::size_t>(slot)].load();return e?e->missed.load():0;}
+    static juce::File workerExecutable(){
+       #if JUCE_WINDOWS
+        static const int anchor=0;HMODULE module=nullptr;
+        if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&anchor),&module)){
+            std::array<wchar_t,32768> path{};const auto size=GetModuleFileNameW(module,path.data(),static_cast<DWORD>(path.size()));
+            if(size>0&&size<path.size()){
+                const auto exe=juce::File(juce::String(path.data())).getSiblingFile("SkellNativeWorkers/skell-preset-native-worker.exe");
+                if(exe.existsAsFile())return exe;
+            }
+        }
+        return isolated::helperFolder().getChildFile("skell-preset-native-worker.exe");
+       #else
+        return {};
+       #endif
+    }
+};
+HostedNativeFL::HostedNativeFL():impl(std::make_unique<Impl>()){}
+HostedNativeFL::~HostedNativeFL()=default;
+juce::Result HostedNativeFL::load(int s,const nativecatalog::Effect& e,double r,const juce::String& data){return impl->load(s,e,r,data);}
+juce::Result HostedNativeFL::restore(int s,const OriginalFLState& data,double r){return impl->restore(s,data,r);}
+void HostedNativeFL::detach(int s){impl->detach(s);}
+void HostedNativeFL::detachAll(){impl->detachAll();}
+void HostedNativeFL::poll(int budget){impl->poll(budget);}
+int HostedNativeFL::consumeLoadEvent(int s){return impl->consumeLoadEvent(s);}
+int HostedNativeFL::totalLatency(){return impl->totalLatency();}
+OriginalFLState HostedNativeFL::saved(int s){return impl->saved(s);}
+juce::String HostedNativeFL::status(int s){return impl->status(s);}
+void HostedNativeFL::openEditor(int s){impl->openEditor(s);}
+int HostedNativeFL::latency(int s){return impl->latency(s);}
+unsigned HostedNativeFL::receivedForTest(int s){return impl->receivedForTest(s);}
+unsigned HostedNativeFL::missedForTest(int s){return impl->missedForTest(s);}
+juce::File HostedNativeFL::workerExecutable(){return Impl::workerExecutable();}
+HostedNativeFL::ReadScope::ReadScope(HostedNativeFL& h)noexcept{
+    static_assert(sizeof(Impl::ReadScope)<=256&&alignof(Impl::ReadScope)<=alignof(std::max_align_t));
+    new(storage.data()) Impl::ReadScope(*h.impl);
+}
+HostedNativeFL::ReadScope::~ReadScope(){std::launder(reinterpret_cast<Impl::ReadScope*>(storage.data()))->~ReadScope();}
+int HostedNativeFL::ReadScope::latency(int s)const noexcept{return std::launder(reinterpret_cast<const Impl::ReadScope*>(storage.data()))->latency(s);}
+bool HostedNativeFL::ReadScope::process(int s,float* l,float* r,int n,double bpm,bool playing,bool offline)noexcept{
+    return std::launder(reinterpret_cast<Impl::ReadScope*>(storage.data()))->process(s,l,r,n,bpm,playing,offline);
+}
+}

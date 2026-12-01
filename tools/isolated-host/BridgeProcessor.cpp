@@ -3,7 +3,7 @@
 #include <memory>
 namespace trial {
 namespace catalog=skellpreset::nativecatalog;
-static catalog::fs::path pathOf(const juce::File& f){return catalog::fs::path(f.getFullPathName().toStdWString());}
+static catalog::fs::path pathOf(const juce::File& f){return catalog::fs::path(f.getFullPathName().toWideCharPointer());}
 static juce::String displayPath(const catalog::fs::path& path){return juce::String(path.wstring().c_str());}
 class Processor final:public juce::AudioProcessor,private juce::Timer {
     Mapping mapping;
@@ -134,8 +134,8 @@ class Editor final:public juce::AudioProcessorEditor,private juce::Timer {
         scanning=true;effects.clear(juce::dontSendNotification);entries.clear();
         effects.setTextWhenNothingSelected("Finding installed FL effects...");
         auto preferred=customRoot;
-        if(preferred.empty())preferred=catalog::fs::path(juce::SystemStats::getEnvironmentVariable("OPENSTUDIO_FACTORY",{}).toStdWString());
-        const auto programFiles=catalog::fs::path(juce::SystemStats::getEnvironmentVariable("ProgramFiles","C:\\Program Files").toStdWString());
+        if(preferred.empty())preferred=catalog::fs::path(juce::SystemStats::getEnvironmentVariable("OPENSTUDIO_FACTORY",{}).toWideCharPointer());
+        const auto programFiles=catalog::fs::path(juce::SystemStats::getEnvironmentVariable("ProgramFiles","C:\\Program Files").toWideCharPointer());
         juce::Component::SafePointer<Editor> safe(this);
         if(!juce::Thread::launch([safe,preferred,programFiles]{
             std::vector<catalog::Effect> found;

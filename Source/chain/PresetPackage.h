@@ -13,6 +13,7 @@ struct Slot {
     int type = 0;
     bool enabled = false;
     float wet = 1.0f;
+    juce::String originalFLId,originalFLInstall,originalFLState;
     juce::String nativeFlState; // original state plus selected Soundgoodizer bank
     juce::String nativeDelayState; // bounded opaque native FL delay bytes; model is slot type
     bool flangusPrecise=false; // Optional v2; missing preserves legacy p automation.

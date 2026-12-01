@@ -458,6 +458,8 @@ public:
         chain.onBeforeRemove=[this]{if(matchPanel.isVisible())closeMatch();prepareHistory();};
         chain.onAfterRemove=[this]{commitHistory();};
         slot.onBeforeNativeEdit=[this]{if(matchPanel.isVisible())closeMatch();prepareHistory();};
+        processor.beforeOriginalCommit=[this]{if(matchPanel.isVisible())closeMatch();prepareHistory();};
+        processor.afterOriginalCommit=[this]{commitHistory();};
         slot.onAfterNativeEdit=[this]{commitHistory();};
         browser.onBeforeLoad=[this]{if(matchPanel.isVisible())closeMatch();prepareHistory();};
         browser.onLoadFailed=[this]{pendingHistory.reset();updateHistoryButtons();};
@@ -542,7 +544,7 @@ public:
         return {Theme::green,Theme::panel,Theme::white,Theme::muted,
                 juce::Colour(0xd9000000)};
     }
-    ~Canvas()override {stopTimer();for(auto* parameter:processor.getParameters())parameter->removeListener(this);closeMatch();matchPool.removeAllJobs(true,-1);processor.closeHostedVST3Editors();setLookAndFeel(nullptr);}
+    ~Canvas()override {processor.beforeOriginalCommit=nullptr;processor.afterOriginalCommit=nullptr;stopTimer();for(auto* parameter:processor.getParameters())parameter->removeListener(this);closeMatch();matchPool.removeAllJobs(true,-1);processor.closeHostedVST3Editors();setLookAndFeel(nullptr);}
     struct BypassShade final:juce::Component {
         void paint(juce::Graphics& g)override {
             g.setColour(Theme::bg.withAlpha(.57f));g.fillRoundedRectangle(getLocalBounds().toFloat(),10.f);

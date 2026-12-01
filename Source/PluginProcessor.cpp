@@ -109,6 +109,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         r.extension15=state.getRawParameterValue(prefix+"fxExt15");
         r.extension16=state.getRawParameterValue(prefix+"fxExt16");
         r.nativeDelayType=state.getRawParameterValue(prefix+"nativeDelayType");
+        r.originalFl=state.getRawParameterValue(prefix+"originalFl");
         r.nativeFlEffect=state.getRawParameterValue(prefix+"nativeFlEffect");
         r.nativeComp=state.getRawParameterValue(prefix+"nativeComp");
         for(int k=0;k<6;++k)r.nativeCompRaw[(size_t)k]=state.getRawParameterValue(prefix+"nativeCompRaw"+juce::String(k+1));
@@ -179,6 +180,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         rawAuxTapMain[(size_t)i]=state.getRawParameterValue(pre+"TapMain");
         rawAuxInlineReturn[(size_t)i]=state.getRawParameterValue(pre+"InlineReturn");}
     for(int k=0;k<4;k++)rawGlobal.macros[(size_t)k]=state.getRawParameterValue("macro"+juce::String(k+1));
+    for(auto& pending:originalSelections)pending.store(false,std::memory_order_relaxed);
     addProgramIdentityListeners();
     // New instances start with a clean, latency-free rack. APVTS slot type
     // and bypass defaults are already Empty/OFF (all 16 slots).
@@ -532,6 +534,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
         juce::ParameterID{"s"+juce::String(s)+"_nativeFlEffect",1},"Slot "+juce::String(s)+" imported FL effect",
         juce::StringArray{"Off","Fruity Limiter","Maximus","Soundgoodizer","Fruity Reeverb 2"},0,
         juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+    for(int s=1;s<=slotCount;++s)p.add(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"s"+juce::String(s)+"_originalFl",1},"Slot "+juce::String(s)+" original FL effect",false,
+        juce::AudioParameterBoolAttributes().withAutomatable(false)));
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
@@ -601,6 +606,7 @@ void SkellPresetAudioProcessor::EngineSlot::processThrow(float l,float r,float& 
 int SkellPresetAudioProcessor::hostingLatencyBudget(){
     skellpreset::nativeFl::Rack::ReadScope read(nativeFlEffects);int native=0;
     for(int s=0;s<slotCount;++s)native+=read.latency(s,slotType(s));
+    native+=originalFL.totalLatency();
     return juce::jmax(0,skellpreset::host::HostedVST3::maxTotalLatency-native);
 }
 void SkellPresetAudioProcessor::updateHostLatency() {
@@ -626,7 +632,7 @@ void SkellPresetAudioProcessor::updateHostLatency() {
         if(type==Empty)continue;
         const auto lane=(size_t)auxLane(id);
         if(lane>auxRackCount)continue;
-        timing.addStage(lane,skellpreset::nativeFl::isType(type)?nativeBlock.latency(id,type):type==NativeCompressorFX?skellpreset::dsp::FlCompressor::latency:skellpreset::realtime::stageLatency(
+        timing.addStage(lane,type==OriginalFLFX?originalFL.latency(id):skellpreset::nativeFl::isType(type)?nativeBlock.latency(id,type):type==NativeCompressorFX?skellpreset::dsp::FlCompressor::latency:skellpreset::realtime::stageLatency(
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,latency,
             type==ExternalVST3?hosted.getLatency(id):0,
             skellpreset::dsp::SpectralPitchFormant::latencySamples),lane>0&&tapMain[lane-1]);
@@ -691,6 +697,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     hosted.prepare(rate,hostChunkCapacity);
     pendingNativeDelayRestore.store(false);restoreNativeDelays();
     pendingNativeFlRestore.store(false);restoreNativeFl();
+    originalFL.detachAll();originalRestore.store(true);triggerAsyncUpdate();
     hosted.pollLatencies(hostingLatencyBudget());
     const auto lookahead=engines[0].limiter.latencySamples();
     limiterLookahead.store(lookahead,std::memory_order_release);
@@ -724,7 +731,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     }
 
 }
-void SkellPresetAudioProcessor::releaseResources() { hosted.release();nativeDelays.invalidateAll();nativeDelays.reclaim();nativeFlEffects.invalidateAll();nativeFlEffects.reclaim(); }
+void SkellPresetAudioProcessor::releaseResources() { hosted.release();originalFL.detachAll();nativeDelays.invalidateAll();nativeDelays.reclaim();nativeFlEffects.invalidateAll();nativeFlEffects.reclaim(); }
 bool SkellPresetAudioProcessor::isBusesLayoutSupported(const BusesLayout& layout) const {
     const auto in=layout.getMainInputChannelSet(),out=layout.getMainOutputChannelSet();
     if(layout.inputBuses.size()>1) {
@@ -781,6 +788,7 @@ int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
     const int adlib=raw.extension9?juce::jlimit(0,4,(int)raw.extension9->load()):0;
     const int vocalFeel=raw.extension10?juce::jlimit(0,1,(int)raw.extension10->load()):0;
     const int vocalSuite=raw.extension11?juce::jlimit(0,1,(int)raw.extension11->load()):0;
+    if(raw.originalFl&&raw.originalFl->load()>.5f)return OriginalFLFX;
     if(raw.nativeFlEffect){const int choice=juce::jlimit(0,4,juce::roundToInt(raw.nativeFlEffect->load()));if(choice)return NativeLimiterFX+choice-1;}
     if(raw.nativeComp&&raw.nativeComp->load()>.5f)return NativeCompressorFX;
     if(raw.nativeDelayType){const auto modelIndex=juce::jlimit(0,3,juce::roundToInt(raw.nativeDelayType->load()));if(modelIndex>0)return NativeDelay2FX+modelIndex-1;}
@@ -872,6 +880,11 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     const bool newMic=chosen==MicModelFX && slotType(slot)!=MicModelFX;
     const bool newDizer=chosen==SkelldizerFX && slotType(slot)!=SkelldizerFX;
     const bool newStudio=chosen>SkelldizerFX && slotType(slot)!=chosen;
+    if(chosen!=OriginalFLFX){
+        originalSelections[(size_t)slot]=false;
+        setReal(id+"originalFl",0.f);originalFL.detach(slot);
+        for(const auto* key:{"originalFLId","originalFLInstall","originalFLState"})state.state.removeProperty(id+key,nullptr);
+    }
     if(!skellpreset::nativeFl::isType(chosen)){
         setReal(id+"nativeFlEffect",0.f);nativeFlEffects.invalidate(slot);
         state.state.removeProperty(id+"nativeFlState",nullptr);
@@ -892,7 +905,11 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(chosen<=StudioFastDistFX)setReal(id+"fxExt8",0.f);
     if(chosen<=SkelldizerFX)setReal(id+"fxExt7",0.f);
     if(chosen<=MicModelFX)setReal(id+"fxExt6",0.f);
-    if(skellpreset::nativeFl::isType(chosen)){
+    if(chosen==OriginalFLFX){
+        setReal(id+"type",(float)Empty);
+        for(int ext=1;ext<=16;++ext)setReal(id+"fxExt"+(ext==1?juce::String():juce::String(ext)),0.f);
+        setReal(id+"originalFl",1.f);
+    }else if(skellpreset::nativeFl::isType(chosen)){
         setReal(id+"type",(float)Empty);
         for(int ext=1;ext<=16;++ext)setReal(id+"fxExt"+(ext==1?juce::String():juce::String(ext)),0.f);
         setReal(id+"nativeFlEffect",float(chosen-NativeLimiterFX+1));
@@ -1012,7 +1029,11 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(newStudio) {
         // First selection only; imported preset parameters restore afterward.
         for(int k=0;k<16;++k)setSlotParam(slot,k,.5f);
-        if(skellpreset::nativeFl::isType(chosen)){
+        if(chosen==OriginalFLFX){
+        setReal(id+"type",(float)Empty);
+        for(int ext=1;ext<=16;++ext)setReal(id+"fxExt"+(ext==1?juce::String():juce::String(ext)),0.f);
+        setReal(id+"originalFl",1.f);
+    }else if(skellpreset::nativeFl::isType(chosen)){
         setReal(id+"type",(float)Empty);
         for(int ext=1;ext<=16;++ext)setReal(id+"fxExt"+(ext==1?juce::String():juce::String(ext)),0.f);
         setReal(id+"nativeFlEffect",float(chosen-NativeLimiterFX+1));
@@ -1185,6 +1206,27 @@ void SkellPresetAudioProcessor::closeHostedVST3Editors() {
 void SkellPresetAudioProcessor::refreshHostedLatency() {
     // Message thread only; independent of the editor's animation lifecycle.
     liveMatchCapture.reclaimIdle();
+    int nativeBudget=65536-hosted.latencyTotal();
+    for(int s=0;s<slotCount;++s)if(skellpreset::nativeFl::isType(slotType(s)))nativeBudget-=nativeFlEffects.latency(s,slotType(s));
+    originalFL.poll(juce::jmax(0,nativeBudget));
+    for(int s=0;s<slotCount;++s){const int event=originalFL.consumeLoadEvent(s);
+        if(!event)continue;
+        if(originalSelections[(size_t)s]){
+            originalSelections[(size_t)s]=false;
+            if(event<0){juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Original FL effect",originalFL.status(s));continue;}
+            if(beforeOriginalCommit)beforeOriginalCommit();
+            setSlotType(s,OriginalFLFX);setSlotOn(s,true);
+            const auto saved=originalFL.saved(s);state.state.setProperty(slotPrefix(s)+"originalFLId",saved.identity,nullptr);state.state.setProperty(slotPrefix(s)+"originalFLInstall",saved.installation,nullptr);state.state.setProperty(slotPrefix(s)+"originalFLState",saved.payload,nullptr);
+            if(afterOriginalCommit)afterOriginalCommit();
+        }
+    }
+    for(int s=0;s<slotCount;++s)if(slotType(s)==OriginalFLFX){
+        const auto saved=originalFL.saved(s);if(saved.identity.isNotEmpty()){
+            state.state.setProperty(slotPrefix(s)+"originalFLId",saved.identity,nullptr);
+            state.state.setProperty(slotPrefix(s)+"originalFLInstall",saved.installation,nullptr);
+            if(saved.payload.isNotEmpty())state.state.setProperty(slotPrefix(s)+"originalFLState",saved.payload,nullptr);
+        }
+    }
     hosted.pollLatencies(hostingLatencyBudget());nativeDelays.reclaim();nativeFlEffects.reclaim();
     updateHostLatency();
 }
@@ -1209,7 +1251,22 @@ bool SkellPresetAudioProcessor::restoreNativeFl(){
     if(nativeFlEffects.replaceAll(wanted,rate,hostChunkCapacity,error))return true;
     nativeFlEffects.invalidateAll();return false;
 }
+juce::Result SkellPresetAudioProcessor::loadOriginalFL(int slot,const skellpreset::nativecatalog::Effect& effect){
+    if(slot<0||slot>=slotCount)return juce::Result::fail("Invalid rack slot.");
+    if(hostTransportPlaying.load())return juce::Result::fail("Stop playback before loading an original FL effect.");
+    const auto result=originalFL.load(slot,effect,rate);
+    if(result.failed())return result;
+    originalSelections[(size_t)slot]=true;return juce::Result::ok();
+}
 void SkellPresetAudioProcessor::handleAsyncUpdate() {
+    if(originalRestore.exchange(false)){
+        for(int s=0;s<slotCount;++s)if(slotType(s)==OriginalFLFX){const auto prefix=slotPrefix(s);
+            const skellpreset::host::OriginalFLState saved{state.state.getProperty(prefix+"originalFLId").toString(),state.state.getProperty(prefix+"originalFLInstall").toString(),state.state.getProperty(prefix+"originalFLState").toString()};
+            // Only identities are resolved against this machine's discovered roots.
+            // No DLL or executable path from a project is ever launched.
+            originalFL.restore(s,saved,rate);
+        }
+    }
     if(pendingNativeFlRestore.exchange(false))restoreNativeFl();
     if(pendingNativeDelayRestore.exchange(false))restoreNativeDelays();
     // DAW state restoration never scans/loads third-party code in an audio
@@ -1252,6 +1309,9 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     const int total=buffer.getNumSamples();
     if(channels<1 || total<=0)return;
     skellpreset::host::HostedVST3::AudioReadScope hostedBlock(hosted);
+    skellpreset::host::HostedNativeFL::ReadScope originalBlock(originalFL);
+    bool originalPlaying=false;if(auto* ph=getPlayHead())if(auto position=ph->getPosition())originalPlaying=position->getIsPlaying();
+    hostTransportPlaying.store(originalPlaying,std::memory_order_relaxed);
     skellpreset::nativeDelay::Rack::ReadScope delayBlock(nativeDelays);
     skellpreset::nativeFl::Rack::ReadScope nativeBlock(nativeFlEffects);
     const int visualSlot=slotVisual.beginBlock();
@@ -1580,7 +1640,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         if(type==Empty)continue;
         const auto lane=(size_t)controlCache[(size_t)id].lane;
         if(lane>auxRackCount)continue;
-        precedingLatency[(size_t)id]=timing.addStage(lane,skellpreset::nativeFl::isType(type)?nativeBlock.latency(id,type):type==NativeCompressorFX?skellpreset::dsp::FlCompressor::latency:skellpreset::realtime::stageLatency(
+        precedingLatency[(size_t)id]=timing.addStage(lane,type==OriginalFLFX?originalBlock.latency(id):skellpreset::nativeFl::isType(type)?nativeBlock.latency(id,type):type==NativeCompressorFX?skellpreset::dsp::FlCompressor::latency:skellpreset::realtime::stageLatency(
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,lookahead,
             type==ExternalVST3?hostedBlock.getLatency(id):0,
             skellpreset::dsp::SpectralPitchFormant::latencySamples),lane>0&&tapMain[lane-1]);
@@ -1762,6 +1822,17 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                         const float wet=ok?hostWork.getSample(ch,n):dry;
                         const float result=w>=1.f?wet:w<=0.f?dry:dry+(wet-dry)*w;
                         stageWork.setSample(ch,n,result);meter[(size_t)s]=std::max(meter[(size_t)s],std::abs(result));}}
+                if(captureVisual)slotOutputScope[(size_t)s].push(stageWork.getReadPointer(0),stageWork.getReadPointer(1),frames);
+                if(captureVisual)slotVisual.captureOutput(stageWork.getReadPointer(0),stageWork.getReadPointer(1),frames);
+                continue;
+            }
+            if(c.type==OriginalFLFX){
+                hostWork.setSize(2,frames,false,false,true);hostWork.copyFrom(0,0,stageWork,0,0,frames);hostWork.copyFrom(1,0,stageWork,1,0,frames);
+                const bool ok=originalBlock.process(s,hostWork.getWritePointer(0),hostWork.getWritePointer(1),frames,hostBpm,originalPlaying,isNonRealtime());
+                const int latency=originalBlock.latency(s);
+                for(int n=0;n<frames;++n){const auto dry=e.hostDry.process(stageWork.getSample(0,n),stageWork.getSample(1,n),latency);const float w=slotWetSmooth[(size_t)s].getNextValue();
+                    for(int ch=0;ch<2;++ch){const float wet=ok?hostWork.getSample(ch,n):dry[(size_t)ch];const float out=dry[(size_t)ch]+(std::isfinite(wet)?wet-dry[(size_t)ch]:0.f)*w;
+                        stageWork.setSample(ch,n,out);meter[(size_t)s]=std::max(meter[(size_t)s],std::abs(out));}}
                 if(captureVisual)slotOutputScope[(size_t)s].push(stageWork.getReadPointer(0),stageWork.getReadPointer(1),frames);
                 if(captureVisual)slotVisual.captureOutput(stageWork.getReadPointer(0),stageWork.getReadPointer(1),frames);
                 continue;
@@ -2709,6 +2780,12 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
             dst.nativeDelayState=state.state.getProperty(prefix+"nativeDelayState").toString();
             if(!skellpreset::nativeDelay::decode(dst.type,dst.nativeDelayState))return juce::Result::fail("Native delay preset state is unavailable; reimport the FL preset.");
         }
+        if(dst.type==OriginalFLFX){
+            dst.originalFLId=state.state.getProperty(prefix+"originalFLId").toString();
+            dst.originalFLInstall=state.state.getProperty(prefix+"originalFLInstall").toString();
+            dst.originalFLState=state.state.getProperty(prefix+"originalFLState").toString();
+            if(!skellpreset::host::HostedNativeFL::valid({dst.originalFLId,dst.originalFLInstall,dst.originalFLState})||dst.originalFLState.isEmpty())return juce::Result::fail("Original FL state has not been captured yet. Wait for worker state capture and retry.");
+        }
         if(dst.type==ExternalVST3)
             return juce::Result::fail("External VST3 preset export is not yet portable. Use FL Studio project save until .skellpreset v3.");
         dst.enabled=value(prefix+"on")>.5f;
@@ -2951,11 +3028,15 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     if(!staged)return juce::Result::fail(nativeError);
     if(!nativeDelays.replaceAll(wanted,juce::roundToInt(rate)))return juce::Result::fail("Native delay could not prepare within the supported sample rate or memory budget.");
     nativeFlEffects.publish(std::move(staged));
+    originalFL.detachAll();
     // The entire document is validated before touching live parameters.
     for(const auto& slot:doc.slots){
         const auto prefix=slotPrefix(slot.slotId);
         setSlotOn(slot.slotId,false);
         setSlotType(slot.slotId,slot.type);
+        if(slot.type==OriginalFLFX){
+            state.state.setProperty(prefix+"originalFLId",slot.originalFLId,nullptr);state.state.setProperty(prefix+"originalFLInstall",slot.originalFLInstall,nullptr);state.state.setProperty(prefix+"originalFLState",slot.originalFLState,nullptr);
+        }
         if(F::isType(slot.type))state.state.setProperty(prefix+"nativeFlState",slot.nativeFlState,nullptr);
         if(D::isType(slot.type))state.state.setProperty(prefix+"nativeDelayState",slot.nativeDelayState,nullptr);
         setReal(prefix+"wet",slot.wet);
@@ -3034,6 +3115,7 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     state.state.setProperty("presetBank",doc.bank,nullptr);
     if(doc.originalFlMixer.isEmpty())state.state.removeProperty("originalFlMixer",nullptr);
     else state.state.setProperty("originalFlMixer",doc.originalFlMixer,nullptr);
+    originalRestore.store(true);triggerAsyncUpdate();
     updateHostLatency();
     return juce::Result::ok();
 }
@@ -3205,6 +3287,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
         for(int extension=16;extension>=10;--extension)
             for(int slot=1;slot<=slotCount;++slot)
                 ensureDefault("s"+juce::String(slot)+"_fxExt"+juce::String(extension),0.f);
+        for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_originalFl",0.f);
         for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_nativeFlEffect",0.f);
         for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_nativeDelayType",0.f);
         ensureDefault("micGateOn",0.f);
@@ -3243,6 +3326,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             loaded.removeProperty("originalFlMixer",nullptr);
         setPresentation(skellcore::ui::presentationFromString(loaded.getProperty("effectPresentation").toString().toStdString()));
         loaded.removeProperty("effectPresentation",nullptr); // UI state, not a parameter
+        originalFL.detachAll();for(auto& pending:originalSelections)pending.store(false);originalRestore.store(false);
         pendingNativeFlRestore.store(false);nativeFlEffects.invalidateAll();
         pendingNativeDelayRestore.store(false);nativeDelays.invalidateAll();
         state.replaceState(loaded);
@@ -3267,6 +3351,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             if(loaded.hasProperty("hostPath"+juce::String(s+1))) {restore=true;break;}
         for(int s=0;s<slotCount;++s)if(skellpreset::nativeDelay::isType(slotType(s))){pendingNativeDelayRestore.store(true);restore=true;break;}
         for(int s=0;s<slotCount;++s)if(skellpreset::nativeFl::isType(slotType(s))){pendingNativeFlRestore.store(true);restore=true;break;}
+        for(int s=0;s<slotCount;++s)if(slotType(s)==OriginalFLFX){originalRestore.store(true);restore=true;break;}
         if(restore)triggerAsyncUpdate();
     }
 }
@@ -3299,6 +3384,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
             add(prefix+"p"+juce::String(parameter));
         for(int parameter=1;parameter<=12;++parameter)add(prefix+"chorusRaw"+juce::String(parameter));
         add(prefix+"flangusPrecise");
+        add(prefix+"originalFl");
         add(prefix+"nativeFlEffect");
         add(prefix+"nativeComp");for(int k=1;k<=6;++k)add(prefix+"nativeCompRaw"+juce::String(k));
         for(int parameter=1;parameter<=8;++parameter)add(prefix+"flangusRaw"+juce::String(parameter));

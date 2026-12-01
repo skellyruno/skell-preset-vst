@@ -1,0 +1,46 @@
+#include <JuceHeader.h>
+#include "../Source/host/HostedNativeFL.h"
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+using namespace skellpreset;
+static bool waitOnline(host::HostedNativeFL& rack){
+    for(int i=0;i<320;++i){rack.poll();const int event=rack.consumeLoadEvent(0);if(event)return event>0;juce::Thread::sleep(50);}
+    return false;
+}
+int main(int argc,char** argv){
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto unicode=juce::String::fromUTF8(u8"C:\\FL テスト\\Voix é\\声 😀\\");
+    if(nativecatalog::displayPath(nativecatalog::pathOf(unicode))!=unicode)return 1;
+    if(host::HostedNativeFL::valid({"../bad",{},"1.AA"})||host::HostedNativeFL::decodePayload("99999999.AAAA"))return 2;
+    auto found=nativecatalog::installedEffects();
+    const juce::String wanted=argc>1?juce::String::fromUTF8(argv[1]):juce::String("Fruity Limiter");
+    const nativecatalog::Effect* selected=nullptr;
+    for(const auto& e:found)if(nativecatalog::displayPath(e.name)==wanted)selected=&e;
+    if(!selected){std::fprintf(stderr,"MISSING %s\n",wanted.toRawUTF8());return 3;}
+    host::HostedNativeFL rack;
+    auto result=rack.load(0,*selected,48000.);
+    if(result.failed()||!waitOnline(rack)){std::fprintf(stderr,"LOAD FAILED %s: %s / %s\n",wanted.toRawUTF8(),result.getErrorMessage().toRawUTF8(),rack.status(0).toRawUTF8());return 4;}
+    double energy=0.;int finite=0;
+    for(int block=0;block<180;++block){std::array<float,256> l{},r{};
+        for(int n=0;n<256;++n){l[(size_t)n]=.05f*std::sin(float(block*256+n)*.071f);r[(size_t)n]=l[(size_t)n]*.8f;}
+        {host::HostedNativeFL::ReadScope audio(rack);audio.process(0,l.data(),r.data(),256,120.,true,false);}
+        for(float sample:l){if(!std::isfinite(sample))return 5;energy+=sample*sample;++finite;}
+        rack.poll();juce::Thread::sleep(6);
+    }
+    for(int i=0;i<40&&rack.saved(0).payload.isEmpty();++i){rack.poll();juce::Thread::sleep(25);}
+    const auto saved=rack.saved(0);
+    std::printf("ORIGINAL name=%s frames=%d energy=%.9g latency=%d state_chars=%d wet_packets=%u missed=%u status=%s\n",wanted.toRawUTF8(),finite,energy,rack.latency(0),saved.payload.length(),rack.receivedForTest(0),rack.missedForTest(0),rack.status(0).toRawUTF8());
+    if(energy<=0.||saved.payload.isEmpty()||rack.receivedForTest(0)<10)return 6;
+    if(argc>2&&juce::String(argv[2])=="--editor"){rack.openEditor(0);juce::Thread::sleep(1000);}
+    // Transactional state replacement; a held lease remains valid while the
+    // replacement starts and the original saved blob is restored unpublished.
+    {
+        host::HostedNativeFL::ReadScope held(rack);
+        if(rack.load(0,*selected,48000.,saved.payload).failed()||!waitOnline(rack))return 7;
+        std::array<float,32> l{},r{};held.process(0,l.data(),r.data(),32,120.,false,false);
+    }
+    rack.poll();
+    std::puts("PASS original installed DSP render, bounded state capture/restore and deferred replacement");
+    return 0;
+}

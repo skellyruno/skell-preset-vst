@@ -93,6 +93,12 @@ juce_add_plugin(SkellPreset
     IS_MIDI_EFFECT FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE)
 juce_generate_juce_header(SkellPreset)
+set(SKELL_NATIVE_WORKER_FILE "" CACHE FILEPATH "Matching pinned original-FL worker executable for the Windows bundle")
+if(WIN32 AND EXISTS "${SKELL_NATIVE_WORKER_FILE}")
+    add_custom_command(TARGET SkellPreset_VST3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SKELL_NATIVE_WORKER_FILE}" "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers/skell-preset-native-worker.exe")
+endif()
 # Public: EngineSlot layout is shared with the native renderer/test executables.
 target_compile_definitions(SkellPreset PUBLIC SKELL_IR_REVERB_RESEARCH=$<BOOL:${SKELL_IR_REVERB_RESEARCH}>)
 
@@ -170,7 +176,7 @@ endif()
 
 target_sources(SkellPreset PRIVATE
     Source/chain/ArtistBank.h Source/chain/ArtistBank.cpp
-    Source/PluginProcessor.h Source/PluginProcessor.cpp
+    Source/PluginProcessor.h Source/PluginProcessor.cpp Source/host/HostedNativeFL.cpp
     Source/PluginEditor.h Source/PluginEditor.cpp
     Source/chain/BasicDSP.h Source/chain/StudioChorusDSP.h Source/chain/StudioNativeDSP.h Source/chain/VocalFeelOptoDSP.h Source/chain/VocalFeelSuiteDSP.h Source/chain/ModulationFX.h Source/chain/ImportedVocalFX.h Source/chain/AdvancedVocalDSP.h Source/chain/SpectralPitchFormant.h Source/chain/EffectRegistry.h Source/chain/LiveAudioScope.h Source/chain/LiveSpectrum.h Source/chain/ClipRecorder.h Source/chain/VocalEffects.h Source/chain/VoxRackFX.h Source/chain/FactoryPresets.h Source/chain/AlchemistNativePreset.h Source/chain/AlchemistMatchDSP.h Source/chain/AlchemistReferenceContour.h Source/chain/MicModelDSP.h
     Source/chain/PresetPackage.h Source/chain/PresetPackage.cpp
@@ -379,4 +385,7 @@ if(WIN32 AND SKELL_PRESET_HOST_TESTS)
         JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     skell_link_processor_harness(SkellPresetHostProbe)
     target_include_directories(SkellPresetHostProbe PRIVATE Source)
+    add_executable(SkellPresetOriginalHostProbe tests/test_original_host.cpp)
+    skell_link_processor_harness(SkellPresetOriginalHostProbe)
+    target_include_directories(SkellPresetOriginalHostProbe PRIVATE Source)
 endif()

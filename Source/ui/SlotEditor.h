@@ -230,7 +230,7 @@ private:
     bool flImportBusy=false;
     void chooseFlImport();
     SkellModulePicker modulePicker;
-    SkellActionButton browseEffects{"BROWSE ALL EFFECTS"},browseExternal{"LOAD A VST3"};
+    SkellActionButton browseEffects{"BROWSE ALL EFFECTS"},browseExternal{"INSTALLED VST3"},browseOriginal{"FL STUDIO"};
     class CategoryTile final:public juce::Button {
     public:
         CategoryTile():juce::Button("Effect category") {}

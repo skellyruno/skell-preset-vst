@@ -305,6 +305,11 @@ int main(){
             namespace D=skellpreset::nativeDelay;
             newest.slots[0].nativeDelayState={};
             newest.slots[0].nativeFlState={};
+            newest.slots[0].originalFLId={};newest.slots[0].originalFLInstall={};newest.slots[0].originalFLState={};
+            if(studio==58){
+                newest.slots[0].originalFLId="Fruity Limiter";newest.slots[0].originalFLInstall="FL Studio 2025";
+                const char bytes[]{1,2,3,4};newest.slots[0].originalFLState=juce::MemoryBlock(bytes,sizeof(bytes)).toBase64Encoding();
+            }
             if(skellpreset::nativeFl::isType(studio)){
                 check(skellpreset::package::write(testFile(dir,"missing-native-fl"),newest).failed(),"Reject missing native FL engine state");
                 newest.slots[0].nativeFlState=skellpreset::nativeFl::encode(nativeFlFixture::make(studio));

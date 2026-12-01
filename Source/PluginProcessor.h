@@ -42,13 +42,14 @@
 #include "chain/NativeFlSerialization.h"
 #include "chain/FlCompressorDSP.h"
 #include "host/HostedVST3.h"
+#include "host/HostedNativeFL.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
 
 class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener {
 public:
-    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NativeCompressorFX, NativeLimiterFX, NativeMaximusFX, NativeSoundgoodizerFX, NativeReeverb2FX, NumberOfModules };
+    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NativeCompressorFX, NativeLimiterFX, NativeMaximusFX, NativeSoundgoodizerFX, NativeReeverb2FX, OriginalFLFX, NumberOfModules };
     static constexpr int slotCount=16;
     juce::String moduleDisplayName(int type) const;
     static bool supportsWetSidechain(int type) noexcept {
@@ -57,7 +58,7 @@ public:
                type==DuckingPingPongFX || type==AdlibDoubler;
     }
     static bool supportsEffectSidechain(int type) noexcept {
-        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && type!=NativeCompressorFX && !skellpreset::nativeDelay::isType(type) && !skellpreset::nativeFl::isType(type);
+        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && type!=OriginalFLFX && type!=NativeCompressorFX && !skellpreset::nativeDelay::isType(type) && !skellpreset::nativeFl::isType(type);
     }
     static const char* sidechainEnableSuffix(int type) noexcept {
         return type==AdlibDoubler?"dubDuckOn":supportsWetSidechain(type)?"duckOn":"duckEffect";
@@ -185,6 +186,10 @@ public:
     juce::String hostedVST3AudioStatus(int slot) const {
         return hosted.latencySupported(slot)?juce::String{}:juce::String("Hosted latency exceeds the rack budget. Dry fallback; choose a lower-latency mode.");
     }
+    juce::Result loadOriginalFL(int slot,const skellpreset::nativecatalog::Effect& effect);
+    std::function<void()> beforeOriginalCommit,afterOriginalCommit;
+    juce::String originalFLStatus(int slot){return originalFL.status(slot);}
+    void openOriginalFLEditor(int slot){originalFL.openEditor(slot);}
     void refreshHostedLatency();
     double preparedAudioRate() const noexcept {
         return displayedRate.load(std::memory_order_acquire);
@@ -324,6 +329,9 @@ private:
     std::atomic<bool> pendingNativeDelayRestore{false};
     bool restoreNativeDelays();
     skellpreset::host::HostedVST3 hosted;
+    skellpreset::host::HostedNativeFL originalFL;
+    std::atomic<bool> originalRestore{false},hostTransportPlaying{false};
+    std::array<std::atomic<bool>,16> originalSelections;
     // Destroy floating native editors before their hosted processors.
     std::array<std::unique_ptr<juce::DialogWindow>,slotCount> hostedEditorWindows;
     juce::AudioBuffer<float> rackWork,hostWork,dryWork,sidechainWork,rawDetectorWork,parallelWork;
@@ -359,7 +367,7 @@ private:
     std::atomic<int> activeSlots{defaultSlotCount};
     struct RawSlot {
         std::atomic<float>* type=nullptr;std::atomic<float>* extension=nullptr;
-        std::atomic<float>* nativeDelayType=nullptr,*nativeComp=nullptr,*nativeFlEffect=nullptr;
+        std::atomic<float>* nativeDelayType=nullptr,*nativeComp=nullptr,*nativeFlEffect=nullptr,*originalFl=nullptr;
         std::array<std::atomic<float>*,6> nativeCompRaw{};
         std::atomic<float>* extension2=nullptr;
         std::atomic<float>* extension3=nullptr;

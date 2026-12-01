@@ -2,6 +2,7 @@
 #include "EffectRegistry.h"
 #include "NativeDelaySerialization.h"
 #include "NativeFlSerialization.h"
+#include "../host/HostedNativeFL.h"
 #include "FlMixerArchive.h"
 #include <cmath>
 #include <memory>
@@ -69,6 +70,9 @@ juce::Result validate(const Document& d) {
             || slot.type < 0 || slot.type >= skellpreset::registry::count()
             || ! finiteRange(slot.wet, 0, 1))
             return juce::Result::fail("Invalid chain slot");
+        if(slot.type==58){
+            if(!host::HostedNativeFL::valid({slot.originalFLId,slot.originalFLInstall,slot.originalFLState})||slot.originalFLState.isEmpty())return juce::Result::fail("Invalid original FL identity or state");
+        }else if(slot.originalFLId.isNotEmpty()||slot.originalFLInstall.isNotEmpty()||slot.originalFLState.isNotEmpty())return juce::Result::fail("Original FL state on wrong effect");
         if(nativeFl::isType(slot.type)){
             if(!nativeFl::decode(slot.type,slot.nativeFlState))return juce::Result::fail("Invalid native FL state");
         }else if(slot.nativeFlState.isNotEmpty())return juce::Result::fail("Native FL state on wrong effect");
@@ -155,6 +159,7 @@ juce::var toJson(const Document& d) {
         for (float value : slot.params) params.add(value);
         item->setProperty("params", juce::var(params));
         if(slot.flangusPrecise)item->setProperty("flangusPrecise",true);
+        if(slot.type==58){item->setProperty("originalFLId",slot.originalFLId);item->setProperty("originalFLInstall",slot.originalFLInstall);item->setProperty("originalFLState",slot.originalFLState);}
         if(slot.nativeFlState.isNotEmpty())item->setProperty("nativeFlState",slot.nativeFlState);
         if(slot.nativeDelayState.isNotEmpty())item->setProperty("nativeDelayState",slot.nativeDelayState);
         juce::Array<juce::var> eqQ;
@@ -335,6 +340,8 @@ juce::Result fromJson(const juce::var& root, Document& out) {
             || ! decodeFloat(item.getProperty("wet", {}),0,1,slot.wet))
             return juce::Result::fail("Invalid chain metadata");
         slot.enabled=(bool)enabled;
+        for(const auto* key:{"originalFLId","originalFLInstall","originalFLState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid original FL metadata encoding");
+        slot.originalFLId=item.getProperty("originalFLId",{}).toString();slot.originalFLInstall=item.getProperty("originalFLInstall",{}).toString();slot.originalFLState=item.getProperty("originalFLState",{}).toString();
         if(hasJsonProperty(item,"nativeFlState")){
             const auto rawState=item.getProperty("nativeFlState",{});
             if(!rawState.isString())return juce::Result::fail("Invalid native FL state encoding");
