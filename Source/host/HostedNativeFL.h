@@ -5,6 +5,7 @@
 #include "../chain/BoundedStateEncoding.h"
 #include <cstddef>
 #include <memory>
+namespace juce {class Component;}
 namespace skellpreset::host {
 struct OriginalFLState {juce::String identity,installation,payload;};
 // Win32 mapping, job handles and process APIs are private to the implementation.
@@ -34,6 +35,9 @@ public:
     int consumeLoadEvent(int);int totalLatency();
     OriginalFLState saved(int);juce::String status(int);void openEditor(int);int latency(int);
     unsigned receivedForTest(int);unsigned missedForTest(int);
+    // Message-thread presentation only. The vendor GUI stays in its worker.
+    void* editorWindowForUI(int);
+    std::unique_ptr<juce::Component> createEditorView(int);
     static juce::File workerExecutable();
     class ReadScope {
         alignas(std::max_align_t) std::array<std::byte,256> storage{};

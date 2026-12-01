@@ -235,6 +235,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
         loadVST3FromFile(path);
     };
     installedBrowser.onLoadOriginal=[this](const skellpreset::nativecatalog::Effect& effect){
+        originalEditorDetached=false;
         externalBrowsePending=false;if(onBeforeNativeEdit)onBeforeNativeEdit();
         const auto result=processor.loadOriginalFL(slot,effect);
         if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());
@@ -253,7 +254,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     editExternal.onClick=[this] {
         // Explicit detach/fallback for native editors that prefer a normal
         // top-level window. Never open a second view of one processor.
-        releaseEmbeddedEditor();
+        originalEditorDetached=true;releaseEmbeddedEditor();
         if(processor.slotType(slot)==SkellPresetAudioProcessor::OriginalFLFX)processor.openOriginalFLEditor(slot);else processor.openHostedVST3Editor(slot);
     };
     editExternal.setButtonText("OPEN UI");
@@ -1008,6 +1009,7 @@ void SlotEditor::applyKnobReadouts() {
     for(auto& knob:knobs)knob.updateText();
 }
 void SlotEditor::releaseEmbeddedEditor(){
+    originalEditor.reset();
     if(!embeddedEditor)return;
     removeChildComponent(embeddedEditor.get());
     // Destroy before the hosted processor, on the JUCE GUI/message thread.
@@ -1016,6 +1018,10 @@ void SlotEditor::releaseEmbeddedEditor(){
     embeddedFitRequested=false;embeddedFitRejected=false;
 }
 void SlotEditor::layoutEmbeddedEditor(){
+    if(originalEditor){
+        originalEditor->setBounds(getLocalBounds().withTrimmedTop(85).reduced(18,6));
+        originalEditor->setVisible(hostedPresentation&&isShowing()&&!modulePicker.isVisible()&&!installedBrowser.isVisible()&&!hostedClassMenuOpen&&!duckPanel.isVisible());
+    }
     if(!embeddedEditor)return;
     if(!hostedPresentation || !isShowing() || modulePicker.isVisible() ||
        installedBrowser.isVisible() || hostedClassMenuOpen || duckPanel.isVisible()) {
@@ -1050,6 +1056,15 @@ void SlotEditor::layoutEmbeddedEditor(){
     }
 }
 void SlotEditor::syncEmbeddedEditor(){
+    if(processor.slotType(slot)==SkellPresetAudioProcessor::OriginalFLFX){
+        if(embeddedEditor)releaseEmbeddedEditor();
+        if(!originalEditorDetached&&!originalEditor&&hostedPresentation&&isShowing()){
+            originalEditor=processor.createOriginalFLEditorView(slot);
+            if(originalEditor)addChildComponent(*originalEditor);
+        }
+        layoutEmbeddedEditor();return;
+    }
+    originalEditor.reset();originalEditorDetached=false;
     if(processor.slotType(slot)!=SkellPresetAudioProcessor::ExternalVST3){
         releaseEmbeddedEditor();return;
     }
@@ -1612,7 +1627,7 @@ SlotEditor::~SlotEditor(){processor.requestSlotVisual(-1);endGraphGesture();rele
 void SlotEditor::select(int newSlot) {
     endGraphGesture();
     eqNodeMenu.close();
-    if(slot!=newSlot)releaseEmbeddedEditor();
+    if(slot!=newSlot){releaseEmbeddedEditor();originalEditorDetached=false;}
     slot=juce::jlimit(0,SkellPresetAudioProcessor::slotCount-1,newSlot);
     eqBank=0;activeEqBand=0;matchPage=0;limiterPage=0;
     lastPeakLevel=-1;lastGainReductionStep=-1;lastDeessStep=-1;
@@ -1686,6 +1701,7 @@ void SlotEditor::select(int newSlot) {
 }
 void SlotEditor::syncPresentation() {
     const int type=processor.slotType(slot);
+    if(type==SkellPresetAudioProcessor::OriginalFLFX)syncEmbeddedEditor();
     const bool eligible=type!=SkellPresetAudioProcessor::Empty && type!=SkellPresetAudioProcessor::ExternalVST3;
     liveView.setVisible(false);
     livePanel.setVisible(false);
@@ -2015,7 +2031,7 @@ void SlotEditor::refreshIfChanged() {
     const bool original=type==SkellPresetAudioProcessor::OriginalFLFX;
     loadExternal.setVisible(external||original);
     loadExternal.setButtonText(original?"RELINK ORIGINAL":"LOAD VST3");
-    editExternal.setButtonText(original?"OPEN ORIGINAL EDITOR":"OPEN UI");
+    editExternal.setButtonText(original?"DETACH UI":"OPEN UI");
     editExternal.setTooltip(original?"Open the actual FL interface in its isolated worker":"Open the hosted VST3 editor");
     editExternal.setVisible(original||(external && processor.hasHostedVST3(slot) && processor.hostedVST3InstanceForUI(slot)->hasEditor()));
     // No competing "upgrade EQ" button: modern EQ is the single library
@@ -2262,10 +2278,12 @@ void SlotEditor::paint(juce::Graphics&g) {
         family.equalsIgnoreCase("External")?Theme::muted:Theme::green;
     Theme::text(g,"SLOT "+juce::String(slot+1).paddedLeft('0',2),{21,10,200,18},10,Theme::muted,true);
     const auto hostedName=type==SkellPresetAudioProcessor::ExternalVST3
-        ?processor.hostedVST3Name(slot):juce::String{};
+        ?processor.hostedVST3Name(slot):type==SkellPresetAudioProcessor::OriginalFLFX
+        ?processor.state.state.getProperty("s"+juce::String(slot+1)+"_originalFLId").toString():juce::String{};
     Theme::fittedText(g,hostedName.isNotEmpty()?hostedName:processor.moduleDisplayName(type),
                       {21,26,500,36},25,Theme::white,true);
     if(type==SkellPresetAudioProcessor::OriginalFLFX){
+        if(originalEditor&&originalEditor->getProperties().getWithDefault("originalEditorAttached",false))return;
         Theme::panelBox(g,{35.f,112.f,836.f,288.f},8.f);
         Theme::text(g,"ORIGINAL FL STUDIO / ISOLATED WORKER",{58,137,780,28},18.f,Theme::green,true);
         const auto prefix="s"+juce::String(slot+1)+"_";
@@ -4950,4 +4968,3 @@ bool SlotEditor::testModulePickerInteraction() {
         && (int)type->load()==SkellPresetAudioProcessor::RingModFX
         && moduleSelectorMatchesAudio();
 }
-

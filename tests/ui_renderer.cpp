@@ -16,6 +16,7 @@
 #include <memory>
 #include <chrono>
 #include <algorithm>
+#include "NativeWindowCapture.h"
 
 namespace {
 struct View {
@@ -997,7 +998,10 @@ int main(int argc, char** argv) {
         }
         if(quick4&&originalAudit){
             const auto check=[&](bool ok,const char* label){if(!ok){++failures;std::fprintf(stderr,"Original UI audit failed: %s\n",label);}};
-            const auto shot=[&](const juce::String& name){for(int w:{818,1168,1460}){const auto frame=skellcore::ui::headless::capture(editor,w,w==818?482:w==1168?688:860);check(frame.image.isValid()&&skellcore::ui::headless::writePng(frame.image,folder.getChildFile(name+"-"+juce::String(w)+".png")),"real capture");}};
+            const auto pump=[&](std::function<bool()> ready){struct Wait final:juce::Timer{int ticks=0;std::function<bool()> ready;void timerCallback()override{if(++ticks>=100||ready()){stopTimer();juce::MessageManager::getInstance()->stopDispatchLoop();}}} wait;wait.ready=ready;wait.startTimer(50);juce::MessageManager::getInstance()->runDispatchLoop();return ready();};
+            const auto attached=[&](auto&& self,juce::Component& c)->bool{if(c.getProperties().getWithDefault("originalEditorAttached",false))return true;for(auto* child:c.getChildren())if(self(self,*child))return true;return false;};
+            editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);editor.setTopLeftPosition(0,0);editor.setVisible(true);
+            const auto shot=[&](const juce::String& name){for(int w:{818,1168,1460}){editor.setSize(w,w==818?482:w==1168?688:860);if(name=="original-loaded"){check(pump([&]{return attached(attached,editor);}),"original editor automatically embedded");int settle=0;pump([&]{return ++settle>=5;});editor.toFront(true);const auto image=captureVisibleNativeClient(editor);check(image.isValid()&&skellcore::ui::headless::writePng(image,folder.getChildFile(name+"-"+juce::String(w)+".png")),"native window capture");}else{const auto frame=skellcore::ui::headless::capture(editor,w,editor.getHeight());check(frame.image.isValid()&&skellcore::ui::headless::writePng(frame.image,folder.getChildFile(name+"-"+juce::String(w)+".png")),"real capture");}}};
             const auto button=[&](auto&& self,juce::Component& component,const juce::String& text)->juce::Button*{
                 if(auto* b=dynamic_cast<juce::TextButton*>(&component))if(b->isVisible()&&b->getButtonText()==text)return b;
                 for(auto* child:component.getChildren())if(auto* b=self(self,*child,text))return b;
@@ -1011,8 +1015,9 @@ int main(int argc, char** argv) {
             // A real missing-plugin state, without executing a serialized path.
             processor.clearRackToEmpty();processor.setSlotType(0,SkellPresetAudioProcessor::OriginalFLFX);processor.state.state.setProperty("s1_originalFLId","Missing original effect",nullptr);
             editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("original-missing");
-            check(button(button,editor,"OPEN ORIGINAL EDITOR")!=nullptr,"original editor action");
+            check(button(button,editor,"DETACH UI")!=nullptr,"original editor action");
             processor.clearRackToEmpty();
+            editor.removeFromDesktop();
         }
         if(quick4 && flImportAudit) {
             namespace F=skellpreset::flimport;
@@ -1454,5 +1459,3 @@ int main(int argc, char** argv) {
     processor.releaseResources();
     return failures == 0 ? 0 : 1;
 }
-
-

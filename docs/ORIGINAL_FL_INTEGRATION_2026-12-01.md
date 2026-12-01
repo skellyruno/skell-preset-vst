@@ -14,13 +14,16 @@ It is development work, not a release certification.
 - The audio path uses fixed storage, nonblocking packets, PDC-aligned dry fallback and an optional 64-sample loss/recovery fade. Vendor state APIs and original editor windows remain in the worker.
 - Native loading commits through the existing undo history once the initial state is available. Windows process implementation is private to a C++ implementation file, avoiding Win32 macro pollution of DSP/UI headers.
 
+- Added automatic embedding of the real worker-owned FL interface in the selected main slot, with clipping, scrollbars and a separate-window action. Parenting/positioning requests are posted to the worker; no vendor GUI calls occur on the DAW audio thread. Embedded attachment and final visual checks are pending.
+- Added a preview packager that verifies x64 modules, strict VST3 metadata, matching helper staging, source commit and SHA-256 manifests. CI combines matching main/worker artifacts only after their independent build jobs succeed; it does not capture images.
+
 ## Compiled
 
-Local Windows x64: the isolated JUCE bridge VST3, isolated VST3 worker and pinned Studio native Rust worker compiled. A workspace-local Rust toolchain and checksum-verified libclang dependency were recovered without modifying the system PATH. Main integrated VST3 and original-host probe are being rebuilt after the implementation split; their result must be recorded before distribution.
+Local Windows x64: the isolated JUCE bridge VST3, isolated VST3 worker and pinned Studio native Rust worker compiled. A workspace-local Rust toolchain and checksum-verified libclang dependency were recovered without modifying the system PATH. The main integrated VST3, actual UI/audio harnesses, package tests and original-host probe compiled successfully at c2e85f2. The subsequent automatic embedded FL view is being rebuilt and must pass attachment/lifecycle tests before packaging.
 
 ## Tested
 
-Do not treat discovery or compilation as successful original plugin operation. The owned runtime probe tests Unicode path conversion, bounded state decoding, actual returned wet packets, native state capture/restore and held-reader replacement. Actual plugin results and exact commits belong in the compatibility matrix when observed.
+Do not treat discovery or compilation as successful original plugin operation. The owned runtime probe tests Unicode path conversion, bounded state decoding, actual returned wet packets, native state capture/restore and held-reader replacement. The original Limiter and Love Philter both return nonzero audio, capture/restore state and open/close/reopen their real interfaces. Love Philter's empty-filename failure is fixed by the bounded installed-data path buffer service. See the compatibility matrix for other observed results and limitations. Portable regression suite: 79/79 passed before the editor addition; native package, owned VST3 probe and UI smoke also passed at c2e85f2.
 
 ## Failed
 

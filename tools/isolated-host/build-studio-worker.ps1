@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$StudioCheckout,
-    [Parameter(Mandatory=$true)][string]$OutputDirectory
+    [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [switch]$RunTests
 )
 $ErrorActionPreference = 'Stop'
 $pin = 'e215efa9845b8eb07c59801ce68472d20df443cf'
@@ -16,6 +17,10 @@ Copy-Item -LiteralPath $source -Destination $target
 try {
     Push-Location $studio
     try {
+        if ($RunTests) {
+            cargo test --locked --release -p os-native-probe --bin skell-preset-native-worker
+            if ($LASTEXITCODE -ne 0) { throw 'Native worker regression tests failed' }
+        }
         cargo build --locked --release -p os-native-probe --bin skell-preset-native-worker
         if ($LASTEXITCODE -ne 0) { throw 'Native worker compilation failed' }
         New-Item -ItemType Directory -Force $OutputDirectory | Out-Null

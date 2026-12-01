@@ -18,6 +18,7 @@ struct HostedNativeFL::Impl {
         isolated::AudioEndpoint endpoint;
         isolated::WorkerWatchdog watchdog;
         unsigned audioLatency=~0u;
+        HWND editorWindow=nullptr;
         juce::uint32 launched=0,lastSave=0;
         ~Entry(){if(mapping.shared)mapping.shared->quit.store(1,std::memory_order_release);process.kill();}
        #endif
@@ -147,9 +148,30 @@ public:
     void openEditor(int slot){
        #if JUCE_WINDOWS
         std::lock_guard<std::mutex> lock(lifecycle);auto* e=slot>=0&&slot<16?active[static_cast<std::size_t>(slot)].load():nullptr;
-        if(e&&e->mapping.shared->status.load()==isolated::online)e->mapping.shared->editor.store(1,std::memory_order_release);
+        if(e&&e->mapping.shared->status.load()==isolated::online){
+            if(e->editorWindow&&IsWindow(e->editorWindow))PostMessageW(e->editorWindow,WM_APP+1,0,1);
+            else e->mapping.shared->editor.store(1,std::memory_order_release);
+        }
        #else
         juce::ignoreUnused(slot);
+       #endif
+    }
+    void* editorWindowForUI(int slot){
+       #if JUCE_WINDOWS
+        std::lock_guard<std::mutex> lock(lifecycle);auto* e=slot>=0&&slot<16?active[static_cast<std::size_t>(slot)].load():nullptr;
+        if(!e||!e->process.isRunning()||e->mapping.shared->status.load()!=isolated::online)return nullptr;
+        if(e->editorWindow&&IsWindow(e->editorWindow))return e->editorWindow;
+        struct Search{DWORD pid;HWND window=nullptr;} search{e->process.processId()};
+        EnumWindows([](HWND window,LPARAM data)->BOOL{
+            auto& s=*reinterpret_cast<Search*>(data);DWORD pid=0;GetWindowThreadProcessId(window,&pid);
+            wchar_t name[64]{};GetClassNameW(window,name,64);
+            if(pid==s.pid&&std::wcscmp(name,L"SkellOriginalEffectTrial")==0){s.window=window;return FALSE;}return TRUE;
+        },reinterpret_cast<LPARAM>(&search));
+        e->editorWindow=search.window;
+        if(!search.window){std::uint32_t idle=0;e->mapping.shared->editor.compare_exchange_strong(idle,2,std::memory_order_release);}
+        return search.window;
+       #else
+        juce::ignoreUnused(slot);return nullptr;
        #endif
     }
     class ReadScope {
@@ -209,6 +231,73 @@ void HostedNativeFL::openEditor(int s){impl->openEditor(s);}
 int HostedNativeFL::latency(int s){return impl->latency(s);}
 unsigned HostedNativeFL::receivedForTest(int s){return impl->receivedForTest(s);}
 unsigned HostedNativeFL::missedForTest(int s){return impl->missedForTest(s);}
+void* HostedNativeFL::editorWindowForUI(int s){return impl->editorWindowForUI(s);}
+namespace {
+#if JUCE_WINDOWS
+// Own only a local clipping pane. All vendor parenting and positioning runs
+// through posted messages on the worker's GUI thread, never the audio thread.
+class OriginalEditorView final:public juce::Component,private juce::Timer,private juce::ScrollBar::Listener {
+    HostedNativeFL& host;int slot;
+    juce::HWNDComponent pane;
+    juce::ScrollBar horizontal{false},vertical{true};
+    HWND child=nullptr;int contentWidth=0,contentHeight=0,lastX=1,lastY=1;
+    void detach(){
+        if(child&&IsWindow(child)&&GetParent(child)==pane.getHWND()){
+            DWORD_PTR result=0;SendMessageTimeoutW(child,WM_APP+1,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,50,&result);
+        }
+        child=nullptr;getProperties().set("originalEditorAttached",false);
+        pane.setVisible(false);horizontal.setVisible(false);vertical.setVisible(false);
+    }
+    void scrollBarMoved(juce::ScrollBar*,double)override{positionChild();}
+    void positionChild(){
+        if(!child||!IsWindow(child))return;
+        const int x=-juce::roundToInt(horizontal.getCurrentRangeStart()),y=-juce::roundToInt(vertical.getCurrentRangeStart());
+        if(x==lastX&&y==lastY)return;lastX=x;lastY=y;
+        PostMessageW(child,WM_APP+2,static_cast<WPARAM>(static_cast<std::uint16_t>(x))|
+            (static_cast<WPARAM>(static_cast<std::uint16_t>(y))<<16),0);
+    }
+    void timerCallback()override{
+        if(!isShowing())return;
+        auto window=static_cast<HWND>(host.editorWindowForUI(slot));
+        if(window!=child){
+            detach();child=window;if(!child)return;
+            RECT rect{};auto vendor=GetWindow(child,GW_CHILD);GetWindowRect(vendor?vendor:child,&rect);
+            contentWidth=juce::jlimit(100,4096,static_cast<int>(rect.right-rect.left));
+            contentHeight=juce::jlimit(100,4096,static_cast<int>(rect.bottom-rect.top));
+            lastX=lastY=1;PostMessageW(child,WM_APP+1,reinterpret_cast<WPARAM>(pane.getHWND()),0);resized();
+        }
+        const bool attached=child&&IsWindow(child)&&GetParent(child)==pane.getHWND();
+        getProperties().set("originalEditorAttached",attached);
+        pane.setVisible(attached);horizontal.setVisible(attached);vertical.setVisible(attached);
+    }
+public:
+    OriginalEditorView(HostedNativeFL& h,int s):host(h),slot(s){
+        // HWNDComponent owns this same-process pane, not the vendor HWND.
+        pane.setHWND(CreateWindowExW(0,L"STATIC",L"",WS_POPUP|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
+            0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr));
+        addChildComponent(pane);addChildComponent(horizontal);addChildComponent(vertical);
+        horizontal.addListener(this);vertical.addListener(this);startTimerHz(20);
+    }
+    ~OriginalEditorView()override{stopTimer();detach();}
+    void resized()override{
+        auto area=getLocalBounds();horizontal.setBounds(area.removeFromBottom(14).withTrimmedRight(14));vertical.setBounds(area.removeFromRight(14));pane.setBounds(area);
+        RECT client{};GetClientRect(static_cast<HWND>(pane.getHWND()),&client);
+        const int width=juce::jmax(1,static_cast<int>(client.right)),height=juce::jmax(1,static_cast<int>(client.bottom));
+        horizontal.setRangeLimits(0.,static_cast<double>(juce::jmax(width,contentWidth)));
+        vertical.setRangeLimits(0.,static_cast<double>(juce::jmax(height,contentHeight)));
+        horizontal.setCurrentRange(horizontal.getCurrentRangeStart(),static_cast<double>(width));
+        vertical.setCurrentRange(vertical.getCurrentRangeStart(),static_cast<double>(height));positionChild();
+    }
+};
+#endif
+}
+std::unique_ptr<juce::Component> HostedNativeFL::createEditorView(int slot){
+   #if JUCE_WINDOWS
+    return std::make_unique<OriginalEditorView>(*this,slot);
+   #else
+    juce::ignoreUnused(slot);return {};
+   #endif
+}
 juce::File HostedNativeFL::workerExecutable(){return Impl::workerExecutable();}
 HostedNativeFL::ReadScope::ReadScope(HostedNativeFL& h)noexcept{
     static_assert(sizeof(Impl::ReadScope)<=256&&alignof(Impl::ReadScope)<=alignof(std::max_align_t));

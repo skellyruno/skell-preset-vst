@@ -568,12 +568,12 @@ jobs:
           repository: skellyruno/skell-studio
           ref: e215efa9845b8eb07c59801ce68472d20df443cf
           path: trial-studio
-      - name: Build original Fruity Limiter SDK worker from pinned Studio
+      - name: Test and build original FL SDK worker from pinned Studio
         shell: pwsh
         run: |
           rustc --version
           cargo --version
-          & tools/isolated-host/build-studio-worker.ps1 -StudioCheckout trial-studio -OutputDirectory "$PWD/isolated-trial/workers"
+          & tools/isolated-host/build-studio-worker.ps1 -StudioCheckout trial-studio -OutputDirectory "$PWD/isolated-trial/workers" -RunTests
           if (-not (Test-Path isolated-trial/workers/skell-preset-native-worker.exe)) { throw 'Native SDK worker missing' }
           Copy-Item tools/isolated-host/skell-preset-native-worker.rs isolated-trial/
           Copy-Item tools/isolated-host/build-studio-worker.ps1 isolated-trial/
@@ -584,3 +584,36 @@ jobs:
           path: isolated-trial/**
           if-no-files-found: error
           retention-days: 7
+
+  original-fl-preview:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'codex/stability-audit-20261201' }}
+    needs: [windows-vst3, isolated-host-trial-windows]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Skell-Preset-Windows-VST3
+          path: main-preview
+      - uses: actions/download-artifact@v4
+        with:
+          name: Skell-Isolated-Fruity-and-FloopHole-Trial-COMPILE-ONLY
+          path: worker-preview
+      - name: Combine matching main VST3 and original worker
+        shell: pwsh
+        run: |
+          $head=(git rev-parse HEAD).Trim()
+          if ((Get-Content worker-preview/PRESET_COMMIT).Trim() -ne $head) { throw 'Worker source commit mismatch' }
+          if (-not (Select-String -Path main-preview/Skell-Preset-BUILD-INFO.txt -SimpleMatch $head)) { throw 'Main VST3 source commit mismatch' }
+          $bundle=Get-ChildItem main-preview -Directory -Filter 'Skell-Preset.vst3' | Select-Object -First 1
+          if (-not $bundle) { throw 'Main VST3 bundle missing' }
+          & tools/package_original_fl_preview.ps1 -Bundle $bundle.FullName -Worker "$PWD/worker-preview/workers/skell-preset-native-worker.exe" -OutputDirectory "$PWD/original-native-preview" -Python (Get-Command python).Source
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Skell-Preset-Original-FL-Windows-PREVIEW
+          path: original-native-preview/Skell-Preset-Original-FL-PREVIEW/**
+          if-no-files-found: error
+          retention-days: 14

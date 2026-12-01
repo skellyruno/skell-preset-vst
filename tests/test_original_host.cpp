@@ -51,7 +51,7 @@ int main(int argc,char** argv){
     const auto saved=rack.saved(0);
     std::printf("ORIGINAL name=%s frames=%d energy=%.9g latency=%d state_chars=%d wet_packets=%u missed=%u status=%s\n",wanted.toRawUTF8(),finite,energy,rack.latency(0),saved.payload.length(),rack.receivedForTest(0),rack.missedForTest(0),rack.status(0).toRawUTF8());
     if(energy<=0.||saved.payload.isEmpty()||rack.receivedForTest(0)<10)return 6;
-    if(argc>2&&juce::String(argv[2])=="--editor"){
+    if(argc>2&&(juce::String(argv[2])=="--editor"||juce::String(argv[2])=="--embed")){
        #if JUCE_WINDOWS
         EditorSearch search{ownedWorkerPid(),nullptr};if(search.pid==0)return 8;
         rack.openEditor(0);
@@ -64,6 +64,20 @@ int main(int argc,char** argv){
         rack.openEditor(0);for(int i=0;i<40&&!IsWindowVisible(search.window);++i){rack.poll();juce::Thread::sleep(25);}
         if(!IsWindowVisible(search.window))return 12;
         std::printf("EDITOR vendor_children=%u width=%ld height=%ld dpi=%u close_reopen=PASS\n",children,rect.right-rect.left,rect.bottom-rect.top,GetDpiForWindow(search.window));
+        if(juce::String(argv[2])=="--embed"){
+            auto view=rack.createEditorView(0);if(!view)return 13;
+            view->setBounds(30,30,480,260);view->addToDesktop(juce::ComponentPeer::windowIsTemporary);view->setVisible(true);
+            struct Wait final:juce::Timer{int ticks=0;juce::Component& view;explicit Wait(juce::Component& v):view(v){}void timerCallback()override{if(++ticks>=100||view.getProperties().getWithDefault("originalEditorAttached",false)){stopTimer();juce::MessageManager::getInstance()->stopDispatchLoop();}}} wait(*view);
+            wait.startTimer(50);juce::MessageManager::getInstance()->runDispatchLoop();
+            if(!view->getProperties().getWithDefault("originalEditorAttached",false))return 14;
+            DWORD owner=0;GetWindowThreadProcessId(GetParent(search.window),&owner);if(owner!=GetCurrentProcessId())return 15;
+            view->setSize(360,180);
+            view.reset();
+            if(GetParent(search.window)!=nullptr||IsWindowVisible(search.window))return 16;
+            rack.openEditor(0);for(int i=0;i<40&&!IsWindowVisible(search.window);++i){rack.poll();juce::Thread::sleep(25);}
+            if(!IsWindowVisible(search.window))return 17;
+            std::puts("EMBED parent_process=PASS automatic_attach=PASS resize=PASS detach_reopen=PASS");
+        }
        #endif
     }
     // Transactional state replacement; a held lease remains valid while the

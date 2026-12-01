@@ -190,6 +190,7 @@ public:
     std::function<void()> beforeOriginalCommit,afterOriginalCommit;
     juce::String originalFLStatus(int slot){return originalFL.status(slot);}
     void openOriginalFLEditor(int slot){originalFL.openEditor(slot);}
+    std::unique_ptr<juce::Component> createOriginalFLEditorView(int slot){return originalFL.createEditorView(slot);}
     void refreshHostedLatency();
     double preparedAudioRate() const noexcept {
         return displayedRate.load(std::memory_order_acquire);
