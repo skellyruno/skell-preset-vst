@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <functional>
 #if JUCE_WINDOWS
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -15,6 +16,20 @@
 #undef far
 #endif
 #endif
+// Bounded Windows test-loop pumping. stopDispatchLoop permanently shuts down
+// JUCE's manager, so it must not be used between multiple audit captures.
+inline bool pumpNativeAuditUntil(const std::function<bool()>& ready,int timeoutMs=5000){
+   #if JUCE_WINDOWS
+    const auto deadline=juce::Time::getMillisecondCounter()+static_cast<juce::uint32>(timeoutMs);
+    do{
+        MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
+            if(message.message==WM_QUIT)return false;TranslateMessage(&message);DispatchMessageW(&message);
+        }
+        if(ready())return true;juce::Thread::sleep(5);
+    }while(static_cast<juce::int32>(deadline-juce::Time::getMillisecondCounter())>0);
+   #endif
+    return ready();
+}
 // Native child HWNDs are absent from JUCE component snapshots. For the local
 // original-editor audit, capture the actual visible client pixels instead.
 inline juce::Image captureVisibleNativeClient(juce::Component& component){
