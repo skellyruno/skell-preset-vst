@@ -225,16 +225,25 @@ if(SKELL_PRESET_PACKAGE_TESTS)
     endif()
 endif()
 
+# The plugin's SharedCode already owns the compiled JUCE modules. Linking
+# their INTERFACE_SOURCES into each diagnostic executable recompiles them
+# again. Reuse its compile settings and link closure without adding sources.
+function(skell_link_processor_harness target)
+    target_link_libraries(${target} PRIVATE SkellPreset SkellPresetAssets)
+    target_include_directories(${target} PRIVATE
+        "$<TARGET_PROPERTY:SkellPreset,INCLUDE_DIRECTORIES>"
+        "${CMAKE_CURRENT_BINARY_DIR}/SkellPreset_artefacts/JuceLibraryCode")
+    target_compile_definitions(${target} PRIVATE
+        "$<TARGET_PROPERTY:SkellPreset,COMPILE_DEFINITIONS>")
+endfunction()
+
 # Real file-based clip recorder smoke test. It uses the same writer worker as
 # the shipping plugin, but only writes to a unique temporary WAV.
-juce_add_console_app(SkellPresetCaptureTests PRODUCT_NAME "Skell-Preset Capture Tests")
-juce_generate_juce_header(SkellPresetCaptureTests)
-target_sources(SkellPresetCaptureTests PRIVATE
+add_executable(SkellPresetCaptureTests
     Source/chain/ClipRecorder.h tests/test_clip_recorder.cpp)
 target_compile_definitions(SkellPresetCaptureTests PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-target_link_libraries(SkellPresetCaptureTests PRIVATE
-    juce::juce_audio_formats juce::juce_audio_utils)
+skell_link_processor_harness(SkellPresetCaptureTests)
 target_include_directories(SkellPresetCaptureTests PRIVATE Source)
 target_compile_features(SkellPresetCaptureTests PRIVATE cxx_std_17)
 add_test(NAME SkellPresetCaptureTests COMMAND SkellPresetCaptureTests)
@@ -252,11 +261,7 @@ if(SKELL_PRESET_BUILD_UI_RENDERER)
     "${skellguidedtourheaders_SOURCE_DIR}/SkellCore/include"
     "${skelladlibfxheaders_SOURCE_DIR}/SkellCore/include"
         "${CMAKE_CURRENT_BINARY_DIR}/SkellPreset_artefacts/JuceLibraryCode")
-    # The plugin's include dependencies are PRIVATE, so the renderer also
-    # links the two SkellCore interface targets to find Core.h and UI.h.
-    target_link_libraries(SkellPresetUIRenderer PRIVATE SkellPreset
-        SkellPresetAssets SkellCore::DSP SkellCore::UI SkellCore::UIRenderer
-        juce::juce_audio_utils juce::juce_gui_extra)
+    skell_link_processor_harness(SkellPresetUIRenderer)
     target_compile_definitions(SkellPresetUIRenderer PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     if(WIN32)
         target_compile_definitions(SkellPresetUIRenderer PRIVATE JUCE_PLUGINHOST_VST3=1)
@@ -286,9 +291,7 @@ if(SKELL_PRESET_ALCHEMIST_RENDERER)
     if(WIN32)
         target_compile_definitions(SkellPresetAlchemistRender PRIVATE JUCE_PLUGINHOST_VST3=1)
     endif()
-    target_link_libraries(SkellPresetAlchemistRender PRIVATE SkellPreset
-        SkellPresetAssets SkellCore::DSP SkellCore::UI
-        juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_extra)
+    skell_link_processor_harness(SkellPresetAlchemistRender)
     target_compile_features(SkellPresetAlchemistRender PRIVATE cxx_std_17)
     if(MSVC)
         # The full processor plus a prepared editor is larger than the 1 MiB

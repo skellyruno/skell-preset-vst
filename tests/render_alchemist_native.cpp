@@ -1732,7 +1732,8 @@ static int rackTransitionHash() {
     return 0;
 }
 
-static int rackPerformance(bool profile,double duration=2.,bool diagnostics=false,bool highRate=false) {
+static int rackPerformance(bool profile,double duration=2.,bool diagnostics=false,bool highRate=false,
+                           int auditRate=0,int auditCount=0,int auditBlock=256,int auditEffect=-1) {
     using P=SkellPresetAudioProcessor;
 #if defined(__linux__)
     const auto threadSeconds=[](){timespec ts{};return clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0?double(ts.tv_sec)+1.e-9*double(ts.tv_nsec):-1.;};
@@ -1744,7 +1745,8 @@ static int rackPerformance(bool profile,double duration=2.,bool diagnostics=fals
         P::VocalChorusFX,P::VocalFlangerFX,P::StudioDelayFX,P::VoxRackRoom,
         P::AdlibDoubler,P::PhaseRotationFX,P::StereoWidth,P::Limiter};
     const auto run=[&](double sr,int count,int only,double duration){
-        constexpr int block=256;
+        const int block=auditRate>0?auditBlock:256;
+        const auto prepareStart=std::chrono::steady_clock::now();
         std::vector<std::unique_ptr<P>> racks;
         std::vector<std::unique_ptr<juce::AudioBuffer<float>>> buffers;
         for(int k=0;k<count;++k){
@@ -1756,6 +1758,7 @@ static int rackPerformance(bool profile,double duration=2.,bool diagnostics=fals
             p->prepareToPlay(sr,block);
             racks.push_back(std::move(p));buffers.push_back(std::make_unique<juce::AudioBuffer<float>>(2,block));
         }
+        const double prepareMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-prepareStart).count();
         juce::MidiBuffer midi;
         const int warm=static_cast<int>(sr*.25/block),blocks=static_cast<int>(sr*duration/block);
         const double budget=block/sr;
@@ -1811,12 +1814,13 @@ static int rackPerformance(bool profile,double duration=2.,bool diagnostics=fals
         const auto p95=ratios[static_cast<std::size_t>(.95*(ratios.size()-1))];
         const auto p99=ratios[static_cast<std::size_t>(.99*(ratios.size()-1))];
         const auto p50=ratios[static_cast<std::size_t>(.50*(ratios.size()-1))];
-        std::printf("RACK-PERF rate=%.0f instances=%d only=%d effect=%d avg=%.5f p50=%.5f p95=%.5f p99=%.5f max=%.5f misses=%d/%d peak=%.9f sum=%.12f latency=%d\n",
-            sr,count,only,only>=0?types[only]:-1,total/blocks,p50,p95,p99,ratios.back(),misses,blocks,peak,sum,racks.front()->getLatencySamples());
+        std::printf("RACK-PERF rate=%.0f instances=%d only=%d effect=%d avg=%.5f p50=%.5f p95=%.5f p99=%.5f max=%.5f misses=%d/%d peak=%.9f sum=%.12f latency=%d block=%d prepare_ms=%.3f\n",
+            sr,count,only,only>=0?types[only]:-1,total/blocks,p50,p95,p99,ratios.back(),misses,blocks,peak,sum,racks.front()->getLatencySamples(),block,prepareMs);
         std::fflush(stdout);
         for(auto& p:racks)p->releaseResources();
         return peak>0.;
     };
+    if(auditRate>0)return run(auditRate,auditCount,auditEffect,duration)?0:1;
     if(profile){
         const double rate=highRate?192000.:96000.;
         if(!run(rate,1,-2,1.))return 1;
@@ -3335,6 +3339,16 @@ int main(int argc,char** argv) {
     if(argc==2 && juce::String(argv[1])=="--lowend-override-smoke")return lowEndOverrideSmoke();
     if(argc==2 && juce::String(argv[1])=="--percent-smoke")return percentDisplaySmoke();
     if(argc==2 && juce::String(argv[1])=="--stress")return stress();
+    if(argc==7 && juce::String(argv[1])=="--audit-rack"){
+        const int sr=juce::String(argv[2]).getIntValue(),count=juce::String(argv[3]).getIntValue();
+        const int block=juce::String(argv[4]).getIntValue(),effect=juce::String(argv[6]).getIntValue();
+        const double seconds=juce::String(argv[5]).getDoubleValue();
+        if((sr!=44100&&sr!=48000&&sr!=96000&&sr!=192000)||
+           (count!=1&&count!=5&&count!=10&&count!=20&&count!=40)||
+           (block!=32&&block!=64&&block!=128&&block!=256&&block!=512&&block!=1024)||
+           !std::isfinite(seconds)||seconds<.1||seconds>10.||effect< -2||effect>=SkellPresetAudioProcessor::slotCount)return 2;
+        return rackPerformance(false,seconds,false,false,sr,count,block,effect);
+    }
     if(argc==2 && juce::String(argv[1])=="--rack-profile")return rackPerformance(true);
     if(argc==2 && juce::String(argv[1])=="--rack-profile-high-rate")return rackPerformance(true,2.,false,true);
     if(argc==2 && juce::String(argv[1])=="--rack-sustained-high-rate")return rackPerformance(false,2.,false,true);
