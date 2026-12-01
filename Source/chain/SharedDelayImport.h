@@ -1,6 +1,6 @@
 #pragma once
 #include "FlPresetImport.h"
-#include "SkellayEngine.h"
+#include "NativeDelayRack.h"
 
 // Control-thread connector for named, validated native FL delay states.
 // The caller owns the prepared engine and must not replace it from processBlock.
@@ -13,7 +13,7 @@ inline std::optional<skellay::Configuration> sharedDelayConfiguration(const Reco
     else if(record.name=="Fruity Delay Bank")model=skellay::Model::bank;
     else return {};
     skellay::Configuration config{model,record.payload};
-    if(!skellay::validate(config))return {};
+    if(!nativeDelay::validState(nativeDelay::type(model),record.payload))return {};
     return config;
 }
 }

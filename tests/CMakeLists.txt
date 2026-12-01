@@ -350,4 +350,8 @@ add_test(NAME SkellPresetTubeExactCacheTest COMMAND SkellPresetTubeExactCacheTes
 
 add_executable(SkellPresetFlPresetImportTest test_fl_preset_import.cpp)
 target_link_libraries(SkellPresetFlPresetImportTest PRIVATE SkellNativeFlangus)
+if(TARGET skellay_shared_native)
+    target_link_libraries(SkellPresetFlPresetImportTest PRIVATE skellay_shared_native)
+    target_compile_definitions(SkellPresetFlPresetImportTest PRIVATE SKELL_PRESET_NATIVE_DELAY=1)
+endif()
 add_test(NAME SkellPresetFlPresetImportTest COMMAND SkellPresetFlPresetImportTest)

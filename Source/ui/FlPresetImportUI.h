@@ -38,6 +38,9 @@ inline void chooseRecord(Inventory inv,Effect target,juce::Component& anchor,std
             add(Effect::eq2,prefix+"Fruity Parametric EQ 2 (explicit identity)");
             add(Effect::flangus,prefix+"Fruity Flangus (explicit identity)");
             add(Effect::chorus,prefix+"Fruity Chorus (explicit identity)");
+            add(Effect::delay2,prefix+"Fruity Delay 2 (explicit identity)");
+            add(Effect::delay3,prefix+"Fruity Delay 3 (explicit identity)");
+            add(Effect::delayBank,prefix+"Fruity Delay Bank (explicit identity)");
         }else if(record.name.empty()&&inv.mixer){choices.push_back({translate(record),prefix+"Unnamed mixer effect (unsupported)"});menu.addItem(static_cast<int>(choices.size()),choices.back().title,false);}
         else add(target,prefix+(record.name.empty()?juce::String(label(target))+" (explicit identity)":juce::String(recordDisplayName(record))));
     }

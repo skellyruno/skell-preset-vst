@@ -2132,6 +2132,14 @@ void SlotEditor::paint(juce::Graphics&g) {
         ?processor.hostedVST3Name(slot):juce::String{};
     Theme::fittedText(g,hostedName.isNotEmpty()?hostedName:processor.moduleDisplayName(type),
                       {21,26,500,36},25,Theme::white,true);
+    if(skellpreset::nativeDelay::isType(type)){
+        Theme::panelBox(g,{35.f,100.f,836.f,365.f},8.f);
+        const bool ready=processor.nativeDelayReady(slot);
+        Theme::text(g,ready?"NATIVE SKELLAY ENGINE":"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
+        Theme::fittedText(g,ready?(type==52?"Original FL delay settings preserved, including bank routing.":"Original FL delay settings preserved."):"Import a matching FL Studio preset using the top-right icon.",{58,192,780,66},19.f,Theme::white);
+        Theme::fittedText(g,"Change slot wet and bypass in the rack. Reimport to edit the internal delay state.",{58,292,780,68},16.f,Theme::muted);
+        return;
+    }
     if(type==SkellPresetAudioProcessor::ExternalVST3) {
         // Do not paint a fake effect face behind a real native child window.
         if(!embeddedEditor || !embeddedEditor->isVisible()) {
@@ -4542,6 +4550,7 @@ bool SlotEditor::testIntegratedEffectLayout() const {
         for(size_t j=i+1;j<effectCategories.size();++j)
             if(category.getBounds().intersects(effectCategories[j].getBounds()))return false;
     }
+    if(skellpreset::nativeDelay::isType(faceType))return std::none_of(knobs.begin(),knobs.end(),[](const auto& k){return k.isVisible();});
     if(skellpreset::face::hardware(faceType)) {
         for(int i=0;i<4;++i) {
             const auto& knob=knobs[(size_t)i];

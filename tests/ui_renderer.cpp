@@ -435,6 +435,10 @@ int main(int argc, char** argv) {
         std::array<bool,SkellPresetAudioProcessor::NumberOfModules> covered{};
         covered[SkellPresetAudioProcessor::ExternalVST3]=true;
         covered[SkellPresetAudioProcessor::VocalFeelSuiteFX]=true;
+        // Imported-only native delay faces require a real state; FL audit below exercises them.
+        covered[SkellPresetAudioProcessor::NativeDelay2FX]=true;
+        covered[SkellPresetAudioProcessor::NativeDelay3FX]=true;
+        covered[SkellPresetAudioProcessor::NativeDelayBankFX]=true;
         for(const auto& effect:effectScenes){
             if(covered[(size_t)effect.second]){std::fprintf(stderr,"Duplicate effect capture type %d\n",effect.second);++failures;}
             covered[(size_t)effect.second]=true;
@@ -1006,6 +1010,24 @@ int main(int argc, char** argv) {
             check(processor.importFlRack(stereo,"Stereo QA").wasOk()&&processor.makePresetDocument(doc).wasOk()&&doc.stereoSeparation==-64&&doc.slots[2].type==49&&doc.slots[8].type==47,"stereo-only keeps rack");
             processor.setSlotOn(2,true);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(2,0);shot("chorus-fl-import");
             editor.configureForScreenshot(0,1,true);check(editor.configureBrowserForScreenshot(0,0,0,true),"preset browser");shot("preset-fl-import");
+            namespace D=skellpreset::nativeDelay;
+            for(const auto model:{skellay::Model::classic,skellay::Model::modern,skellay::Model::bank}){
+                auto cfg=skellay::defaults(model);const int type=D::type(model);
+                const F::Record record{F::label(F::effectForModule(type)),cfg.bytes};
+                const auto v=F::translate(record);
+                processor.prepareToPlay(48000.,256);
+                check(v.error.empty()&&v.nativeState==cfg.bytes&&processor.importFlStandalone(v,"Native delay QA").wasOk()&&processor.nativeDelayReady(0),"native delay import and preparation");
+                check(processor.makePresetDocument(doc).wasOk()&&doc.slots[0].type==type&&doc.slots[0].nativeDelayState==D::encode(cfg.bytes),"complete delay state saved");
+                const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("native-delay-test",".skellpreset");
+                check(processor.exportPreset(file).wasOk(),"native delay package write");
+                processor.getStateInformation(saved);processor.clearRackToEmpty();processor.setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
+                processor.prepareToPlay(48000.,256);
+                check(processor.nativeDelayReady(0)&&processor.makePresetDocument(doc).wasOk()&&doc.slots[0].nativeDelayState==D::encode(cfg.bytes),"delay host state recall");
+                processor.clearRackToEmpty();check(processor.importPreset(file).wasOk()&&processor.nativeDelayReady(0)&&processor.makePresetDocument(doc).wasOk()&&doc.slots[0].nativeDelayState==D::encode(cfg.bytes),"delay package recall");file.deleteFile();
+                auto bad=v;bad.nativeState.pop_back();check(processor.importFlEffect(0,bad).failed()&&processor.nativeDelayReady(0),"invalid delay state leaves original intact");
+                check(!D::decode(type,"2147483647.A")&&!D::decode(type,D::encode(cfg.bytes)+"A"),"reject oversized and noncanonical delay state");
+                if(type==52){editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("delay-bank-import");}
+            }
             if(flFixtures.isNotEmpty()){
                 int imported=0,rejected=0;
                 const auto directory=juce::File(flFixtures);
@@ -1016,6 +1038,11 @@ int main(int argc, char** argv) {
                     if(rack.error.empty()){
                         loaded=processor.importFlRack(rack,"Fixture QA").wasOk();check(loaded,"real mixer import");
                         check(processor.makePresetDocument(doc).wasOk(),"real mixer document");
+                        if(file.getFileName().equalsIgnoreCase("angelic.fst")){
+                            check(rack.entries.size()==5&&rack.omitted.size()==5&&processor.nativeDelayReady(7)&&doc.slots[7].type==52,"Angelic five native effects with actual Delay Bank");
+                            std::fprintf(stderr,"Angelic: %zu of %zu mapped, Delay Bank ready\n",rack.entries.size(),inventory.records.size());
+                            editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(7,0);shot("angelic-delay-bank");
+                        }
                         if(rack.stereoSeparation)check(doc.stereoSeparation==*rack.stereoSeparation,"real stereo separation");
                         for(const auto& e:rack.entries)check(doc.slots[static_cast<size_t>(e.slot)].type==F::module(e.settings.effect)&&doc.slots[static_cast<size_t>(e.slot)].enabled==e.enabled&&std::abs(doc.slots[static_cast<size_t>(e.slot)].wet-e.wet)<.001f,"real mixer slot");
                     }else if(!inventory.mixer&&inventory.records.size()==1){
@@ -1024,7 +1051,7 @@ int main(int argc, char** argv) {
                         if(v.error.empty()){loaded=processor.importFlStandalone(v,"Fixture QA").wasOk();check(loaded,"real Flangus import");}
                     }
                     if(loaded){++imported;for(double rate:{44100.,48000.,96000.,192000.}){
-                        processor.prepareToPlay(rate,256);juce::MidiBuffer midi;juce::AudioBuffer<float> audio(2,256);double sum=0;
+                        processor.prepareToPlay(rate,256);for(const auto& e:rack.entries)if(D::isType(F::module(e.settings.effect)))check(processor.nativeDelayReady(e.slot),"native delay prepared at host sample rate");juce::MidiBuffer midi;juce::AudioBuffer<float> audio(2,256);double sum=0;
                         for(int b=0;b<32;++b){for(int c=0;c<2;++c)for(int n=0;n<256;++n)audio.setSample(c,n,.1f*std::sin(6.283185307179586*(220.+c*110.)*(b*256+n)/rate));
                             processor.processBlock(audio,midi);for(int c=0;c<2;++c)for(int n=0;n<256;++n){const auto x=audio.getSample(c,n);check(std::isfinite(x)&&std::abs(x)<10.f,"finite imported rack output");sum+=std::abs(x);}}
                         check(sum>0,"nonzero imported rack output");processor.releaseResources();

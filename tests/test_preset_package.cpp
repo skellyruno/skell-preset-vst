@@ -1,5 +1,6 @@
 #include "../Source/chain/PresetPackage.h"
 #include "../Source/chain/EffectRegistry.h"
+#include "../Source/chain/NativeDelaySerialization.h"
 #include <iostream>
 #include <string>
 
@@ -260,14 +261,21 @@ int main(){
               "Recall Skelldizer module 33 without remapping");
         for(int studio=34;studio<skellpreset::registry::count();++studio) {
             newest.slots[0].type=studio;
+            namespace D=skellpreset::nativeDelay;
+            newest.slots[0].nativeDelayState={};
+            if(D::isType(studio)){
+                check(skellpreset::package::write(testFile(dir,"missing-native-delay"),newest).failed(),"Reject missing imported delay state");
+                newest.slots[0].nativeDelayState=D::encode(skellay::defaults(D::model(studio)).bytes);
+            }
             const auto target=testFile(dir,"studio-module-"+juce::String(studio));
             check(skellpreset::package::write(target,newest).wasOk(),
                   "Write appended Studio module without changing schema");
             skellpreset::package::Document loaded;
             check(skellpreset::package::read(target,loaded).wasOk()
-                  && loaded.slots[0].type==studio,
+                  && loaded.slots[0].type==studio && loaded.slots[0].nativeDelayState==newest.slots[0].nativeDelayState,
                   "Recall appended Studio module without renumbering");
         }
+        newest.slots[0].nativeDelayState={};
         newest.slots[0].type=skellpreset::registry::count();
         check(skellpreset::package::write(
                  testFile(dir,"unknown-new-module"),newest).failed(),

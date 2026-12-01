@@ -37,6 +37,7 @@
 #include "chain/VoxRackFX.h"
 #include "chain/FactoryPresets.h"
 #include "chain/PresetPackage.h"
+#include "chain/NativeDelaySerialization.h"
 #include "host/HostedVST3.h"
 #include <array>
 #include <atomic>
@@ -44,7 +45,7 @@
 
 class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorValueTreeState::Listener {
 public:
-    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NumberOfModules };
+    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NumberOfModules };
     static constexpr int slotCount=16;
     juce::String moduleDisplayName(int type) const;
     static bool supportsWetSidechain(int type) noexcept {
@@ -53,7 +54,7 @@ public:
                type==DuckingPingPongFX || type==AdlibDoubler;
     }
     static bool supportsEffectSidechain(int type) noexcept {
-        return type>Empty && type<NumberOfModules && type!=ExternalVST3;
+        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && !skellpreset::nativeDelay::isType(type);
     }
     static const char* sidechainEnableSuffix(int type) noexcept {
         return type==AdlibDoubler?"dubDuckOn":supportsWetSidechain(type)?"duckOn":"duckEffect";
@@ -61,6 +62,7 @@ public:
     static bool supportsParallelReturn(int type) noexcept {
         return type==Delay || type==VoxRackRoom || type==AdlibDoubler;
     }
+    bool nativeDelayReady(int slot) const noexcept {return nativeDelays.ready(slot);}
     static constexpr int auxRackCount=3;
     int auxLane(int slot) const noexcept;
     bool auxRackEnabled(int lane) const noexcept;
@@ -294,6 +296,9 @@ private:
     };
     skellpreset::studio::StudioDelayBank<slotCount> studioDelayBank;
     std::array<EngineSlot,slotCount> engines;
+    skellpreset::nativeDelay::Rack nativeDelays;
+    std::atomic<bool> pendingNativeDelayRestore{false};
+    bool restoreNativeDelays();
     skellpreset::host::HostedVST3 hosted;
     // Destroy floating native editors before their hosted processors.
     std::array<std::unique_ptr<juce::DialogWindow>,slotCount> hostedEditorWindows;
@@ -326,6 +331,7 @@ private:
     std::atomic<int> activeSlots{defaultSlotCount};
     struct RawSlot {
         std::atomic<float>* type=nullptr;std::atomic<float>* extension=nullptr;
+        std::atomic<float>* nativeDelayType=nullptr;
         std::atomic<float>* extension2=nullptr;
         std::atomic<float>* extension3=nullptr;
         std::atomic<float>* extension4=nullptr;

@@ -52,7 +52,7 @@ inline juce::Rectangle<int> control(int type,int index) noexcept {
     return {36+(index%2)*654,164+(index/2)*177,180,172};
 }
 inline bool visible(int type,int index) noexcept {
-    return type!=0 && type!=12 && !((limiter(type)||type==48) && index==3) &&
+    return type<50 && type!=0 && type!=12 && !((limiter(type)||type==48) && index==3) &&
         // Classic faces retain their historical parameters for preset and host
         // compatibility, but do not expose controls that the DSP does not read.
         !(type==5 && index>1) && !(type==6 && index>1) &&

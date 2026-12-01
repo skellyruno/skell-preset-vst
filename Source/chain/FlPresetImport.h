@@ -11,14 +11,17 @@
 #include <vector>
 #include "SkellFlangusAdapter.h"
 #include "StudioChorusDSP.h"
+#if defined(SKELL_PRESET_NATIVE_DELAY) && SKELL_PRESET_NATIVE_DELAY
+#include "NativeDelayRack.h"
+#endif
 
 namespace skellpreset::flimport {
 using Bytes=std::vector<std::uint8_t>;
-enum class Effect { unknown, eq2, flangus, chorus };
-inline constexpr int module(Effect e) noexcept {return e==Effect::eq2?34:e==Effect::flangus?47:e==Effect::chorus?49:0;}
-inline constexpr Effect effectForModule(int id) noexcept {return id==34?Effect::eq2:id==47?Effect::flangus:(id==20||id==49)?Effect::chorus:Effect::unknown;}
-inline const char* label(Effect e) noexcept {return e==Effect::eq2?"Fruity Parametric EQ 2":e==Effect::flangus?"Fruity Flangus":e==Effect::chorus?"Fruity Chorus":"Unknown effect";}
-inline Effect namedEffect(const std::string& s) noexcept {return s==label(Effect::eq2)?Effect::eq2:s==label(Effect::flangus)?Effect::flangus:s==label(Effect::chorus)?Effect::chorus:Effect::unknown;}
+enum class Effect { unknown, eq2, flangus, chorus, delay2, delay3, delayBank };
+inline constexpr int module(Effect e) noexcept {return e==Effect::eq2?34:e==Effect::flangus?47:e==Effect::chorus?49:e==Effect::delay2?50:e==Effect::delay3?51:e==Effect::delayBank?52:0;}
+inline constexpr Effect effectForModule(int id) noexcept {return id==34?Effect::eq2:id==47?Effect::flangus:(id==20||id==49)?Effect::chorus:id==50?Effect::delay2:id==51?Effect::delay3:id==52?Effect::delayBank:Effect::unknown;}
+inline const char* label(Effect e) noexcept {return e==Effect::eq2?"Fruity Parametric EQ 2":e==Effect::flangus?"Fruity Flangus":e==Effect::chorus?"Fruity Chorus":e==Effect::delay2?"Fruity Delay 2":e==Effect::delay3?"Fruity Delay 3":e==Effect::delayBank?"Fruity Delay Bank":"Unknown effect";}
+inline Effect namedEffect(const std::string& s) noexcept {return s==label(Effect::eq2)?Effect::eq2:s==label(Effect::flangus)?Effect::flangus:s==label(Effect::chorus)?Effect::chorus:s==label(Effect::delay2)?Effect::delay2:s==label(Effect::delay3)?Effect::delay3:s==label(Effect::delayBank)?Effect::delayBank:Effect::unknown;}
 struct Record {std::string name;Bytes payload;int mixerSlot=-1;};
 struct MixerSlot {bool enabled=false;float wet=1.f;};
 struct Inventory {
@@ -244,6 +247,7 @@ struct Settings {
     std::array<bool,8> on{};
     float mainDb=0.f;
     std::string notes,error;
+    Bytes nativeState; // original validated FL payload, not sixteen normalized controls
 };
 inline Settings translate(const Record& record,Effect requested=Effect::unknown) {
     Settings s;s.params.fill(.5f);s.q.fill(.5f);
@@ -254,7 +258,15 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown)
     s.effect=named!=Effect::unknown?named:requested;
     if(s.effect==Effect::unknown)return fail("Unnamed FL state: explicitly choose the corresponding native effect.");
     const auto& b=record.payload;
-    if(s.effect==Effect::flangus){
+    if(s.effect==Effect::delay2||s.effect==Effect::delay3||s.effect==Effect::delayBank){
+#if defined(SKELL_PRESET_NATIVE_DELAY) && SKELL_PRESET_NATIVE_DELAY
+        const auto t=module(s.effect);
+        if(!nativeDelay::validState(t,b))return fail("Invalid or unsupported native delay state.");
+        s.nativeState=b;s.notes="Original FL delay state preserved and rendered by the shared Skellay engine. Internal controls are not yet editable here; reimport to change them.";
+#else
+        s.error=unmappedState(record);return s;
+#endif
+    }else if(s.effect==Effect::flangus){
         using A=skell::private_research::FlangusAdapter;A::State raw{};
         if(!A::decodeState(b.data(),b.size(),raw))return fail("Invalid or unsupported Flangus state.");
         for(std::size_t i=0;i<raw.size();++i)s.params[i]=float(raw[i]-skell::flangusfx::rawMin[i])/float(skell::flangusfx::rawMax[i]-skell::flangusfx::rawMin[i]);
