@@ -134,7 +134,7 @@ public:
         Theme::selectFor(processor.state);
         Theme::panelBox(g,getLocalBounds().toFloat(),9.f);
         Theme::fittedText(g,"SIDECHAIN",{24,18,530,36},26.f,Theme::white,true);
-        Theme::fittedText(g,rackView?"Independent parallel sends / up to 16 effects shared with the main rack":"Add the effects you want to duck. Existing rack order is preserved.",{24,57,getWidth()-48,23},13.f,Theme::muted);
+        Theme::fittedText(g,rackView?"6 parallel racks / up to 16 effects shared with the main rack":"Add the effects you want to duck. Existing rack order is preserved.",{24,57,getWidth()-48,23},13.f,Theme::muted);
         g.setColour(Theme::stroke);g.drawHorizontalLine(88,24.f,(float)getWidth()-24.f);
         if(rackView)return;
         Theme::panelBox(g,{18.f,103.f,268.f,408.f},8.f);
@@ -181,7 +181,7 @@ public:
         showRackView(false);if(!valid(id))return false;
         const auto prefix=slotPrefix(id);
         const auto suffix=prefix+P::sidechainEnableSuffix(processor.slotType(id));
-        const float oldOn=read(suffix),oldExternal=read(prefix+"duckExternal"),oldSource=read(prefix+"duckSource"),oldRack=read(prefix+"duckRack");
+        const float oldOn=read(suffix),oldExternal=read(prefix+"duckExternal"),oldSource=read(prefix+"duckSource"),oldRack=processor.auxKeyRack(id);
         selectTarget(id);source.setSelectedId(4,juce::dontSendNotification);
         const bool unchanged=read(suffix)==oldOn && read(prefix+"duckExternal")==oldExternal;
         apply(true,false);const bool linked=isConnected(id) && read(prefix+"duckExternal")>.5f;
@@ -199,7 +199,7 @@ public:
         const bool previewPreserved=source.getSelectedId()==1 && committedSource(id)==4 &&
             connect.getButtonText()=="UPDATE SOURCE";
         apply(false,false);const bool removed=!isConnected(id);
-        set(suffix,oldOn);set(prefix+"duckExternal",oldExternal);set(prefix+"duckSource",oldSource);set(prefix+"duckRack",oldRack);
+        set(suffix,oldOn);set(prefix+"duckExternal",oldExternal);set(prefix+"duckSource",oldSource);processor.setAuxKeyRack(id,oldRack);
         refresh();const bool stable=!refresh();
         return unchanged&&linked&&unlinkLabel&&previewSafe&&updated&&hostFollow&&previewPreserved&&removed&&stable;
     }
@@ -283,7 +283,7 @@ private:
     }
     int committedSource(int id) const {
         const auto prefix=slotPrefix(id);
-        const int rack=juce::jlimit(0,P::auxRackCount,(int)read(prefix+"duckRack"));
+        const int rack=processor.auxKeyRack(id);
         return read(prefix+"duckExternal")>.5f?4:rack>0?4+rack:juce::jlimit(1,3,1+(int)read(prefix+"duckSource"));
     }
     void apply(bool on,bool journal=true){
@@ -296,7 +296,7 @@ private:
             const int chosen=source.getSelectedId();
             set(prefix+"duckSource",(float)juce::jlimit(0,2,chosen-1));
             set(prefix+"duckExternal",chosen==4?1.f:0.f);
-            set(prefix+"duckRack",(float)juce::jlimit(0,P::auxRackCount,chosen-4));
+            processor.setAuxKeyRack(target,juce::jlimit(0,P::auxRackCount,chosen-4));
         }
         set(prefix+P::sidechainEnableSuffix(processor.slotType(target)),on?1.f:0.f);
         if(journal && onAfterChange)onAfterChange();

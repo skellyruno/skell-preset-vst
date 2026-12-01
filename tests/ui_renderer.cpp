@@ -933,6 +933,16 @@ int main(int argc, char** argv) {
                 check(nonzero==1&&hit==latency&&std::abs(peak-.255f)<1.e-5f,"independent sends, exact aligned impulse sum");
                 std::fprintf(stderr,"Aux rack %.0f Hz: one slot PDC %d, graph PDC %d, impulse index %d, amplitude %.7f, nonzero %d\n",rate,one,latency,hit,peak,nonzero);processor.releaseResources();
             }
+            // Expanded rack placement preserves stable physical IDs and re-reports PDC.
+            processor.clearRackToEmpty();for(int i=0;i<4;++i){processor.setSlotType(i,P::Limiter);processor.setSlotOn(i,false);}
+            processor.setAuxRackEnabled(6,true);check(processor.assignAuxLane(1,6)&&processor.assignAuxLane(3,6),"expanded rack six assignment");
+            processor.prepareToPlay(48000.,128);
+            check(processor.placeAuxRack(6,0)&&processor.slotIdAt(0)==1&&processor.slotIdAt(1)==3&&processor.slotIdAt(2)==0&&processor.slotIdAt(3)==2,"atomic rack insertion before main effect");
+            check(processor.auxRackTapMain(6)&&processor.auxRackInlineReturn(6)&&processor.getLatencySamples()==576,"expanded inline PDC");
+            processor.setAuxKeyRack(2,6);juce::MemoryBlock expandedState;processor.getStateInformation(expandedState);
+            processor.clearRackToEmpty();processor.setStateInformation(expandedState.getData(),(int)expandedState.getSize());
+            check(processor.auxLane(1)==6&&processor.auxLane(3)==6&&processor.auxKeyRack(2)==6&&processor.slotIdAt(0)==1,"expanded host state");
+            processor.releaseResources();
             // A completed muted source must still key a later native target.
             processor.clearRackToEmpty();processor.setSlotType(0,P::EQ);processor.setSlotOn(0,false);processor.setAuxRackEnabled(1,true);processor.assignAuxLane(0,1);processor.setAuxRackEnabled(1,false);
             processor.setSlotType(1,P::EQ);processor.setSlotOn(1,true);set("s2_duckEffect",1.f);set("s2_duckRack",1.f);set("s2_duckDepth",.9f);set("s2_duckThreshold",-40.f);
@@ -942,7 +952,7 @@ int main(int argc, char** argv) {
             processor.loadFactoryPreset(0);check(processor.auxLane(1)==0&&!processor.auxRackEnabled(1)&&!processor.auxRackEnabled(2)&&!processor.auxRackTapMain(1)&&!processor.auxRackInlineReturn(1),"factory routing resets");
             processor.clearRackToEmpty();processor.setSlotType(0,P::StudioEQFX);processor.setSlotOn(0,true);processor.setSlotType(1,P::Compressor);processor.setSlotOn(1,true);
             processor.setAuxRackEnabled(1,true);processor.setAuxRackEnabled(2,true);processor.setSlotType(2,P::StudioDelayFX);processor.setSlotOn(2,true);processor.assignAuxLane(2,1);processor.setSlotType(3,P::StudioEQFX);processor.setSlotOn(3,true);processor.assignAuxLane(3,1);
-            processor.setSlotType(4,P::VoxRackRoom);processor.setSlotOn(4,true);processor.assignAuxLane(4,2);processor.setAuxRackTapMain(1,true);processor.setAuxRackInlineReturn(1,true);processor.prepareToPlay(48000.,512);
+            processor.setSlotType(4,P::VoxRackRoom);processor.setSlotOn(4,true);processor.assignAuxLane(4,2);processor.setAuxRackTapMain(1,true);processor.setAuxRackInlineReturn(1,true);for(int lane=3;lane<=6;++lane)processor.setAuxRackEnabled(lane,true);processor.prepareToPlay(48000.,512);
             editor.configureForScreenshot(0,1,false);editor.configureEdgesForScreenshot(false,false,false,true);
             for(int w:{818,1168,1460}){auto v=skellcore::ui::headless::capture(editor,w,w==818?482:w==1168?688:860);check(v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile("aux-racks-"+juce::String(w)+".png")),"send racks screenshot");}
             editor.configureEdgesForScreenshot(false,false,false,false);processor.clearRackToEmpty();

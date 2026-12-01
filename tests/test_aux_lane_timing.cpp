@@ -34,5 +34,18 @@ int main() {
        skellpreset::dsp::rackKeyDelay(false,30,47)!=-1||
        skellpreset::dsp::rackKeyDelay(true,47,30)!=-1||
        skellpreset::dsp::rackKeyDelay(true,47,47)!=0)return 14;
-    std::puts("PASS legacy, tapped, mixed and inline aux timing; causal key alignment; bounds");
+    for(int lane=0;lane<=6;++lane){const auto c=skellpreset::dsp::splitRackChoice(lane);if(skellpreset::dsp::rackChoice(c[0],c[1])!=lane)return 15;}
+    std::array<int,8> order{0,1,2,3,4,5,6,7},lanes{0,6,0,2,6,0,0,0};
+    if(!skellpreset::dsp::placeRack(order,lanes,6,6,2)||order!=std::array<int,8>{0,1,4,2,3,5,6,7})return 16;
+    if(!skellpreset::dsp::placeRack(order,lanes,6,6,-1)||order!=std::array<int,8>{0,2,3,5,1,4,6,7})return 17;
+    const auto saved=order;if(skellpreset::dsp::placeRack(order,lanes,6,6,3)||order!=saved)return 18;
+    skellpreset::dsp::RackKeyHistory history;history.prepare(4,3);
+    if(history.storageBytes()!=8*sizeof(float))return 19;
+    history.pushBlock(nullptr,nullptr,3);
+    const float l[]{-.5f,.1f,0.f},r[]{.2f,-.8f,.3f};
+    history.pushBlock(l,r,3);
+    if(history.at(3,0,0)!=.5f||history.at(3,1,0)!=.8f||history.at(3,2,0)!=.3f)return 20;
+    history.pushBlock(nullptr,nullptr,3);
+    if(history.at(3,0,3)!=.5f||history.at(3,1,3)!=.8f||history.at(3,2,0)!=0.f)return 21;
+    std::puts("PASS six rack choices, atomic group placement, mono key history and inline timing");
 }

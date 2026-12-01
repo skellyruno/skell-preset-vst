@@ -97,7 +97,7 @@ int main(){
         slot.params.fill(.5f);
     }
     first.activeSlotCount=14;
-    first.auxTapMain[1]=true;first.auxInlineReturn[1]=true;first.slots[2].duckRack=1;
+    first.auxTapMain[1]=true;first.auxInlineReturn[1]=true;first.slots[2].duckRack=6;first.slots[2].auxLane=5;first.auxEnabled[4]=true;first.auxReturn[4]=.6f;
     first.micPreOn=true;
     first.micPreInput=1;  // generic condenser input
     first.micPreTarget=3; // generic air output
@@ -123,7 +123,7 @@ int main(){
           &&second.micGateOn &&second.micGateThreshold==-31.f
           &&second.micGateRelease==250.f &&second.micGateHold==83.f
            &&second.micGateAttackMs==11.f &&second.micGateHysteresisDb==7.f &&second.micGateDepth==.6f
-          &&!second.auxTapMain[0]&&second.auxTapMain[1]&&!second.auxTapMain[2]&&second.auxInlineReturn[1]&&second.slots[2].duckRack==1
+          &&!second.auxTapMain[0]&&second.auxTapMain[1]&&!second.auxTapMain[2]&&second.auxInlineReturn[1]&&second.slots[2].duckRack==6&&second.slots[2].auxLane==5&&second.auxEnabled[4]&&second.auxReturn[4]==.6f
           &&second.stereoSeparation==-43
           &&second.slots[2].duckOn &&!second.slots[3].duckOn
           &&second.slots[2].rightFirst && !second.slots[3].rightFirst

@@ -84,9 +84,9 @@ juce::Result validate(const Document& d) {
         for(float v:slot.studioEqRelease)if(!finiteRange(v,5.f,2000.f))return juce::Result::fail("Invalid EQ Release");
         for(float v:slot.studioEqSlope)if(!finiteRange(v,0.f,2.f)||v!=std::round(v))return juce::Result::fail("Invalid EQ Slope");
         for(float v:slot.studioEqExtraShape)if(!finiteRange(v,0.f,2.f)||v!=std::round(v))return juce::Result::fail("Invalid EQ ExtraShape");
-        if(slot.auxLane<0||slot.auxLane>3)return juce::Result::fail("Invalid send rack assignment");
+        if(slot.auxLane<0||slot.auxLane>6)return juce::Result::fail("Invalid send rack assignment");
         if(slot.duckSource<0 || slot.duckSource>2)return juce::Result::fail("Invalid duck source");
-        if(slot.duckRack<0||slot.duckRack>3)return juce::Result::fail("Invalid rack key");
+        if(slot.duckRack<0||slot.duckRack>6)return juce::Result::fail("Invalid rack key");
         if(!finiteRange(slot.duckDepth,0.f,1.f) ||
            !finiteRange(slot.duckThreshold,-60.f,-12.f) ||
            !finiteRange(slot.duckRelease,50.f,1500.f) ||
@@ -124,7 +124,12 @@ juce::var toJson(const Document& d) {
     global->setProperty("micGateHysteresisDb",d.micGateHysteresisDb);
     global->setProperty("micGateDepth",d.micGateDepth);
     global->setProperty("stereoSeparation",d.stereoSeparation);
-    {juce::Array<juce::var> lanes;for(size_t i=0;i<d.auxSend.size();++i){auto* lane=new juce::DynamicObject;lane->setProperty("enabled",d.auxEnabled[i]);lane->setProperty("send",d.auxSend[i]);lane->setProperty("return",d.auxReturn[i]);if(d.auxTapMain[i])lane->setProperty("tapMain",true);if(d.auxInlineReturn[i])lane->setProperty("inlineReturn",true);lanes.add(juce::var(lane));}global->setProperty("auxRacks",juce::var(lanes));}
+    {juce::Array<juce::var> lanes;
+        bool expanded=false;for(size_t i=3;i<d.auxSend.size();++i)
+            expanded|=d.auxEnabled[i]||d.auxTapMain[i]||d.auxInlineReturn[i]||d.auxSend[i]!=1.f||d.auxReturn[i]!=.35f;
+        for(const auto& slot:d.slots)expanded|=slot.auxLane>3||slot.duckRack>3;
+        const size_t count=expanded?d.auxSend.size():3u;
+        for(size_t i=0;i<count;++i){auto* lane=new juce::DynamicObject;lane->setProperty("enabled",d.auxEnabled[i]);lane->setProperty("send",d.auxSend[i]);lane->setProperty("return",d.auxReturn[i]);if(d.auxTapMain[i])lane->setProperty("tapMain",true);if(d.auxInlineReturn[i])lane->setProperty("inlineReturn",true);lanes.add(juce::var(lane));}global->setProperty("auxRacks",juce::var(lanes));}
     global->setProperty("micTubeOn",d.micTubeOn);
     global->setProperty("micTubeGain",d.micTubeGain);global->setProperty("micTubeDrive",d.micTubeDrive);
     global->setProperty("micTubeAir",d.micTubeAir);global->setProperty("micTubeTrim",d.micTubeTrim);
@@ -269,8 +274,8 @@ juce::Result fromJson(const juce::var& root, Document& out) {
     // in pre-R6 archives, where candidate.stereoSeparation stays at neutral 0.
     if(hasJsonProperty(globals,"auxRacks")){
         const auto lanes=globals.getProperty("auxRacks",{});
-        if(!lanes.isArray()||lanes.getArray()->size()!=3)return juce::Result::fail("Invalid send rack array");
-        for(int i=0;i<3;++i){const auto lane=(*lanes.getArray())[i];const auto on=lane.getProperty("enabled",{});
+        if(!lanes.isArray()||(lanes.getArray()->size()!=3&&lanes.getArray()->size()!=6))return juce::Result::fail("Invalid send rack array");
+        for(int i=0;i<lanes.getArray()->size();++i){const auto lane=(*lanes.getArray())[i];const auto on=lane.getProperty("enabled",{});
             if(!on.isBool()||!decodeFloat(lane.getProperty("send",{}),0.f,1.f,candidate.auxSend[(size_t)i])||!decodeFloat(lane.getProperty("return",{}),0.f,1.f,candidate.auxReturn[(size_t)i]))return juce::Result::fail("Invalid send rack settings");
             candidate.auxEnabled[(size_t)i]=(bool)on;
             if(hasJsonProperty(lane,"tapMain")){const auto tap=lane.getProperty("tapMain",{});if(!tap.isBool())return juce::Result::fail("Invalid send rack tap");candidate.auxTapMain[(size_t)i]=(bool)tap;}
@@ -412,8 +417,8 @@ juce::Result fromJson(const juce::var& root, Document& out) {
             if(!v.isBool())return juce::Result::fail("Invalid dub sidechain flag");
             slot.dubDuckOn=(bool)v;
         }
-        if(hasJsonProperty(item,"auxLane")&&!decodeInteger(item.getProperty("auxLane",{}),0,3,slot.auxLane))return juce::Result::fail("Invalid send rack assignment");
-        if(hasJsonProperty(item,"duckRack")&&!decodeInteger(item.getProperty("duckRack",{}),0,3,slot.duckRack))return juce::Result::fail("Invalid rack key");
+        if(hasJsonProperty(item,"auxLane")&&!decodeInteger(item.getProperty("auxLane",{}),0,6,slot.auxLane))return juce::Result::fail("Invalid send rack assignment");
+        if(hasJsonProperty(item,"duckRack")&&!decodeInteger(item.getProperty("duckRack",{}),0,6,slot.duckRack))return juce::Result::fail("Invalid rack key");
         if(hasJsonProperty(item,"duckSource") && !decodeInteger(item.getProperty("duckSource",{}),0,2,slot.duckSource))
             return juce::Result::fail("Invalid duck source");
         if(hasJsonProperty(item,"duckEffect")) {

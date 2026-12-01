@@ -88,7 +88,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         for(auto& value:suiteReturnRms[(size_t)i])value.store(0);
         auto& r=rawSlots[(size_t)i];const auto prefix=slotPrefix(i);
         r.type=state.getRawParameterValue(prefix+"type");
-        r.auxLane=state.getRawParameterValue(prefix+"auxLane");
+        r.auxLane=state.getRawParameterValue(prefix+"auxLane");r.auxLaneExtra=state.getRawParameterValue(prefix+"auxLaneExtra");
         r.extension=state.getRawParameterValue(prefix+"fxExt");
         r.extension2=state.getRawParameterValue(prefix+"fxExt2");
         r.extension3=state.getRawParameterValue(prefix+"fxExt3");
@@ -115,7 +115,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         r.parallelReturn=state.getRawParameterValue(prefix+"parallelReturn");
         r.duckExternal=state.getRawParameterValue(prefix+"duckExternal");
         r.duckEffect=state.getRawParameterValue(prefix+"duckEffect");
-        r.duckRack=state.getRawParameterValue(prefix+"duckRack");
+        r.duckRack=state.getRawParameterValue(prefix+"duckRack");r.duckRackExtra=state.getRawParameterValue(prefix+"duckRackExtra");
         r.duckDepth=state.getRawParameterValue(prefix+"duckDepth");
         r.duckThreshold=state.getRawParameterValue(prefix+"duckThreshold");
         r.duckRelease=state.getRawParameterValue(prefix+"duckRelease");
@@ -471,7 +471,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"s"+juce::String(s)+"_auxLane",1},
             "Slot "+juce::String(s)+" send rack",juce::StringArray{"Main","Sidechain 1","Sidechain 2","Sidechain 3"},0,
             juce::AudioParameterChoiceAttributes().withAutomatable(false)));
-    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);
+    for(int i=1;i<=skellpreset::dsp::legacyAuxCount;++i){const auto pre="auxRack"+juce::String(i);
         bl(pre+"On","Send rack "+juce::String(i)+" enabled",false);
         fl(pre+"Send","Send rack "+juce::String(i)+" input",0.f,1.f,1.f);
         fl(pre+"Return","Send rack "+juce::String(i)+" return",0.f,1.f,.35f);
@@ -481,12 +481,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
             "Slot "+juce::String(s)+" native delay model",juce::StringArray{"Off","Delay 2","Delay 3","Delay Bank"},0,
             juce::AudioParameterChoiceAttributes().withAutomatable(false)));
     // Append non-automatable topology controls; preserve existing parameter indices.
-    for(int i=1;i<=auxRackCount;++i)
+    for(int i=1;i<=skellpreset::dsp::legacyAuxCount;++i)
         p.add(std::make_unique<juce::AudioParameterBool>(
             juce::ParameterID{"auxRack"+juce::String(i)+"TapMain",1},
             "Send rack "+juce::String(i)+" tap at first effect",false,
             juce::AudioParameterBoolAttributes().withAutomatable(false)));
-    for(int i=1;i<=auxRackCount;++i)
+    for(int i=1;i<=skellpreset::dsp::legacyAuxCount;++i)
         p.add(std::make_unique<juce::AudioParameterBool>(
             juce::ParameterID{"auxRack"+juce::String(i)+"InlineReturn",1},
             "Send rack "+juce::String(i)+" inline return",false,
@@ -496,6 +496,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
             juce::ParameterID{"s"+juce::String(s)+"_duckRack",1},
             "Slot "+juce::String(s)+" pre-return rack key",
             juce::StringArray{"Off","Sidechain 1","Sidechain 2","Sidechain 3"},0,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+    // Extra racks and choice extensions are strictly appended after R19.
+    for(int i=skellpreset::dsp::legacyAuxCount+1;i<=auxRackCount;++i){
+        const auto pre="auxRack"+juce::String(i);
+        bl(pre+"On","Send rack "+juce::String(i)+" enabled",false);
+        fl(pre+"Send","Send rack "+juce::String(i)+" input",0.f,1.f,1.f);
+        fl(pre+"Return","Send rack "+juce::String(i)+" return",0.f,1.f,.35f);
+        for(const auto* suffix:{"TapMain","InlineReturn"})
+            p.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pre+suffix,1},
+                "Send rack "+juce::String(i)+" "+suffix,false,
+                juce::AudioParameterBoolAttributes().withAutomatable(false)));
+    }
+    for(int s=1;s<=slotCount;++s)for(const auto* suffix:{"auxLaneExtra","duckRackExtra"})
+        p.add(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{"s"+juce::String(s)+"_"+suffix,1},
+            "Slot "+juce::String(s)+" "+suffix,juce::StringArray{"Off","Sidechain 4","Sidechain 5","Sidechain 6"},0,
             juce::AudioParameterChoiceAttributes().withAutomatable(false)));
     return p;
 }
@@ -754,7 +770,33 @@ int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
 }
 int SkellPresetAudioProcessor::auxLane(int slot) const noexcept {
     if(slot<0||slot>=slotCount)return 0;
-    return juce::jlimit(0,auxRackCount,juce::roundToInt(rawSlots[(size_t)slot].auxLane->load()));
+    const auto& raw=rawSlots[(size_t)slot];
+    return skellpreset::dsp::rackChoice(juce::roundToInt(raw.auxLane->load()),juce::roundToInt(raw.auxLaneExtra->load()));
+}
+int SkellPresetAudioProcessor::auxKeyRack(int slot) const noexcept {
+    if(slot<0||slot>=slotCount)return 0;
+    const auto& raw=rawSlots[(size_t)slot];
+    return skellpreset::dsp::rackChoice(juce::roundToInt(raw.duckRack->load()),juce::roundToInt(raw.duckRackExtra->load()));
+}
+void SkellPresetAudioProcessor::setAuxKeyRack(int slot,int lane){
+    if(slot<0||slot>=slotCount||lane<0||lane>auxRackCount)return;
+    const auto choice=skellpreset::dsp::splitRackChoice(lane);
+    const auto pre=slotPrefix(slot);
+    setReal(pre+"duckRack",(float)choice[0]);setReal(pre+"duckRackExtra",(float)choice[1]);
+}
+bool SkellPresetAudioProcessor::placeAuxRack(int lane,int beforePhysicalSlot){
+    const int count=activeSlotCount();
+    if(lane<1||lane>auxRackCount)return false;
+    std::array<int,slotCount> seq{},lanes{};
+    const auto packed=packedOrder.load(std::memory_order_acquire);
+    for(int i=0;i<slotCount;++i){seq[(size_t)i]=(int)((packed>>(4*i))&0x0fU);lanes[(size_t)i]=auxLane(i);}
+    if(!skellpreset::dsp::placeRack(seq,lanes,count,lane,beforePhysicalSlot))return false;
+    std::uint64_t next=0;
+    for(int i=0;i<slotCount;++i)next|=(std::uint64_t)seq[(size_t)i]<<(4*i);
+    const auto pre="auxRack"+juce::String(lane);
+    setReal(pre+"TapMain",1.f);setReal(pre+"InlineReturn",1.f);
+    packedOrder.store(next,std::memory_order_release);
+    updateHostLatency();return true;
 }
 bool SkellPresetAudioProcessor::auxRackTapMain(int lane) const noexcept {
     return lane>0&&lane<=auxRackCount&&rawAuxTapMain[(size_t)(lane-1)]->load()>.5f;
@@ -781,7 +823,8 @@ void SkellPresetAudioProcessor::setAuxRackEnabled(int lane,bool enabled){
 }
 bool SkellPresetAudioProcessor::assignAuxLane(int slot,int lane){
     if(slot<0||slot>=slotCount||lane<0||lane>auxRackCount||(lane>0&&!auxRackEnabled(lane)))return false;
-    setReal(slotPrefix(slot)+"auxLane",(float)lane);
+    const auto choice=skellpreset::dsp::splitRackChoice(lane);
+    setReal(slotPrefix(slot)+"auxLane",(float)choice[0]);setReal(slotPrefix(slot)+"auxLaneExtra",(float)choice[1]);
     updateHostLatency();return true;
 }
 void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
@@ -791,7 +834,7 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(chosen!=slotType(slot)) {
         setReal(id+"rightFirst",0.f);
         setReal(id+"dubDuckOn",0.f);
-        setReal(id+"duckSource",0.f);setReal(id+"parallelReturn",0.f);setReal(id+"duckExternal",0.f);setReal(id+"duckEffect",0.f);setReal(id+"duckRack",0.f);
+        setReal(id+"duckSource",0.f);setReal(id+"parallelReturn",0.f);setReal(id+"duckExternal",0.f);setReal(id+"duckEffect",0.f);setAuxKeyRack(slot,0);
     }
     const bool newMic=chosen==MicModelFX && slotType(slot)!=MicModelFX;
     const bool newDizer=chosen==SkelldizerFX && slotType(slot)!=SkelldizerFX;
@@ -1223,7 +1266,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         c.rightFirst=raw.rightFirst->load()>.5f;
         c.duckSource=juce::jlimit(0,2,(int)raw.duckSource->load());
         c.duckExternal=raw.duckExternal->load()>.5f;
-        c.duckRack=juce::jlimit(0,auxRackCount,juce::roundToInt(raw.duckRack->load()));
+        c.duckRack=auxKeyRack(s);
         c.parallelReturn=c.lane==0 && supportsParallelReturn(c.type) && raw.parallelReturn->load()>.5f;
         hasParallelReturn=hasParallelReturn||c.parallelReturn;
         c.duckDepth=raw.duckDepth->load();
@@ -1559,7 +1602,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             if(selected<1||selected>auxRackCount)return {};
             const auto k=(size_t)(selected-1);
             const int delay=skellpreset::dsp::rackKeyDelay(completed[k],latencyByLane[k+1],targetDelay);
-            return delay>=0?auxKeyHistory[k].at(frames,n,delay):std::array<float,2>{};
+            const float key=delay>=0?auxKeyHistory[k].at(frames,n,delay):0.f;
+            return {key,key};
         };
         // Hosted effects receive proper blocks rather than one-sample callbacks.
         for(int pos=0;pos<chainCount;++pos) {
@@ -2193,7 +2237,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
         setReal(slotPrefix(s)+"duckOn",0.f);
         setReal(slotPrefix(s)+"rightFirst",0.f);
         setReal(slotPrefix(s)+"dubDuckOn",0.f);
-        setReal(slotPrefix(s)+"duckSource",0.f);setReal(slotPrefix(s)+"parallelReturn",0.f);setReal(slotPrefix(s)+"duckExternal",0.f);setReal(slotPrefix(s)+"duckEffect",0.f);setReal(slotPrefix(s)+"duckRack",0.f);
+        setReal(slotPrefix(s)+"duckSource",0.f);setReal(slotPrefix(s)+"parallelReturn",0.f);setReal(slotPrefix(s)+"duckExternal",0.f);setReal(slotPrefix(s)+"duckEffect",0.f);setAuxKeyRack(s,0);
         setReal(slotPrefix(s)+"duckDepth",.65f);
         setReal(slotPrefix(s)+"duckThreshold",-32.f);
         setReal(slotPrefix(s)+"duckRelease",320.f);
@@ -2431,7 +2475,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
         loadNativeStages(skellpreset::alchemist_low_end_contour_trial::stages);
     else if(index==skellpreset::alchemist_serial_dynamics_blend_trial::factoryIndex)
         loadNativeStages(skellpreset::alchemist_serial_dynamics_blend_trial::stages);
-    for(int s=0;s<slotCount;++s)setReal(slotPrefix(s)+"auxLane",0.f);
+    for(int s=0;s<slotCount;++s){setReal(slotPrefix(s)+"auxLane",0.f);setReal(slotPrefix(s)+"auxLaneExtra",0.f);}
     for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);setReal(pre+"On",0.f);setReal(pre+"Send",1.f);setReal(pre+"Return",.35f);setReal(pre+"TapMain",0.f);setReal(pre+"InlineReturn",0.f);}
     setReal("mode",1);setReal("mix",1);setReal("input",0);setReal("output",0);
     setReal("delta",0.f); // explicit preset selection restores normal monitoring
@@ -2512,7 +2556,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
         dst.auxLane=auxLane(dst.slotId);
         dst.duckExternal=value(prefix+"duckExternal")>.5f;
         dst.duckEffect=value(prefix+"duckEffect")>.5f;
-        dst.duckRack=juce::jlimit(0,auxRackCount,juce::roundToInt(value(prefix+"duckRack")));
+        dst.duckRack=auxKeyRack(dst.slotId);
         dst.duckDepth=value(prefix+"duckDepth");
         dst.duckThreshold=value(prefix+"duckThreshold");
         dst.duckRelease=value(prefix+"duckRelease");
@@ -2610,8 +2654,8 @@ juce::Result SkellPresetAudioProcessor::importFlEffect(int physicalSlot,const sk
     if(s.effect==skellpreset::flimport::Effect::chorus&&slotType(physicalSlot)!=NativeChorusFX){
         // Converting a four-control legacy Chorus must not change its power,
         // rack position, wet value or sidechain/parallel routing.
-        constexpr const char* names[]{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack"};
-        std::array<float,7> values{};for(std::size_t i=0;i<values.size();++i)values[i]=state.getRawParameterValue(prefix+names[i])->load();
+        constexpr const char* names[]{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack","duckRackExtra"};
+        std::array<float,8> values{};for(std::size_t i=0;i<values.size();++i)values[i]=state.getRawParameterValue(prefix+names[i])->load();
         setSlotType(physicalSlot,NativeChorusFX);
         for(std::size_t i=0;i<values.size();++i)setReal(prefix+names[i],values[i]);
     }
@@ -2704,10 +2748,11 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
         setReal(prefix+"dubDuckOn",slot.dubDuckOn?1.f:0.f);
         setReal(prefix+"duckSource",(float)slot.duckSource);
         setReal(prefix+"parallelReturn",slot.parallelReturn?1.f:0.f);
-        setReal(prefix+"auxLane",(float)slot.auxLane);
+        const auto laneChoice=skellpreset::dsp::splitRackChoice(slot.auxLane);
+        setReal(prefix+"auxLane",(float)laneChoice[0]);setReal(prefix+"auxLaneExtra",(float)laneChoice[1]);
         setReal(prefix+"duckExternal",slot.duckExternal?1.f:0.f);
         setReal(prefix+"duckEffect",slot.duckEffect?1.f:0.f);
-        setReal(prefix+"duckRack",(float)slot.duckRack);
+        setAuxKeyRack(slot.slotId,slot.duckRack);
         setReal(prefix+"duckDepth",slot.duckDepth);
         setReal(prefix+"duckThreshold",slot.duckThreshold);
         setReal(prefix+"duckRelease",slot.duckRelease);
@@ -2788,6 +2833,8 @@ void SkellPresetAudioProcessor::reorderSlot(int from,int to) {
     std::uint64_t next=0;
     for(int i=0;i<slotCount;i++)next|=(std::uint64_t)seq[(size_t)i] << (4*i);
     packedOrder.store(next,std::memory_order_release);
+    // Reordering changes positioned tap / inline join latency.
+    updateHostLatency();
 }
 bool SkellPresetAudioProcessor::removeRackSlot(int visualPosition) {
     // Deleting an extra row must NOT shift the APVTS physical IDs or destroy
@@ -2800,7 +2847,7 @@ bool SkellPresetAudioProcessor::removeRackSlot(int visualPosition) {
     reorderSlot(visualPosition,count-1);
     setSlotOn(physical,false);
     setSlotType(physical,Empty);
-    setReal(slotPrefix(physical)+"auxLane",0.f);
+    setReal(slotPrefix(physical)+"auxLane",0.f);setReal(slotPrefix(physical)+"auxLaneExtra",0.f);
     activeSlots.store(count-1,std::memory_order_release);
     state.state.setProperty("rackSlots",count-1,nullptr);
     updateHostLatency();
@@ -2943,7 +2990,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
         for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_nativeDelayType",0.f);
         ensureDefault("micGateOn",0.f);
         for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);ensureDefault(pre+"On",0.f);ensureDefault(pre+"Send",1.f);ensureDefault(pre+"Return",.35f);ensureDefault(pre+"TapMain",0.f);ensureDefault(pre+"InlineReturn",0.f);}
-        for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_auxLane",0.f);
+        for(int s=1;s<=slotCount;++s){ensureDefault("s"+juce::String(s)+"_auxLane",0.f);ensureDefault("s"+juce::String(s)+"_auxLaneExtra",0.f);}
         struct GateLegacyDefault {const char* id;float initial;};
         constexpr GateLegacyDefault defaults[]{
             {"micGateAttackMs",4.f},{"micGateHysteresisDb",3.f},{"micGateDepth",1.f},
@@ -2962,7 +3009,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             for(std::size_t k=0;k<C::defaults.size();++k)ensureDefault(prefix+"chorusRaw"+juce::String(static_cast<int>(k+1)),float(C::defaults[k])/float(C::maxima[k]));
         }
         for(int slot=1;slot<=slotCount;++slot)
-            for(const auto* suffix:{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack"})
+            for(const auto* suffix:{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack","duckRackExtra"})
                 ensureDefault("s"+juce::String(slot)+"_"+suffix,0.f);
         const char* eqFields[]{"Dynamic","Threshold","Attack","Release","Slope","ExtraShape"};
         const float eqLegacyDefaults[]{0.f,-24.f,12.f,110.f,0.f,0.f};
@@ -3018,10 +3065,10 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
     }
     for(int slot=0;slot<slotCount;++slot) {
         const auto prefix=slotPrefix(slot);
-        for(const auto* suffix:{"type","on","wet","lane","auxLane","fxExt","fxExt2",
+        for(const auto* suffix:{"type","on","wet","lane","auxLane","auxLaneExtra","fxExt","fxExt2",
                                 "fxExt3","fxExt4","fxExt5","fxExt6","fxExt7",
                                 "fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","fxExt13","fxExt14","fxExt15","fxExt16","nativeDelayType","eqLowCut","eqHighCut",
-                                "rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack"})add(prefix+suffix);
+                                "rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack","duckRackExtra"})add(prefix+suffix);
         for(int parameter=1;parameter<=16;++parameter)
             add(prefix+"p"+juce::String(parameter));
         for(int parameter=1;parameter<=12;++parameter)add(prefix+"chorusRaw"+juce::String(parameter));

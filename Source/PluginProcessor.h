@@ -7,6 +7,7 @@
 #include "chain/LimiterDSP.h"
 #include <SkellCore/AdlibFX.h>
 #include "chain/BasicDSP.h"
+#include "chain/AuxLaneTiming.h"
 #include "chain/LiveAudioScope.h"
 #include "chain/LiveSpectrum.h"
 #include "chain/SlotVisualCapture.h"
@@ -63,8 +64,11 @@ public:
         return type==Delay || type==VoxRackRoom || type==AdlibDoubler;
     }
     bool nativeDelayReady(int slot) const noexcept {return nativeDelays.ready(slot);}
-    static constexpr int auxRackCount=3;
+    static constexpr int auxRackCount=skellpreset::dsp::expandedAuxCount;
     int auxLane(int slot) const noexcept;
+    int auxKeyRack(int slot) const noexcept;
+    void setAuxKeyRack(int slot,int lane);
+    bool placeAuxRack(int lane,int beforePhysicalSlot);
     bool auxRackEnabled(int lane) const noexcept;
     bool auxRackTapMain(int lane) const noexcept;
     bool auxRackInlineReturn(int lane) const noexcept;
@@ -311,7 +315,7 @@ private:
     std::array<skellpreset::dsp::StereoSampleDelay,auxRackCount+1> lanePdc;
     std::array<bool,auxRackCount+1> laneHistoryUsed{};
     std::array<skellpreset::dsp::StereoSampleDelay,auxRackCount> inlineMainPdc;
-    std::array<skellpreset::dsp::DetectorHistory,auxRackCount> auxKeyHistory;
+    std::array<skellpreset::dsp::RackKeyHistory,auxRackCount> auxKeyHistory;
     std::array<bool,auxRackCount> inlineHistoryUsed{};
     std::array<juce::SmoothedValue<float>,auxRackCount> auxSendSmooth,auxReturnSmooth;
     std::array<std::atomic<float>*,auxRackCount> rawAuxEnabled{},rawAuxSend{},rawAuxReturn{},rawAuxTapMain{},rawAuxInlineReturn{};
@@ -355,11 +359,11 @@ private:
         std::atomic<float>* extension15=nullptr;
         std::atomic<float>* extension16=nullptr;
         std::atomic<float>* on=nullptr;
-        std::atomic<float>* auxLane=nullptr;
+        std::atomic<float>* auxLane=nullptr,*auxLaneExtra=nullptr;
         std::atomic<float>* wet=nullptr;
         std::atomic<float>* eqLowCut=nullptr,*eqHighCut=nullptr;
         std::atomic<float>* duckOn=nullptr,*duckDepth=nullptr;
-        std::atomic<float>* rightFirst=nullptr,*dubDuckOn=nullptr,*duckSource=nullptr,*parallelReturn=nullptr,*duckExternal=nullptr,*duckEffect=nullptr,*duckRack=nullptr;
+        std::atomic<float>* rightFirst=nullptr,*dubDuckOn=nullptr,*duckSource=nullptr,*parallelReturn=nullptr,*duckExternal=nullptr,*duckEffect=nullptr,*duckRack=nullptr,*duckRackExtra=nullptr;
         std::atomic<float>* duckThreshold=nullptr,*duckRelease=nullptr,
                           *duckAttack=nullptr;
         std::atomic<float>* limitAttack=nullptr,*limitRelease=nullptr;
