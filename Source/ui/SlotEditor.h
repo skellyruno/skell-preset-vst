@@ -223,8 +223,9 @@ private:
     std::array<int,10> nativeDelayIndices{};
     juce::String nativeDelayUiState;
     int nativeDelayUiSlot=-1,nativeDelayUiType=-1;
-    bool nativeDelayUiReady=false;
+    bool nativeDelayUiReady=false,nativeDelayUpdating=false;
     void refreshNativeDelayControls(int type);
+    void layoutNativeDelayControls(int type);
     std::unique_ptr<juce::FileChooser> flChooser;
     bool flImportBusy=false;
     void chooseFlImport();

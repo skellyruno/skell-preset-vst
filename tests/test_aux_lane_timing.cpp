@@ -47,5 +47,25 @@ int main() {
     if(history.at(3,0,0)!=.5f||history.at(3,1,0)!=.8f||history.at(3,2,0)!=.3f)return 20;
     history.pushBlock(nullptr,nullptr,3);
     if(history.at(3,0,3)!=.5f||history.at(3,1,3)!=.8f||history.at(3,2,0)!=0.f)return 21;
-    std::puts("PASS six rack choices, atomic group placement, mono key history and inline timing");
+    for(int rate:{44100,48000,96000,192000}){
+        using S=skellpreset::dsp::RoutingSnapshot<16>;
+        skellpreset::dsp::RoutingTransition<16> ramp;ramp.prepare(rate);
+        S serial,routed;serial.stages[0]=1;routed=serial;routed.routed=true;routed.stages[0]|=32;
+        ramp.begin(serial);if(ramp.active())return 22;ramp.remember(.2f,-.2f);
+        ramp.begin(routed);if(!ramp.active())return 23;
+        auto old=std::array<float,2>{.2f,-.2f};
+        for(int n=0;n<rate/100;++n){
+            const auto out=ramp.process(-.2f,.2f);
+            if(n==0&&out!=old)return 24;
+            if(std::abs(out[0]-old[0])>.004f||std::abs(out[0]+out[1])>1.e-6f)return 25;
+            ramp.remember(out[0],out[1]);old=out;
+        }
+        if(ramp.active()||old!=std::array<float,2>{-.2f,.2f})return 26;
+        ramp.begin(routed);if(ramp.active())return 27;
+        ramp.begin(serial);auto first=ramp.process(.3f,-.3f);if(first!=old)return 28;
+        ramp.remember(first[0],first[1]);ramp.begin(routed);if(ramp.process(.1f,-.1f)!=first)return 29;
+        routed.latency=128;ramp.begin(routed);
+        if(ramp.active()||ramp.process(.1f,-.1f)!=std::array<float,2>{.1f,-.1f})return 30;
+    }
+    std::puts("PASS six rack choices, atomic placement, mono key history, inline timing and same-latency routing residual ramp");
 }

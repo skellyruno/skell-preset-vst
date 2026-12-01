@@ -319,6 +319,7 @@ private:
     std::array<skellpreset::dsp::StereoSampleDelay,auxRackCount> inlineMainPdc;
     std::array<skellpreset::dsp::RackKeyHistory,auxRackCount> auxKeyHistory;
     std::array<bool,auxRackCount> inlineHistoryUsed{};
+    skellpreset::dsp::RoutingTransition<slotCount> routingTransition;
     std::array<juce::SmoothedValue<float>,auxRackCount> auxSendSmooth,auxReturnSmooth;
     std::array<std::atomic<float>*,auxRackCount> rawAuxEnabled{},rawAuxSend{},rawAuxReturn{},rawAuxTapMain{},rawAuxInlineReturn{};
     int hostChunkCapacity=512;

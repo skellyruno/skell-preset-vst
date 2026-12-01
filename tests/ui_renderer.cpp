@@ -944,6 +944,28 @@ int main(int argc, char** argv) {
             processor.clearRackToEmpty();processor.setStateInformation(expandedState.getData(),(int)expandedState.getSize());
             check(processor.auxLane(1)==6&&processor.auxLane(3)==6&&processor.auxKeyRack(2)==6&&processor.slotIdAt(0)==1,"expanded host state");
             processor.releaseResources();
+            // Constant stereo input isolates topology-induced discontinuities
+            // without claiming that arbitrary host PDC changes are crossfaded.
+            for(double rate:{44100.,48000.,96000.,192000.}){
+                processor.clearRackToEmpty();processor.setSlotType(0,P::EQ);processor.setSlotOn(0,false);
+                processor.setAuxRackEnabled(1,true);set("auxRack1Return",.35f);
+                processor.prepareToPlay(rate,128);juce::MidiBuffer routeMidi;
+                const auto dc=[&](juce::AudioBuffer<float>& b){
+                    for(int n=0;n<b.getNumSamples();++n){b.setSample(0,n,.2f);b.setSample(1,n,-.2f);}
+                    processor.processBlock(b,routeMidi);
+                };
+                juce::AudioBuffer<float> block(2,127);dc(block);const float before=block.getSample(0,126);
+                check(processor.getLatencySamples()==0&&processor.assignAuxLane(0,1),"zero-latency live routing change");
+                dc(block);check(std::abs(block.getSample(0,0)-before)<1.e-6f,"same-latency route first-sample continuity");
+                float previous=before,largest=0.f;
+                for(int b=0;b<32;++b){
+                    for(int n=0;n<127;++n){const float x=block.getSample(0,n);largest=std::max(largest,std::abs(x-previous));previous=x;check(std::abs(x+block.getSample(1,n))<1.e-6f,"routing ramp stereo symmetry");}
+                    dc(block);
+                }
+                check(largest<.004f&&std::abs(previous-.27f)<1.e-5f,"routing transition settles without gain error");
+                std::fprintf(stderr,"Routing ramp %.0f Hz: largest DC step %.8f, settled %.7f\n",rate,largest,previous);
+                processor.releaseResources();
+            }
             // A completed muted source must still key a later native target.
             processor.clearRackToEmpty();processor.setSlotType(0,P::EQ);processor.setSlotOn(0,false);processor.setAuxRackEnabled(1,true);processor.assignAuxLane(0,1);processor.setAuxRackEnabled(1,false);
             processor.setSlotType(1,P::EQ);processor.setSlotOn(1,true);set("s2_duckEffect",1.f);set("s2_duckRack",1.f);set("s2_duckDepth",.9f);set("s2_duckThreshold",-40.f);
@@ -1054,7 +1076,41 @@ int main(int argc, char** argv) {
                 processor.clearRackToEmpty();check(processor.importPreset(file).wasOk()&&processor.nativeDelayReady(0)&&processor.makePresetDocument(doc).wasOk()&&doc.slots[0].nativeDelayState==D::encode(cfg.bytes),"delay package recall");file.deleteFile();
                 auto bad=v;bad.nativeState.pop_back();check(processor.importFlEffect(0,bad).failed()&&processor.nativeDelayReady(0),"invalid delay state leaves original intact");
                 check(!D::decode(type,"2147483647.A")&&!D::decode(type,D::encode(cfg.bytes)+"A"),"reject oversized and noncanonical delay state");
-                if(type==52){editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("delay-bank-import");}
+                editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
+                shot(type==50?"delay-2-import":type==51?"delay-3-import":"delay-bank-import");
+                const auto findControl=[](auto&& self,juce::Component& root)->juce::Slider*{
+                    if(root.getComponentID()=="native-delay-control-0"&&root.isShowing())return dynamic_cast<juce::Slider*>(&root);
+                    for(int child=0;child<root.getNumChildComponents();++child)
+                        if(auto* found=self(self,*root.getChildComponent(child)))return found;
+                    return nullptr;
+                };
+                // Headless captures need not have a desktop peer; search the
+                // visible component tree rather than requiring isShowing().
+                const auto findVisible=[](auto&& self,juce::Component& root)->juce::Slider*{
+                    if(!root.isVisible())return nullptr;
+                    if(root.getComponentID()=="native-delay-control-0")return dynamic_cast<juce::Slider*>(&root);
+                    for(int child=0;child<root.getNumChildComponents();++child)
+                        if(auto* found=self(self,*root.getChildComponent(child)))return found;
+                    return nullptr;
+                };
+                (void)findControl;
+                auto* slider=findVisible(findVisible,editor);
+                check(slider!=nullptr,"native delay control visible");
+                auto edited=cfg.bytes;
+                const int lo=skellay::liveControlMin(model,0),hi=skellay::liveControlMax(model,0);
+                const int value=skellay::liveControls(cfg).values[0]==lo?hi:lo;
+                if(slider){
+                    check(D::editRawControl(type,edited,0,value),"expected native word edit");
+                    slider->setValue(value,juce::sendNotificationSync);
+                    check(processor.nativeDelayStateForUI(0)==D::encode(edited),"actual native slider edits raw state");
+                    check(!processor.editNativeDelayControl(0,0,hi+1)&&processor.nativeDelayStateForUI(0)==D::encode(edited),"invalid edit preserves state");
+                    processor.getStateInformation(saved);processor.clearRackToEmpty();processor.setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
+                    processor.prepareToPlay(48000.,256);
+                    check(processor.nativeDelayReady(0)&&processor.nativeDelayStateForUI(0)==D::encode(edited),"edited native delay host recall");
+                    const auto editedFile=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("skell-delay-edited",".skellpreset");
+                    check(processor.exportPreset(editedFile).wasOk(),"edited delay package export");
+                    processor.clearRackToEmpty();check(processor.importPreset(editedFile).wasOk()&&processor.nativeDelayReady(0)&&processor.nativeDelayStateForUI(0)==D::encode(edited),"edited delay package recall");editedFile.deleteFile();
+                }
             }
             if(flFixtures.isNotEmpty()){
                 int imported=0,rejected=0;

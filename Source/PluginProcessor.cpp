@@ -668,7 +668,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     const int pdcCapacity=slotCount*(lookahead+skellpreset::dsp::SpectralPitchFormant::latencySamples)+skellpreset::host::HostedVST3::maxTotalLatency;
     dryPdc.prepare(pdcCapacity);
     parallelPdc.prepare(pdcCapacity);parallelHistoryUsed=false;
-    laneHistoryUsed.fill(false);inlineHistoryUsed.fill(false);
+    laneHistoryUsed.fill(false);inlineHistoryUsed.fill(false);routingTransition.prepare(rate);
     for(auto& delayLine:inlineMainPdc)delayLine.prepare(pdcCapacity);
     for(auto& history:auxKeyHistory)history.prepare(pdcCapacity,hostChunkCapacity);
     for(auto& delayLine:lanePdc)delayLine.prepare(pdcCapacity);
@@ -1495,6 +1495,21 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     const int blockLatency=juce::jlimit(0,slotCount*(lookahead+skellpreset::dsp::SpectralPitchFormant::latencySamples)+
         skellpreset::host::HostedVST3::maxTotalLatency,*std::max_element(latencyByLane.begin(),latencyByLane.end()));
     const bool haveAux=std::any_of(hasLane.begin(),hasLane.end(),[](bool b){return b;});
+    skellpreset::dsp::RoutingSnapshot<slotCount> graph;
+    graph.latency=blockLatency;graph.routed=haveAux||hasParallelReturn;
+    int graphStage=0;
+    for(int position=0;position<chainCount;++position){
+        const int id=sequence[(size_t)position];if(id<0||id>=slotCount)continue;
+        const auto& c=controlCache[(size_t)id];if(c.type==Empty)continue;
+        graph.stages[(size_t)graphStage++]=static_cast<unsigned>(id+1)|
+            (static_cast<unsigned>(c.lane)<<5)|(static_cast<unsigned>(c.parallelReturn)<<8)|
+            (static_cast<unsigned>(c.type)<<9);
+    }
+    for(size_t k=0;k<(size_t)auxRackCount;++k)if(hasLane[k]){
+        if(tapMain[k])graph.taps|=1u<<k;
+        if(inlineReturn[k])graph.joins|=1u<<k;
+    }
+    routingTransition.begin(graph);
     laneHistoryUsed[0]=laneHistoryUsed[0]||haveAux;
     for(int i=0;i<auxRackCount;++i)laneHistoryUsed[(size_t)i+1]=laneHistoryUsed[(size_t)i+1]||hasLane[(size_t)i];
     std::array<float,slotCount> meter{},grMeter{},minimumGain,duckMinimum;
@@ -2139,6 +2154,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         if(parallelHistoryUsed)mixRack(std::true_type{});else mixRack(std::false_type{});
         stereoSeparation.process(rackWork.getWritePointer(0),
                                  rackWork.getWritePointer(1),frames);
+        const bool routeRamp=routingTransition.active();
         for(int n=0;n<frames;++n) {
             const float dryL=dryWork.getSample(0,n);
             const float dryR=dryWork.getSample(1,n);
@@ -2156,9 +2172,15 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 dryR+(finalR-dryR)*blend;
             inL[n]=std::isfinite(outputL)?outputL:0.f;
             if(inR)inR[n]=std::isfinite(outputR)?outputR:0.f;
+            if(routeRamp){
+                const auto smooth=routingTransition.process(inL[n],inR?inR[n]:inL[n]);
+                inL[n]=std::isfinite(smooth[0])?smooth[0]:0.f;
+                if(inR)inR[n]=std::isfinite(smooth[1])?smooth[1]:0.f;
+            }
             outPeak=std::max(outPeak,std::max(std::abs(inL[n]),
                 inR?std::abs(inR[n]):0.f));
         }
+        routingTransition.remember(inL[frames-1],inR?inR[frames-1]:inL[frames-1]);
         // Read only the processed output chunk here; the pointers above
         // are scoped to this host block and remain valid during capture.
         if(liveSpectrumActive)liveSpectrumOutput.pushBlock(inL,inR,frames);

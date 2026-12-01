@@ -157,7 +157,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
         control.onDragStart=[this]{if(onBeforeNativeEdit)onBeforeNativeEdit();};
         control.onDragEnd=[this]{if(onAfterNativeEdit)onAfterNativeEdit();};
         control.onValueChange=[this,k]{
-            if(nativeDelayIndices[k]<0||nativeDelayUiSlot!=slot||nativeDelayUiType!=processor.slotType(slot))return;
+            if(nativeDelayUpdating||nativeDelayIndices[k]<0||nativeDelayUiSlot!=slot||nativeDelayUiType!=processor.slotType(slot))return;
             const bool gesture=nativeDelayControls[k].isMouseButtonDown();
             if(!gesture&&onBeforeNativeEdit)onBeforeNativeEdit();
             if(!processor.editNativeDelayControl(slot,nativeDelayIndices[k],juce::roundToInt(nativeDelayControls[k].getValue())))nativeDelayUiState.clear();
@@ -1111,6 +1111,15 @@ void SlotEditor::chooseVST3File() {
 }
 void SlotEditor::applyTheme() {
     Theme::selectFor(processor.state);
+    for(std::size_t i=0;i<nativeDelayControls.size();++i){
+        auto& c=nativeDelayControls[i];auto& label=nativeDelayLabels[i];
+        c.setColour(juce::Slider::trackColourId,Theme::green.withAlpha(.45f));
+        c.setColour(juce::Slider::thumbColourId,Theme::green);
+        c.setColour(juce::Slider::textBoxTextColourId,Theme::white);
+        c.setColour(juce::Slider::textBoxBackgroundColourId,Theme::panel);
+        c.setColour(juce::Slider::textBoxOutlineColourId,Theme::stroke);
+        label.setColour(juce::Label::textColourId,Theme::muted);
+    }
     moduleBox.setColour(juce::ComboBox::backgroundColourId,Theme::panelAlt);
     moduleBox.setColour(juce::ComboBox::textColourId,Theme::white);
     moduleBox.setColour(juce::ComboBox::outlineColourId,Theme::stroke);
@@ -1699,8 +1708,9 @@ void SlotEditor::chooseFlImport(){
 }
 void SlotEditor::refreshNativeDelayControls(int type){
     namespace D=skellpreset::nativeDelay;
+    juce::ScopedValueSetter<bool> updating(nativeDelayUpdating,true);
     if(!D::isType(type)){
-        if(nativeDelayUiType!=-1){for(auto& c:nativeDelayControls)c.setVisible(false);for(auto& l:nativeDelayLabels)l.setVisible(false);nativeDelayUiType=-1;nativeDelayUiState.clear();}
+        if(nativeDelayUiType!=-1){for(auto& c:nativeDelayControls)c.setVisible(false);for(auto& l:nativeDelayLabels)l.setVisible(false);nativeDelayUiType=-1;nativeDelayUiSlot=-1;nativeDelayIndices.fill(-1);nativeDelayUiState.clear();}
         return;
     }
     const auto encoded=processor.nativeDelayStateForUI(slot);
@@ -1719,6 +1729,8 @@ void SlotEditor::refreshNativeDelayControls(int type){
             if(!D::editableControl(type,i))continue;
             nativeDelayIndices[k]=i;
             auto& c=nativeDelayControls[k];auto& label=nativeDelayLabels[k];
+            c.setComponentID("native-delay-control-"+juce::String(i));
+            c.setName(type==50?classic[i]:type==51?modern[i]:bank[i]);
             c.setRange(skellay::liveControlMin(m,i),skellay::liveControlMax(m,i),1.);
             c.setValue(values.values[static_cast<std::size_t>(i)],juce::dontSendNotification);
             label.setText(type==50?classic[i]:type==51?modern[i]:bank[i],juce::dontSendNotification);
@@ -1732,10 +1744,11 @@ void SlotEditor::refreshNativeDelayControls(int type){
         c.setColour(juce::Slider::thumbColourId,Theme::green);
         c.setColour(juce::Slider::textBoxTextColourId,Theme::white);
         c.setColour(juce::Slider::textBoxBackgroundColourId,Theme::panel);
+        c.setColour(juce::Slider::textBoxOutlineColourId,Theme::stroke);
         label.setColour(juce::Label::textColourId,Theme::muted);
         c.setVisible(i<k);label.setVisible(i<k);
     }
-    repaint();
+    layoutNativeDelayControls(type);repaint();
 }
 void SlotEditor::refreshIfChanged() {
     const auto prefix="s"+juce::String(slot+1)+"_";
@@ -2061,11 +2074,17 @@ void SlotEditor::resized() {
     // family treatments are painted behind these real APVTS controls.
     slotPower.setBounds(843,22,40,40);
     flImport.setBounds(792,27,46,31);
-    for(std::size_t k=0;k<nativeDelayControls.size();++k){
-        const int x=58+static_cast<int>(k%2)*402,y=178+static_cast<int>(k/2)*54;
-        nativeDelayLabels[k].setBounds(x,y,372,19);nativeDelayControls[k].setBounds(x,y+20,372,28);
-    }
+    layoutNativeDelayControls(processor.slotType(slot));
     layoutParameterControls(processor.slotType(slot));
+}
+void SlotEditor::layoutNativeDelayControls(int type){
+    const int spacing=type==52?84:54;
+    const int top=type==52?196:178;
+    for(std::size_t k=0;k<nativeDelayControls.size();++k){
+        const int x=58+static_cast<int>(k%2)*402,y=top+static_cast<int>(k/2)*spacing;
+        nativeDelayLabels[k].setBounds(x,y,372,19);
+        nativeDelayControls[k].setBounds(x,y+20,372,type==52?34:28);
+    }
 }
 void SlotEditor::layoutParameterControls(int type){
     const bool paired=!skellpreset::face::hardware(type) && controlFace(type)==ControlFace::eqPairs;
@@ -2197,12 +2216,12 @@ void SlotEditor::paint(juce::Graphics&g) {
     Theme::fittedText(g,hostedName.isNotEmpty()?hostedName:processor.moduleDisplayName(type),
                       {21,26,500,36},25,Theme::white,true);
     if(skellpreset::nativeDelay::isType(type)){
-        Theme::panelBox(g,{35.f,100.f,836.f,365.f},8.f);
         const bool ready=processor.nativeDelayReady(slot);
+        Theme::panelBox(g,{35.f,100.f,836.f,ready&&type==52?310.f:365.f},8.f);
         Theme::text(g,ready?"NATIVE SKELLAY ENGINE":"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
         if(ready){
             Theme::fittedText(g,type==52?"Global controls / original bank routing retained":"Native controls / original routing retained",{58,156,780,20},12.f,Theme::muted);
-            Theme::fittedText(g,"Native integer values • Other settings remain in the imported state",{58,448,780,20},12.f,Theme::muted);
+            Theme::fittedText(g,"Native values / Unedited settings remain in the imported state",{58,type==52?380:438,780,20},12.f,Theme::muted);
         }else Theme::fittedText(g,"Import a matching FL Studio preset using the top-right icon.",{58,192,780,66},19.f,Theme::white);
         return;
     }

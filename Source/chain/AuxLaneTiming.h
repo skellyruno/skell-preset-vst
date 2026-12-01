@@ -74,6 +74,56 @@ public:
     }
 };
 
+// Audio-thread-owned topology snapshot. Empty slots and inactive lane modes
+// do not affect the graph; existing serial presets never enter this transition.
+template<std::size_t N> struct RoutingSnapshot {
+    std::array<unsigned,N> stages{};
+    unsigned taps=0,joins=0;
+    int latency=0;
+    bool routed=false;
+    bool operator==(const RoutingSnapshot& o) const noexcept {
+        return stages==o.stages&&taps==o.taps&&joins==o.joins&&latency==o.latency&&routed==o.routed;
+    }
+};
+// Short, stereo-linked additive residual ramp for same-host-latency graph
+// changes. No duplicate engines, buffering or latency; not a dual-graph
+// crossfade. A host PDC change deliberately cancels the residual instead of
+// pretending samples on different timelines are aligned.
+template<std::size_t N> class RoutingTransition {
+    RoutingSnapshot<N> previous{};
+    bool seen=false,armed=false,haveLast=false;
+    int length=240,remaining=0;
+    std::array<float,2> last{},residual{};
+public:
+    void prepare(double rate) noexcept {
+        const auto sr=std::isfinite(rate)?std::clamp(rate,8000.,384000.):48000.;
+        length=std::max(2,static_cast<int>(std::round(sr*.005)));
+        seen=armed=haveLast=false;remaining=0;last={};residual={};previous={};
+    }
+    void begin(const RoutingSnapshot<N>& now) noexcept {
+        if(seen&&!(now==previous)){
+            if(now.latency!=previous.latency){remaining=0;armed=false;}
+            else if(haveLast&&(now.routed||previous.routed)){armed=true;remaining=length;}
+        }
+        previous=now;seen=true;
+    }
+    bool active() const noexcept {return remaining>0;}
+    void remember(float l,float r) noexcept {
+        last={std::isfinite(l)?l:0.f,std::isfinite(r)?r:0.f};haveLast=true;
+    }
+    std::array<float,2> process(float l,float r) noexcept {
+        if(!active())return {l,r};
+        if(armed){
+            armed=false;
+            residual={last[0]-l,last[1]-r};--remaining;
+            return last;
+        }
+        const float u=static_cast<float>(remaining)/static_cast<float>(length);
+        const float w=u*u*(3.f-2.f*u);--remaining;
+        return {l+w*residual[0],r+w*residual[1]};
+    }
+};
+
 // A lane may fork from the current main-chain timeline, or from post-MIC (legacy).
 // Every nonempty lane starts once. Inline returns join at their last assigned stage.
 template<std::size_t AuxCount>
