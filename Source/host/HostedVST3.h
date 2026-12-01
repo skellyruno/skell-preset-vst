@@ -167,7 +167,8 @@ public:
         return juce::Result::ok();
     }
     juce::Result load(int slot,const juce::File& path,double sr,int block,
-                      const juce::String& identifier={},const juce::PluginDescription* scanned=nullptr) {
+                      const juce::String& identifier={},const juce::PluginDescription* scanned=nullptr,
+                      const juce::MemoryBlock* vstPreset=nullptr) {
         if(!valid(slot))return juce::Result::fail("Invalid rack slot");
         const auto safety=nestedHostSafety(path.getFileNameWithoutExtension());
         if(safety.failed())return safety;
@@ -209,6 +210,13 @@ public:
         if(buses.failed())return juce::Result::fail("Bus negotiation for "+chosen->name+": "+buses.getErrorMessage());
         instance->setPlayHead(&transport); // stable, owned copy of DAW timing
         instance->prepareToPlay(std::max(sr,8000.),std::max(block,64));
+        // Restore into the unpublished replacement only. JUCE's VST3 SDK
+        // preset loader compares the complete class FUID and propagates state
+        // errors. The active effect remains untouched if anything fails.
+        if(vstPreset && !juce::VST3PluginFormat::setStateFromVSTPresetFile(instance.get(),*vstPreset)) {
+            instance->releaseResources();
+            return juce::Result::fail("FL VST3 state was rejected or belongs to a different effect class. Original slot retained.");
+        }
         const int latency=instance->getLatencySamples();
         if(latency<0 || latency>maxTotalLatency) {
             instance->releaseResources();
@@ -241,7 +249,7 @@ public:
         reclaimRetiredLocked();
         return juce::Result::ok();
        #else
-        (void)path;(void)sr;(void)block;(void)identifier;(void)scanned;
+        (void)path;(void)sr;(void)block;(void)identifier;(void)scanned;(void)vstPreset;
         return juce::Result::fail("External VST3 hosting is available only in Windows builds");
        #endif
     }

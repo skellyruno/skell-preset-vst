@@ -169,6 +169,7 @@ public:
     void setSlotOn(int slot,bool on);
     juce::Result loadHostedVST3(int slot,const juce::File& path,const juce::String& identifier={},
                                 const juce::PluginDescription* scanned=nullptr);
+    juce::Result importHostedFlVst3(int slot,const skellpreset::flimport::Record& record);
     void openHostedVST3Editor(int slot);
     void closeHostedVST3Editors();
     juce::String hostedVST3Name(int slot) const {return hosted.getName(slot);}

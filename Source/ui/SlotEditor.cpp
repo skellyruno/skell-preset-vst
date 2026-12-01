@@ -1685,15 +1685,28 @@ void SlotEditor::syncPresentation() {
 void SlotEditor::chooseFlImport(){
     using namespace skellpreset::flimport;
     const int selected=slot;const auto target=effectForModule(processor.slotType(selected));
-    if(flImportBusy||target==Effect::unknown)return;
+    const bool hosted=processor.slotType(selected)==SkellPresetAudioProcessor::ExternalVST3;
+    if(flImportBusy||(!hosted&&target==Effect::unknown))return;
+    if(hosted&&!processor.hasHostedVST3(selected)){warning("Load the matching installed VST3 effect first.");return;}
     flImportBusy=true;flImport.setEnabled(false);
     flChooser=std::make_unique<juce::FileChooser>("Import FL Studio effect preset",juce::File{},"*.fst");
     juce::Component::SafePointer<SlotEditor> safe(this);
     flChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-        [safe,selected,target](const juce::FileChooser& chooser){
+        [safe,selected,target,hosted](const juce::FileChooser& chooser){
             if(!safe)return;
             auto release=[safe]{if(safe){safe->flImportBusy=false;safe->flImport.setEnabled(true);}};
             const auto file=chooser.getResult();if(file==juce::File{}){release();return;}
+            if(hosted){
+                release();
+                if(safe->slot!=selected||safe->processor.slotType(selected)!=SkellPresetAudioProcessor::ExternalVST3){warning("The selected effect changed. Import again.");return;}
+                const auto inv=readFile(file);
+                if(!inv.error.empty()){warning(inv.error);return;}
+                if(inv.mixer||inv.records.size()!=1){warning("Choose a single wrapped VST3 effect preset, not a mixer preset.");return;}
+                const auto result=safe->processor.importHostedFlVst3(selected,inv.records.front());
+                if(result.failed()){warning(result.getErrorMessage());return;}
+                if(safe){safe->releaseEmbeddedEditor();safe->syncEmbeddedEditor();safe->select(selected);safe->repaint();}
+                return;
+            }
             if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){release();warning("The selected effect changed. Import again.");return;}
             chooseRecord(readFile(file),target,safe->flImport,[safe,selected,target,release](Settings settings,bool){
                 if(!safe)return;
@@ -1786,7 +1799,7 @@ void SlotEditor::refreshIfChanged() {
     const bool powerOn=power && power->load()>.5f && type!=SkellPresetAudioProcessor::Empty;
     slotPower.setStatus(powerOn,type!=SkellPresetAudioProcessor::Empty);
     slotPower.setVisible(type!=SkellPresetAudioProcessor::Empty);
-    flImport.setVisible(skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
+    flImport.setVisible(type==SkellPresetAudioProcessor::ExternalVST3 || skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     refreshNativeDelayControls(type);
     const bool preciseFlangus=processor.usesPreciseFlangus(slot);
     bool changed=!graphSnapshotValid || type!=lastType || powerOn!=lastPowerOn || preciseFlangus!=lastPreciseFlangus;
@@ -4648,7 +4661,7 @@ bool SlotEditor::testIntegratedEffectLayout() const {
     for(const auto& button:matchPageButtons)
         if(button.isVisible() && categoryBounds.intersects(button.getBounds()))return false;
     if(slotPower.isVisible()!=(faceType!=SkellPresetAudioProcessor::Empty))return false;
-    if(flImport.isVisible()!=(skellpreset::flimport::effectForModule(faceType)!=skellpreset::flimport::Effect::unknown)||
+    if(flImport.isVisible()!=(faceType==SkellPresetAudioProcessor::ExternalVST3 || skellpreset::flimport::effectForModule(faceType)!=skellpreset::flimport::Effect::unknown)||
        flImport.getBounds().intersects(slotPower.getBounds())||!getLocalBounds().contains(flImport.getBounds()))return false;
     const bool empty=faceType==SkellPresetAudioProcessor::Empty &&
         !modulePicker.isVisible() && !installedBrowser.isVisible();

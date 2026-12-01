@@ -147,6 +147,25 @@ int main(int argc,char** argv) {
     if(host.getState(0).isEmpty()) {
         std::fprintf(stderr,"Hosted plug-in state was not captured\n");return 7;
     }
+    // Exercise the exact JUCE SDK preset loader used by FL wrapper imports.
+    struct ReadPreset final : juce::ExtensionsVisitor {
+        juce::MemoryBlock preset;
+        void visitVST3Client(const VST3Client& client) override { preset=client.getPreset(); }
+    } saved;
+    plugin->getExtensions(saved);
+    if(saved.preset.getSize()<48)return 23;
+    auto mismatched=saved.preset;
+    auto* id=static_cast<char*>(mismatched.getData())+8;
+    *id=*id=='0'?'1':'0';
+    if(host.load(0,fixture,48000.,512,choices[0].identifier,nullptr,&mismatched).wasOk() ||
+       host.get(0)!=plugin)return 24;
+    if(host.load(0,fixture,48000.,512,choices[0].identifier,nullptr,&saved.preset).failed() ||
+       host.get(0)==plugin)return 25;
+    plugin=host.get(0);
+    for(int ch=0;ch<2;++ch)for(int n=0;n<512;++n)audio.setSample(ch,n,.25f*std::sin(.02f*float(n)));
+    plugin->processBlock(audio,midi);
+    for(int ch=0;ch<2;++ch)for(int n=0;n<512;++n)
+        if(std::abs(audio.getSample(ch,n)-.0625f*std::sin(.02f*float(n)))>1.e-5f)return 26;
     // A replacement must not invalidate an already-running audio callback.
     {
         skellpreset::host::HostedVST3::AudioReadScope held(host);

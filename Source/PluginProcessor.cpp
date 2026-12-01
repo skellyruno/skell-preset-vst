@@ -1,6 +1,7 @@
 #include "chain/AuxLaneTiming.h"
 #include "chain/FlMixerArchive.h"
 #include "PluginProcessor.h"
+#include "chain/FlVst3PresetBridge.h"
 #include "chain/VocalStarterChains.h"
 #include "chain/LiveMatchOptimizer.h"
 #include "PluginEditor.h"
@@ -1097,6 +1098,23 @@ juce::Result SkellPresetAudioProcessor::loadHostedVST3(int slot,const juce::File
     state.state.removeProperty("hostState"+key,nullptr);
     setSlotType(slot,ExternalVST3);
     setSlotOn(slot,true);
+    updateHostLatency();
+    return juce::Result::ok();
+}
+juce::Result SkellPresetAudioProcessor::importHostedFlVst3(int slot,const skellpreset::flimport::Record& record) {
+    if(slot<0 || slot>=slotCount || slotType(slot)!=ExternalVST3 || !hosted.get(slot))
+        return juce::Result::fail("Load the matching installed VST3 effect into this slot first.");
+    auto candidate=skellpreset::flimport::makeVst3PresetCandidate(record);
+    if(!candidate.error.empty())return juce::Result::fail(candidate.error);
+    const auto path=hosted.getFile(slot);
+    const auto identifier=hosted.getIdentifier(slot);
+    if(identifier.isEmpty())return juce::Result::fail("Hosted effect has no exact class identity.");
+    const juce::MemoryBlock preset(candidate.bytes.data(),candidate.bytes.size());
+    const auto result=hosted.load(slot,path,rate,hostChunkCapacity,identifier,nullptr,&preset);
+    if(result.failed())return result;
+    hostedEditorWindows[(size_t)slot].reset();
+    // Keep slot type, enable state, wet, order and automation IDs intact.
+    state.state.removeProperty("hostState"+juce::String(slot+1),nullptr);
     updateHostLatency();
     return juce::Result::ok();
 }

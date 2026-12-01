@@ -333,6 +333,11 @@ if(SKELL_PRESET_ALCHEMIST_RENDERER)
     set_tests_properties(SkellPresetRealRackStress PROPERTIES TIMEOUT 240)
 endif()
 
+# Portable FL wrapper / VST3 state conversion regression.
+add_executable(SkellFlVst3BridgeTests tests/test_fl_vst3_bridge.cpp)
+target_compile_features(SkellFlVst3BridgeTests PRIVATE cxx_std_17)
+add_test(NAME SkellFlVst3BridgeTests COMMAND SkellFlVst3BridgeTests)
+
 # Windows-only in-process hosting integration fixture. It proves that an
 # actual VST3 bundle can be scanned, instantiated and processed. This fixture
 # is not included in the shipping Skell-Preset VST3 bundle.
