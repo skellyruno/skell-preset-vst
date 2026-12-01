@@ -160,7 +160,9 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
             if(nativeDelayUpdating||nativeDelayIndices[k]<0||nativeDelayUiSlot!=slot||nativeDelayUiType!=processor.slotType(slot))return;
             const bool gesture=nativeDelayControls[k].isMouseButtonDown();
             if(!gesture&&onBeforeNativeEdit)onBeforeNativeEdit();
-            if(!processor.editNativeDelayControl(slot,nativeDelayIndices[k],juce::roundToInt(nativeDelayControls[k].getValue())))nativeDelayUiState.clear();
+            if(nativeDelayUiType==SkellPresetAudioProcessor::NativeCompressorFX)
+                processor.setSlotParam(slot,nativeDelayIndices[k],skellpreset::dsp::FlCompressor::normalized(nativeDelayIndices[k],juce::roundToInt(nativeDelayControls[k].getValue())));
+            else if(!processor.editNativeDelayControl(slot,nativeDelayIndices[k],juce::roundToInt(nativeDelayControls[k].getValue())))nativeDelayUiState.clear();
             if(!gesture&&onAfterNativeEdit)onAfterNativeEdit();
         };
         label.setJustificationType(juce::Justification::centredLeft);
@@ -1709,6 +1711,26 @@ void SlotEditor::chooseFlImport(){
 void SlotEditor::refreshNativeDelayControls(int type){
     namespace D=skellpreset::nativeDelay;
     juce::ScopedValueSetter<bool> updating(nativeDelayUpdating,true);
+    if(type==SkellPresetAudioProcessor::NativeCompressorFX){
+        using FC=skellpreset::dsp::FlCompressor;
+        const bool changed=nativeDelayUiSlot!=slot||nativeDelayUiType!=type;
+        nativeDelayUiSlot=slot;nativeDelayUiType=type;nativeDelayUiReady=true;
+        const char* names[]{"THRESHOLD (0.1 dB)","RATIO (0.1:1)","MAKEUP (0.1 dB)","ATTACK (0.1 ms)","RELEASE (ms)","KNEE TYPE (0-7)"};
+        nativeDelayIndices.fill(-1);Theme::selectFor(processor.state);
+        for(std::size_t i=0;i<nativeDelayControls.size();++i){
+            auto& c=nativeDelayControls[i];auto& l=nativeDelayLabels[i];
+            if(i<6){
+                nativeDelayIndices[i]=static_cast<int>(i);
+                if(changed){c.setComponentID("native-comp-control-"+juce::String(static_cast<int>(i)));c.setRange(skell::state::compressorMin[i],skell::state::compressorMax[i],1.);c.setTooltip("Native FL compressor control in raw units.");l.setText(names[i],juce::dontSendNotification);}
+                if(!c.isMouseButtonDown())c.setValue(FC::raw(static_cast<int>(i),processor.getSlotParam(slot,static_cast<int>(i))),juce::dontSendNotification);
+            }
+            c.setColour(juce::Slider::trackColourId,Theme::green.withAlpha(.45f));c.setColour(juce::Slider::thumbColourId,Theme::green);
+            c.setColour(juce::Slider::textBoxTextColourId,Theme::white);c.setColour(juce::Slider::textBoxBackgroundColourId,Theme::panel);c.setColour(juce::Slider::textBoxOutlineColourId,Theme::stroke);l.setColour(juce::Label::textColourId,Theme::muted);
+            c.setVisible(i<6);l.setVisible(i<6);
+        }
+        if(changed){layoutNativeDelayControls(type);repaint();}
+        return;
+    }
     if(!D::isType(type)){
         if(nativeDelayUiType!=-1){for(auto& c:nativeDelayControls)c.setVisible(false);for(auto& l:nativeDelayLabels)l.setVisible(false);nativeDelayUiType=-1;nativeDelayUiSlot=-1;nativeDelayIndices.fill(-1);nativeDelayUiState.clear();}
         return;
@@ -2215,6 +2237,13 @@ void SlotEditor::paint(juce::Graphics&g) {
         ?processor.hostedVST3Name(slot):juce::String{};
     Theme::fittedText(g,hostedName.isNotEmpty()?hostedName:processor.moduleDisplayName(type),
                       {21,26,500,36},25,Theme::white,true);
+    if(type==SkellPresetAudioProcessor::NativeCompressorFX){
+        Theme::panelBox(g,{35.f,100.f,836.f,310.f},8.f);
+        Theme::text(g,"NATIVE COMPRESSOR / TRIAL",{58,133,780,30},18.f,Theme::green,true);
+        Theme::fittedText(g,"Internal detector / fixed 64-sample latency",{58,156,780,20},12.f,Theme::muted);
+        Theme::fittedText(g,"Raw FL units / Knee types 4-7 enable adaptive release",{58,380,780,20},12.f,Theme::muted);
+        return;
+    }
     if(skellpreset::nativeDelay::isType(type)){
         const bool ready=processor.nativeDelayReady(slot);
         Theme::panelBox(g,{35.f,100.f,836.f,ready&&type==52?310.f:365.f},8.f);
@@ -4635,7 +4664,7 @@ bool SlotEditor::testIntegratedEffectLayout() const {
         for(size_t j=i+1;j<effectCategories.size();++j)
             if(category.getBounds().intersects(effectCategories[j].getBounds()))return false;
     }
-    if(skellpreset::nativeDelay::isType(faceType))return std::none_of(knobs.begin(),knobs.end(),[](const auto& k){return k.isVisible();});
+    if(faceType==SkellPresetAudioProcessor::NativeCompressorFX||skellpreset::nativeDelay::isType(faceType))return std::none_of(knobs.begin(),knobs.end(),[](const auto& k){return k.isVisible();});
     if(skellpreset::face::hardware(faceType)) {
         for(int i=0;i<4;++i) {
             const auto& knob=knobs[(size_t)i];

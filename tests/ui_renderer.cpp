@@ -440,6 +440,7 @@ int main(int argc, char** argv) {
         covered[SkellPresetAudioProcessor::NativeDelay2FX]=true;
         covered[SkellPresetAudioProcessor::NativeDelay3FX]=true;
         covered[SkellPresetAudioProcessor::NativeDelayBankFX]=true;
+        covered[SkellPresetAudioProcessor::NativeCompressorFX]=true;
         for(const auto& effect:effectScenes){
             if(covered[(size_t)effect.second]){std::fprintf(stderr,"Duplicate effect capture type %d\n",effect.second);++failures;}
             covered[(size_t)effect.second]=true;
@@ -1116,20 +1117,23 @@ int main(int argc, char** argv) {
                         loaded=processor.importFlRack(rack,"Fixture QA").wasOk();check(loaded,"real mixer import");
                         check(processor.makePresetDocument(doc).wasOk(),"real mixer document");
                         if(file.getFileName().equalsIgnoreCase("angelic.fst")||file.getFileName().equalsIgnoreCase("angeliclib.fst")){
-                            check(rack.entries.size()==5&&rack.omitted.size()==5&&processor.nativeDelayReady(7)&&doc.slots[7].type==52,"Angelic five native effects with actual Delay Bank");
+                            check(rack.entries.size()==6&&rack.omitted.size()==4&&processor.nativeDelayReady(7)&&doc.slots[7].type==52&&doc.slots[5].type==53,"Angelic six native effects including Compressor trial and actual Delay Bank");
                             check(processor.hasOriginalFlMixer()&&rack.sourceMixer==inventory.sourceMixer&&!rack.sourceMixer.empty(),"original full Angelic archive");
                             const auto original=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("original-angelic",".fst");
                             const auto pkg=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("archived-angelic",".skellpreset");
-                            juce::MemoryBlock a,b;check(file.loadFileAsData(a),"original Angelic fixture bytes");
-                            check(processor.exportOriginalFlMixer(original).wasOk()&&original.loadFileAsData(b)&&a==b,"original Angelic export byte exact");
+                            juce::MemoryBlock a;check(file.loadFileAsData(a),"original Angelic fixture bytes");
+                            const auto sourceMatches=[&]{juce::MemoryBlock b;return processor.exportOriginalFlMixer(original).wasOk()&&original.loadFileAsData(b)&&a==b;};
+                            check(sourceMatches(),"original Angelic export byte exact");
                             check(processor.exportPreset(pkg).wasOk(),"Angelic package archive");
                             juce::MemoryBlock host;processor.getStateInformation(host);processor.clearRackToEmpty();check(!processor.hasOriginalFlMixer(),"empty rack clears source archive");
                             processor.setStateInformation(host.getData(),static_cast<int>(host.getSize()));processor.prepareToPlay(48000.,256);
-                            check(processor.exportOriginalFlMixer(original).wasOk()&&original.loadFileAsData(b)&&a==b,"Angelic host source recall");
-                            processor.clearRackToEmpty();check(processor.importPreset(pkg).wasOk()&&processor.exportOriginalFlMixer(original).wasOk()&&original.loadFileAsData(b)&&a==b,"Angelic package source recall");
+                            check(sourceMatches(),"Angelic host source recall");
+                            processor.clearRackToEmpty();check(processor.importPreset(pkg).wasOk()&&sourceMatches(),"Angelic package source recall");
+                            check(processor.getLatencySamples()>=skellpreset::dsp::FlCompressor::latency,"Angelic compressor PDC");
                             original.deleteFile();pkg.deleteFile();
                             std::fprintf(stderr,"Angelic: %zu of %zu playable, original source bytes preserved\n",rack.entries.size(),inventory.records.size());
                             editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(7,0);shot(file.getFileName().equalsIgnoreCase("angeliclib.fst")?"angeliclib-delay-bank":"angelic-delay-bank");
+                            editor.selectRackSlotForScreenshot(5,0);shot(file.getFileName().equalsIgnoreCase("angeliclib.fst")?"angeliclib-compressor":"angelic-compressor");
                         }
                         if(rack.stereoSeparation)check(doc.stereoSeparation==*rack.stereoSeparation,"real stereo separation");
                         for(const auto& e:rack.entries)check(doc.slots[static_cast<size_t>(e.slot)].type==F::module(e.settings.effect)&&doc.slots[static_cast<size_t>(e.slot)].enabled==e.enabled&&std::abs(doc.slots[static_cast<size_t>(e.slot)].wet-e.wet)<.001f,"real mixer slot");

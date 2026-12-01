@@ -39,6 +39,7 @@
 #include "chain/FactoryPresets.h"
 #include "chain/PresetPackage.h"
 #include "chain/NativeDelaySerialization.h"
+#include "chain/FlCompressorDSP.h"
 #include "host/HostedVST3.h"
 #include <array>
 #include <atomic>
@@ -46,7 +47,7 @@
 
 class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorValueTreeState::Listener {
 public:
-    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NumberOfModules };
+    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NativeCompressorFX, NumberOfModules };
     static constexpr int slotCount=16;
     juce::String moduleDisplayName(int type) const;
     static bool supportsWetSidechain(int type) noexcept {
@@ -55,7 +56,7 @@ public:
                type==DuckingPingPongFX || type==AdlibDoubler;
     }
     static bool supportsEffectSidechain(int type) noexcept {
-        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && !skellpreset::nativeDelay::isType(type);
+        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && type!=NativeCompressorFX && !skellpreset::nativeDelay::isType(type);
     }
     static const char* sidechainEnableSuffix(int type) noexcept {
         return type==AdlibDoubler?"dubDuckOn":supportsWetSidechain(type)?"duckOn":"duckEffect";
@@ -265,6 +266,8 @@ private:
         skellpreset::studio::Chorus chorus;
         skellpreset::studio::ParametricEQ studioEq;
         skellpreset::studio::Compressor studioComp,studioLimiterComp;
+        skellpreset::dsp::FlCompressor flComp;
+        skellpreset::dsp::StereoSampleDelay flCompDry;
         skellpreset::studio::Gate studioGate;
         skellpreset::studio::FastDist studioDist;
         skellpreset::dsp::VocalFlanger flanger;
@@ -347,7 +350,8 @@ private:
     std::atomic<int> activeSlots{defaultSlotCount};
     struct RawSlot {
         std::atomic<float>* type=nullptr;std::atomic<float>* extension=nullptr;
-        std::atomic<float>* nativeDelayType=nullptr;
+        std::atomic<float>* nativeDelayType=nullptr,*nativeComp=nullptr;
+        std::array<std::atomic<float>*,6> nativeCompRaw{};
         std::atomic<float>* extension2=nullptr;
         std::atomic<float>* extension3=nullptr;
         std::atomic<float>* extension4=nullptr;

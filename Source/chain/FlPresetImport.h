@@ -8,6 +8,7 @@
 #include <string>
 #include <optional>
 #include "FlRawState.h"
+#include "FlCompressorDSP.h"
 #include "FlMixerInventory.h"
 #include <vector>
 #include "SkellFlangusAdapter.h"
@@ -17,11 +18,11 @@
 #endif
 
 namespace skellpreset::flimport {
-enum class Effect { unknown, eq2, flangus, chorus, delay2, delay3, delayBank };
-inline constexpr int module(Effect e) noexcept {return e==Effect::eq2?34:e==Effect::flangus?47:e==Effect::chorus?49:e==Effect::delay2?50:e==Effect::delay3?51:e==Effect::delayBank?52:0;}
-inline constexpr Effect effectForModule(int id) noexcept {return id==34?Effect::eq2:id==47?Effect::flangus:(id==20||id==49)?Effect::chorus:id==50?Effect::delay2:id==51?Effect::delay3:id==52?Effect::delayBank:Effect::unknown;}
-inline const char* label(Effect e) noexcept {return e==Effect::eq2?"Fruity Parametric EQ 2":e==Effect::flangus?"Fruity Flangus":e==Effect::chorus?"Fruity Chorus":e==Effect::delay2?"Fruity Delay 2":e==Effect::delay3?"Fruity Delay 3":e==Effect::delayBank?"Fruity Delay Bank":"Unknown effect";}
-inline Effect namedEffect(const std::string& s) noexcept {return s==label(Effect::eq2)?Effect::eq2:s==label(Effect::flangus)?Effect::flangus:s==label(Effect::chorus)?Effect::chorus:s==label(Effect::delay2)?Effect::delay2:s==label(Effect::delay3)?Effect::delay3:s==label(Effect::delayBank)?Effect::delayBank:Effect::unknown;}
+enum class Effect { unknown, eq2, flangus, chorus, delay2, delay3, delayBank, compressor };
+inline constexpr int module(Effect e) noexcept {return e==Effect::eq2?34:e==Effect::flangus?47:e==Effect::chorus?49:e==Effect::delay2?50:e==Effect::delay3?51:e==Effect::delayBank?52:e==Effect::compressor?53:0;}
+inline constexpr Effect effectForModule(int id) noexcept {return id==34?Effect::eq2:id==47?Effect::flangus:(id==20||id==49)?Effect::chorus:id==50?Effect::delay2:id==51?Effect::delay3:id==52?Effect::delayBank:id==53?Effect::compressor:Effect::unknown;}
+inline const char* label(Effect e) noexcept {return e==Effect::eq2?"Fruity Parametric EQ 2":e==Effect::flangus?"Fruity Flangus":e==Effect::chorus?"Fruity Chorus":e==Effect::delay2?"Fruity Delay 2":e==Effect::delay3?"Fruity Delay 3":e==Effect::delayBank?"Fruity Delay Bank":e==Effect::compressor?"Fruity Compressor":"Unknown effect";}
+inline Effect namedEffect(const std::string& s) noexcept {return s==label(Effect::eq2)?Effect::eq2:s==label(Effect::flangus)?Effect::flangus:s==label(Effect::chorus)?Effect::chorus:s==label(Effect::delay2)?Effect::delay2:s==label(Effect::delay3)?Effect::delay3:s==label(Effect::delayBank)?Effect::delayBank:s==label(Effect::compressor)?Effect::compressor:Effect::unknown;}
 // Version-12 FL wrapper is a sequence of 32-bit tags followed by 64-bit
 // little-endian lengths, beginning after the four-byte marker. Walk the
 // exact framing rather than searching byte patterns inside vendor data.
@@ -165,6 +166,11 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown)
 #else
         s.error=unmappedState(record);return s;
 #endif
+    }else if(s.effect==Effect::compressor){
+        const auto raw=skell::state::decode(skell::state::Kind::compressor,b);
+        if(!raw||raw->sidechain!=0||!raw->reportLatency)return fail("Compressor trial requires an internal detector and enabled latency reporting.");
+        for(int k=0;k<6;++k)s.params[(size_t)k]=dsp::FlCompressor::normalized(k,raw->controls[(size_t)k]);
+        s.notes="Native compressor compatibility trial: all six controls transferred with fixed 64-sample latency. FL audio parity is not certified.";
     }else if(s.effect==Effect::flangus){
         using A=skell::private_research::FlangusAdapter;A::State raw{};
         if(!A::decodeState(b.data(),b.size(),raw))return fail("Invalid or unsupported Flangus state.");
