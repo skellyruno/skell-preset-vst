@@ -63,7 +63,7 @@ public:
         sampleRateHz=sampleRate;
         if(!startThread()) {
             writer.reset();fileStreamForStatus=nullptr;
-            pendingOutput.deleteFile();pendingOutput={};destination={};
+            pendingOutput.deleteFile();pendingOutput=juce::File{};destination=juce::File{};
             ring=juce::AudioBuffer<float>{};scratch=juce::AudioBuffer<float>{};
             sampleRateHz=0.;
             return juce::Result::fail("Cannot start the recording writer");
@@ -100,7 +100,7 @@ public:
                                           pendingOutput.getFullPathName());
             }
             // Keep recovery audio on disk when writing/replacement failed.
-            pendingOutput={};destination={};
+            pendingOutput=juce::File{};destination=juce::File{};
         }
         // The producer is quiescent and the writer has drained/joined.
         // Release the four-second FIFO rather than retaining it for the

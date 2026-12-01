@@ -42,7 +42,7 @@ unsafe fn run(s:*mut Shared,root:PathBuf)->bool{unsafe{
     let latency=plugin.latency();if latency>64512||plugin.stopped().is_some(){return false}
     (*s).latency.store(latency,Release);(*s).status.store(1,Release);
     let slots=ptr::addr_of_mut!((*s).slots).cast::<Slot>();
-    let mut window:HWND=ptr::null_mut();let mut inter=[0.f32;Q*2];
+    let mut window:HWND=ptr::null_mut();let mut inter=[0.0f32;Q*2];
     while (*s).quit.load(Acquire)==0{
         if WaitForSingleObject(parent,0)!=WAIT_TIMEOUT{std::process::exit(0)}
         if (*s).editor.swap(0,AcqRel)!=0{
