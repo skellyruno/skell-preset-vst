@@ -35,7 +35,7 @@ constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 } // namespace
 
 int main(int argc, char** argv) {
-    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false;
+    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,auxRackAudit=false;
     juce::String argument="ui-screenshots",flFixtures;
     for(int i=1;i<argc;++i) {
         if(juce::String(argv[i])=="--output"){
@@ -50,6 +50,7 @@ int main(int argc, char** argv) {
         if(juce::String(argv[i])=="--quick4")quick4=true; // compatibility with older launchers
         if(juce::String(argv[i])=="--extras")extras=true;
         if(juce::String(argv[i])=="--polish-audit")polishAudit=true;
+        if(juce::String(argv[i])=="--aux-rack-audit")auxRackAudit=true;
         if(juce::String(argv[i])=="--fl-import-audit")flImportAudit=true;
         if(juce::String(argv[i])=="--fl-fixtures"&&i+1<argc)flFixtures=juce::String::fromUTF8(argv[++i]);
         if(juce::String(argv[i])=="--factory-slots"){factorySlots=true;quick4=false;}
@@ -908,6 +909,34 @@ int main(int argc, char** argv) {
         } // Flush the Windows graphics context before PNG encoding.
         if (!skellcore::ui::headless::writePng(overview, folder.getChildFile("contact-sheet.png")))
             ++failures;
+        if(quick4 && auxRackAudit) {
+            using P=SkellPresetAudioProcessor;
+            const auto check=[&](bool ok,const char* what){if(!ok){++failures;std::fprintf(stderr,"Aux rack audit failed: %s\n",what);}};
+            const auto set=[&](const juce::String& key,float value){if(auto* p=processor.state.getParameter(key))p->setValueNotifyingHost(p->convertTo0to1(value));else check(false,"missing parameter");};
+            const auto configure=[&]{processor.clearRackToEmpty();for(int i=0;i<4;++i){processor.setSlotType(i,P::Limiter);processor.setSlotOn(i,false);}processor.setAuxRackEnabled(1,true);processor.setAuxRackEnabled(2,true);
+                check(processor.assignAuxLane(1,1)&&processor.assignAuxLane(2,1)&&processor.assignAuxLane(3,2),"assign independent serial lanes");
+                set("auxRack1Send",.5f);set("auxRack1Return",.25f);set("auxRack2Send",.75f);set("auxRack2Return",.2f);};
+            configure();juce::MemoryBlock hostState;processor.getStateInformation(hostState);
+            auto nativePreset=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("skell-aux-audit",".skellpreset");
+            check(processor.exportPreset(nativePreset).wasOk(),"write send rack state");processor.clearRackToEmpty();check(!processor.auxRackEnabled(1)&&processor.auxLane(1)==0,"reset routing");
+            check(processor.importPreset(nativePreset).wasOk()&&processor.auxRackEnabled(1)&&processor.auxLane(2)==1&&processor.auxLane(3)==2,"native package recall");nativePreset.deleteFile();
+            processor.clearRackToEmpty();processor.setStateInformation(hostState.getData(),(int)hostState.getSize());check(processor.auxLane(1)==1&&processor.auxRackEnabled(2),"host state recall");
+            for(double rate:{44100.,48000.,96000.,192000.}){
+                processor.clearRackToEmpty();processor.setSlotType(0,P::Limiter);processor.setSlotOn(0,false);processor.prepareToPlay(rate,128);const int one=processor.getLatencySamples();processor.releaseResources();
+                configure();processor.prepareToPlay(rate,128);const int latency=processor.getLatencySamples();check(one>0&&latency==2*one,"longest lane PDC, not sum");
+                juce::MidiBuffer midi;int at=0;float peak=0.f;int hit=-1;int nonzero=0;
+                while(at<latency+1024){juce::AudioBuffer<float> b(2,257);b.clear();if(at==0){b.setSample(0,0,.2f);b.setSample(1,0,-.1f);}processor.processBlock(b,midi);for(int i=0;i<b.getNumSamples();++i){const float x=b.getSample(0,i),y=b.getSample(1,i);if(std::abs(x)>1.e-6f){++nonzero;peak=x;hit=at+i;check(std::abs(y+.5f*x)<1.e-6f,"stereo alignment");}}at+=b.getNumSamples();}
+                check(nonzero==1&&hit==latency&&std::abs(peak-.255f)<1.e-5f,"independent sends, exact aligned impulse sum");
+                std::fprintf(stderr,"Aux rack %.0f Hz: one slot PDC %d, graph PDC %d, impulse index %d, amplitude %.7f, nonzero %d\n",rate,one,latency,hit,peak,nonzero);processor.releaseResources();
+            }
+            processor.loadFactoryPreset(0);check(processor.auxLane(1)==0&&!processor.auxRackEnabled(1)&&!processor.auxRackEnabled(2),"factory routing resets");
+            processor.clearRackToEmpty();processor.setSlotType(0,P::StudioEQFX);processor.setSlotOn(0,true);processor.setSlotType(1,P::Compressor);processor.setSlotOn(1,true);
+            processor.setAuxRackEnabled(1,true);processor.setAuxRackEnabled(2,true);processor.setSlotType(2,P::StudioDelayFX);processor.setSlotOn(2,true);processor.assignAuxLane(2,1);processor.setSlotType(3,P::StudioEQFX);processor.setSlotOn(3,true);processor.assignAuxLane(3,1);
+            processor.setSlotType(4,P::VoxRackRoom);processor.setSlotOn(4,true);processor.assignAuxLane(4,2);processor.prepareToPlay(48000.,512);
+            editor.configureForScreenshot(0,1,false);editor.configureEdgesForScreenshot(false,false,false,true);
+            for(int w:{818,1168,1460}){auto v=skellcore::ui::headless::capture(editor,w,w==818?482:w==1168?688:860);check(v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile("aux-racks-"+juce::String(w)+".png")),"send racks screenshot");}
+            editor.configureEdgesForScreenshot(false,false,false,false);processor.clearRackToEmpty();
+        }
         if(quick4 && flImportAudit) {
             namespace F=skellpreset::flimport;
             const auto check=[&](bool ok,const char* name){if(!ok){++failures;std::fprintf(stderr,"FL audit failed: %s\n",name);}};

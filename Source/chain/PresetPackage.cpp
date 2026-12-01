@@ -56,6 +56,7 @@ juce::Result validate(const Document& d) {
          || ! finiteRange(d.micTubeGain,-12.f,12.f) || ! finiteRange(d.micTubeDrive,0.f,1.f)
          || ! finiteRange(d.micTubeAir,0.f,6.f) || ! finiteRange(d.micTubeTrim,-12.f,12.f))
         return juce::Result::fail("Invalid global parameter range");
+    for(size_t i=0;i<d.auxSend.size();++i)if(!finiteRange(d.auxSend[i],0.f,1.f)||!finiteRange(d.auxReturn[i],0.f,1.f))return juce::Result::fail("Invalid send rack gain");
     for (const auto v : d.macros)
         if (! finiteRange(v, 0, 1)) return juce::Result::fail("Invalid macro value");
     std::array<bool, slotCount> used {};
@@ -79,6 +80,7 @@ juce::Result validate(const Document& d) {
         for(float v:slot.studioEqRelease)if(!finiteRange(v,5.f,2000.f))return juce::Result::fail("Invalid EQ Release");
         for(float v:slot.studioEqSlope)if(!finiteRange(v,0.f,2.f)||v!=std::round(v))return juce::Result::fail("Invalid EQ Slope");
         for(float v:slot.studioEqExtraShape)if(!finiteRange(v,0.f,2.f)||v!=std::round(v))return juce::Result::fail("Invalid EQ ExtraShape");
+        if(slot.auxLane<0||slot.auxLane>3)return juce::Result::fail("Invalid send rack assignment");
         if(slot.duckSource<0 || slot.duckSource>2)return juce::Result::fail("Invalid duck source");
         if(!finiteRange(slot.duckDepth,0.f,1.f) ||
            !finiteRange(slot.duckThreshold,-60.f,-12.f) ||
@@ -117,6 +119,7 @@ juce::var toJson(const Document& d) {
     global->setProperty("micGateHysteresisDb",d.micGateHysteresisDb);
     global->setProperty("micGateDepth",d.micGateDepth);
     global->setProperty("stereoSeparation",d.stereoSeparation);
+    {juce::Array<juce::var> lanes;for(size_t i=0;i<d.auxSend.size();++i){auto* lane=new juce::DynamicObject;lane->setProperty("enabled",d.auxEnabled[i]);lane->setProperty("send",d.auxSend[i]);lane->setProperty("return",d.auxReturn[i]);lanes.add(juce::var(lane));}global->setProperty("auxRacks",juce::var(lanes));}
     global->setProperty("micTubeOn",d.micTubeOn);
     global->setProperty("micTubeGain",d.micTubeGain);global->setProperty("micTubeDrive",d.micTubeDrive);
     global->setProperty("micTubeAir",d.micTubeAir);global->setProperty("micTubeTrim",d.micTubeTrim);
@@ -159,6 +162,7 @@ juce::var toJson(const Document& d) {
         item->setProperty("dubDuckOn",slot.dubDuckOn);
         item->setProperty("duckSource",slot.duckSource);
         item->setProperty("parallelReturn",slot.parallelReturn);
+        if(slot.auxLane!=0)item->setProperty("auxLane",slot.auxLane);
         item->setProperty("duckExternal",slot.duckExternal);
         item->setProperty("duckEffect",slot.duckEffect);
         item->setProperty("duckDepth",slot.duckDepth);
@@ -256,6 +260,13 @@ juce::Result fromJson(const juce::var& root, Document& out) {
             return juce::Result::fail("Invalid mic preamp parameter");
     // Stereo separation is a strict integer in the supplied raw range. Absent
     // in pre-R6 archives, where candidate.stereoSeparation stays at neutral 0.
+    if(hasJsonProperty(globals,"auxRacks")){
+        const auto lanes=globals.getProperty("auxRacks",{});
+        if(!lanes.isArray()||lanes.getArray()->size()!=3)return juce::Result::fail("Invalid send rack array");
+        for(int i=0;i<3;++i){const auto lane=(*lanes.getArray())[i];const auto on=lane.getProperty("enabled",{});
+            if(!on.isBool()||!decodeFloat(lane.getProperty("send",{}),0.f,1.f,candidate.auxSend[(size_t)i])||!decodeFloat(lane.getProperty("return",{}),0.f,1.f,candidate.auxReturn[(size_t)i]))return juce::Result::fail("Invalid send rack settings");
+            candidate.auxEnabled[(size_t)i]=(bool)on;}
+    }
     if(hasJsonProperty(globals,"stereoSeparation") &&
        !decodeInteger(globals.getProperty("stereoSeparation",{}),-96,96,
                       candidate.stereoSeparation))
@@ -387,6 +398,7 @@ juce::Result fromJson(const juce::var& root, Document& out) {
             if(!v.isBool())return juce::Result::fail("Invalid dub sidechain flag");
             slot.dubDuckOn=(bool)v;
         }
+        if(hasJsonProperty(item,"auxLane")&&!decodeInteger(item.getProperty("auxLane",{}),0,3,slot.auxLane))return juce::Result::fail("Invalid send rack assignment");
         if(hasJsonProperty(item,"duckSource") && !decodeInteger(item.getProperty("duckSource",{}),0,2,slot.duckSource))
             return juce::Result::fail("Invalid duck source");
         if(hasJsonProperty(item,"duckEffect")) {

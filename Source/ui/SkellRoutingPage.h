@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "Theme.h"
 #include "SkellActionButton.h"
+#include "SkellAuxRacksPage.h"
 #include "../PluginProcessor.h"
 #include "../chain/EffectRegistry.h"
 #include <array>
@@ -10,7 +11,7 @@
 class SkellRoutingPage final:public juce::Component {
     using P=SkellPresetAudioProcessor;
 public:
-    explicit SkellRoutingPage(P& p):processor(p){
+    explicit SkellRoutingPage(P& p):processor(p),auxRacks(p){
         source.addItem("Your vocal (default)",1);source.addItem("Raw microphone",2);
         source.addItem("Effect input",3);source.addItem("External DAW input",4);
         source.setSelectedId(1,juce::dontSendNotification);
@@ -30,6 +31,8 @@ public:
             auto& b=targets[(size_t)i];addAndMakeVisible(b);b.setComponentID("header-control");
             b.onClick=[this,i]{selectTarget(i);};
         }
+        addChildComponent(auxRacks);addAndMakeVisible(viewSwitch);viewSwitch.onClick=[this]{showRackView(!rackView);};
+        auxRacks.onBeforeChange=[this]{if(onBeforeChange)onBeforeChange();};auxRacks.onAfterChange=[this]{if(onAfterChange)onAfterChange();};auxRacks.onEdit=[this](int s){if(onEdit)onEdit(s);};
         applyTheme();setVisible(false);
     }
     std::function<void()> onClose,onBeforeChange,onAfterChange;
@@ -56,7 +59,7 @@ public:
                 if(isConnected(id)){physical=id;break;}
             }
         }
-        selectTarget(physical);refresh();
+        selectTarget(physical);showRackView(true);refresh();
     }
     void selectTarget(int physical){
         target=valid(physical)?physical:-1;
@@ -73,6 +76,7 @@ public:
         return false;
     }
     bool refresh(){
+        if(rackView)return auxRacks.refresh();
         bool changed=false;
         if(target>=0 && !valid(target)){target=-1;changed=true;}
         for(int id=0;id<P::slotCount;++id){
@@ -120,6 +124,7 @@ public:
         return changed || meterChanged;
     }
     void resized() override{
+        viewSwitch.setBounds(getWidth()-243,18,112,32);auxRacks.setBounds(12,94,getWidth()-24,getHeight()-106);
         back.setBounds(getWidth()-122,18,102,32);add.setBounds(318,106,getWidth()-342,32);source.setBounds(30,139,244,42);
         connect.setBounds(30,235,244,44);disconnect.setBounds({});edit.setBounds(30,288,244,34);
         refresh();
@@ -128,8 +133,9 @@ public:
         Theme::selectFor(processor.state);
         Theme::panelBox(g,getLocalBounds().toFloat(),9.f);
         Theme::fittedText(g,"SIDECHAIN",{24,18,530,36},26.f,Theme::white,true);
-        Theme::fittedText(g,"Add the effects you want to duck. Existing rack order is preserved.",{24,57,getWidth()-48,23},13.f,Theme::muted);
+        Theme::fittedText(g,rackView?"Independent parallel sends / up to 16 effects shared with the main rack":"Add the effects you want to duck. Existing rack order is preserved.",{24,57,getWidth()-48,23},13.f,Theme::muted);
         g.setColour(Theme::stroke);g.drawHorizontalLine(88,24.f,(float)getWidth()-24.f);
+        if(rackView)return;
         Theme::panelBox(g,{18.f,103.f,268.f,408.f},8.f);
         Theme::text(g,"SOURCE",{30,111,244,25},14.f,Theme::white,true);
         Theme::panelBox(g,{306.f,98.f,(float)getWidth()-324.f,411.f},8.f);
@@ -171,7 +177,7 @@ public:
         return processor.activeSlotCount()>=count;
     }
     bool testConnectionForTest(int id){
-        if(!valid(id))return false;
+        showRackView(false);if(!valid(id))return false;
         const auto prefix=slotPrefix(id);
         const auto suffix=prefix+P::sidechainEnableSuffix(processor.slotType(id));
         const float oldOn=read(suffix),oldExternal=read(prefix+"duckExternal"),oldSource=read(prefix+"duckSource");
@@ -198,6 +204,11 @@ public:
     }
 private:
     P& processor;int target=-1,lastCommittedSource=0;
+    SkellAuxRacksPage auxRacks;SkellActionButton viewSwitch{"LINKS"};bool rackView=false;
+    void showRackView(bool enabled){rackView=enabled;auxRacks.setVisible(enabled);viewSwitch.setButtonText(enabled?"LINKS":"RACKS");
+        for(juce::Component* b:std::array<juce::Component*,4>{&source,&connect,&edit,&add})b->setVisible(!enabled);
+        if(enabled)for(auto& b:targets)b.setVisible(false);
+        refresh();auxRacks.resized();repaint();}
     unsigned lastAudioCount=0,lastAudioTick=0;
     float displayedReduction=0.f;
     int paintTarget=-2,paintPreview=-1,paintCommitted=-1;

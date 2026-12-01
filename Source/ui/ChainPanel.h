@@ -25,8 +25,8 @@ public:
         // External preset/slot selection should reveal its rack position,
         // without firing onSelection again or renumbering automation IDs.
         if(s>=0) {
-            for(int row=0;row<processor.activeSlotCount();++row)
-                if(processor.slotIdAt(row)==s){
+            for(int row=0;row<mainSlotCount();++row)
+                if(mainSlotIdAt(row)==s){
                     if(row<scrollOffset)scrollOffset=row;
                     if(row>=scrollOffset+visibleRows)
                         scrollOffset=row-visibleRows+1;
@@ -36,7 +36,7 @@ public:
         visualSnapshotValid=false;repaint();
     }
     void setScreenshotScrollOffset(int offset) {
-        scrollOffset=juce::jlimit(0,juce::jmax(0,processor.activeSlotCount()-visibleRows),offset);
+        scrollOffset=juce::jlimit(0,juce::jmax(0,mainSlotCount()-visibleRows),offset);
         visualSnapshotValid=false;repaint();
     }
     bool testWheelScrollDoesNotReorder();
@@ -50,9 +50,9 @@ public:
     // Local Quick4 captures the ACTUAL custom right-click menu, including
     // the bottom Remove from Rack action. No mock popup is drawn.
     bool openContextMenuForScreenshot(int visualRow) {
-        if(visualRow<scrollOffset || visualRow>=processor.activeSlotCount() ||
+        if(visualRow<scrollOffset || visualRow>=mainSlotCount() ||
            visualRow>=scrollOffset+visibleRows)return false;
-        popupFor(processor.slotIdAt(visualRow),{});
+        popupFor(mainSlotIdAt(visualRow),{});
         return contextOpen && contextTop>=0 &&
                contextTop+contextHeight<=getHeight() && getWidth()>=contextWidth+7 &&
                (!getParentComponent()||contextMenuBesideRackForTest());
@@ -60,7 +60,7 @@ public:
     void dismissContextMenuForScreenshot() {dismissContext();}
     bool contextMenuBesideRackForTest() const;
     bool canScrollForTest() const noexcept {
-        return processor.activeSlotCount()>visibleRows;
+        return mainSlotCount()>visibleRows;
     }
     int scrollPositionForTest() const noexcept {return scrollOffset;}
     std::function<void(int)> onSelection;
@@ -94,7 +94,7 @@ private:
     juce::Point<int> pressPoint;
     bool dragging=false;
     bool dockingDrag=false,dockedRight=false,dockCandidateRight=false;
-    int hoveredRow=-1,scrollOffset=0,lastSlotCount=0;
+    int hoveredRow=-1,scrollOffset=0,lastSlotCount=0,lastSends=0;
     std::array<int,SkellPresetAudioProcessor::slotCount> lastVisual{};
     bool visualSnapshotValid=false;
     float railWheelCarry=0.f; // wheel on gutter or Shift+effect = viewport
@@ -111,6 +111,9 @@ private:
     int wheelRegionAt(int x,int y,bool shift) const;
     void moveRailTo(int y);
     int rowAt(int y) const;
+    int mainSlotCount() const noexcept;
+    int physicalPosition(int row) const noexcept;
+    int mainSlotIdAt(int row) const noexcept;
     void clampScroll();
     void applyWheelDelta(float deltaY);
     void addModule();

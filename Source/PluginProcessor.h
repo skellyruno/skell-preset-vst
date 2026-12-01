@@ -61,6 +61,11 @@ public:
     static bool supportsParallelReturn(int type) noexcept {
         return type==Delay || type==VoxRackRoom || type==AdlibDoubler;
     }
+    static constexpr int auxRackCount=3;
+    int auxLane(int slot) const noexcept;
+    bool auxRackEnabled(int lane) const noexcept;
+    void setAuxRackEnabled(int lane,bool enabled);
+    bool assignAuxLane(int slot,int lane);
     static constexpr int defaultSlotCount=10;
     static constexpr int emptyRackProgramIndex=static_cast<int>(skellpreset::factoryPresets.size());
     static constexpr int customRackProgramIndex=emptyRackProgramIndex+1;
@@ -293,11 +298,16 @@ private:
     // Destroy floating native editors before their hosted processors.
     std::array<std::unique_ptr<juce::DialogWindow>,slotCount> hostedEditorWindows;
     juce::AudioBuffer<float> rackWork,hostWork,dryWork,sidechainWork,rawDetectorWork,parallelWork;
+    std::array<juce::AudioBuffer<float>,auxRackCount> auxWork;
+    std::array<skellpreset::dsp::StereoSampleDelay,auxRackCount+1> lanePdc;
+    std::array<bool,auxRackCount+1> laneHistoryUsed{};
+    std::array<juce::SmoothedValue<float>,auxRackCount> auxSendSmooth,auxReturnSmooth;
+    std::array<std::atomic<float>*,auxRackCount> rawAuxEnabled{},rawAuxSend{},rawAuxReturn{};
     int hostChunkCapacity=512;
     struct Controls {
         int type=0;bool on=false;float wet=1;float eqLowCut=0,eqHighCut=0;
         bool duckOn=false,rightFirst=false,parallelReturn=false,duckExternal=false;
-        int duckSource=0;
+        int duckSource=0,lane=0;
         float duckDepth=.65f,duckThreshold=-32.f,duckRelease=320.f,
               duckAttack=12.f;
         float limitAttack=0.f,limitRelease=70.f;
@@ -332,6 +342,7 @@ private:
         std::atomic<float>* extension15=nullptr;
         std::atomic<float>* extension16=nullptr;
         std::atomic<float>* on=nullptr;
+        std::atomic<float>* auxLane=nullptr;
         std::atomic<float>* wet=nullptr;
         std::atomic<float>* eqLowCut=nullptr,*eqHighCut=nullptr;
         std::atomic<float>* duckOn=nullptr,*duckDepth=nullptr;

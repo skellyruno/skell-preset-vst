@@ -96,8 +96,8 @@ void ChainPanel::toggleSlotPower(int physicalSlot) {
     repaint();
 }
 bool ChainPanel::selectAndReplace(int visualRow) {
-    if(visualRow<0 || visualRow>=processor.activeSlotCount())return false;
-    const int slot=processor.slotIdAt(visualRow);
+    if(visualRow<0 || visualRow>=mainSlotCount())return false;
+    const int slot=mainSlotIdAt(visualRow);
     selected=slot;
     if(onSelection)onSelection(slot);
     if(onReplaceRequest)onReplaceRequest(slot);
@@ -105,7 +105,7 @@ bool ChainPanel::selectAndReplace(int visualRow) {
     return (bool)onReplaceRequest;
 }
 bool ChainPanel::testRackControlsAndWet() {
-    const int id=processor.slotIdAt(0);
+    const int id=mainSlotIdAt(0);
     if(processor.slotType(id)==SkellPresetAudioProcessor::Empty)return false;
     const float previous=slotWet(id);
     const bool hiddenAtIdle=!wetReadoutVisibleForTest(id);
@@ -164,8 +164,8 @@ void ChainPanel::openSidechainTargets() {
 }
 bool ChainPanel::testSidechainDock() {
     bool found=false;
-    for(int row=0;row<processor.activeSlotCount();++row) {
-        const int id=processor.slotIdAt(row);
+    for(int row=0;row<mainSlotCount();++row) {
+        const int id=mainSlotIdAt(row);
         auto* p=sidechainParameter(id);
         if(!p) {
             if(toggleSidechainLink(id))return false;
@@ -175,23 +175,38 @@ bool ChainPanel::testSidechainDock() {
         const bool old=sidechainLinked(id);
         const float oldWet=slotWet(id);
         const int oldType=processor.slotType(id);
-        const auto orderBefore=processor.slotIdAt(row);
+        const auto orderBefore=mainSlotIdAt(row);
         const bool changed=toggleSidechainLink(id) && sidechainLinked(id)!=old;
         const bool restored=toggleSidechainLink(id) && sidechainLinked(id)==old;
         if(!changed || !restored || slotWet(id)!=oldWet ||
-           processor.slotType(id)!=oldType || processor.slotIdAt(row)!=orderBefore)return false;
+           processor.slotType(id)!=oldType || mainSlotIdAt(row)!=orderBefore)return false;
     }
     return found;
 }
 void ChainPanel::clampScroll() {
-    scrollOffset=juce::jlimit(0,juce::jmax(0,processor.activeSlotCount()-visibleRows),scrollOffset);
+    scrollOffset=juce::jlimit(0,juce::jmax(0,mainSlotCount()-visibleRows),scrollOffset);
 }
 int ChainPanel::rowAt(int y) const {
     const int relative=y-rowStart;
     if(relative<0||relative>=rowStep*SkellPresetAudioProcessor::slotCount)return -1;
     if(relative%rowStep>=rowHeight || relative/rowStep>=visibleRows)return -1;
     const int idx=scrollOffset+relative/rowStep;
-    return idx<processor.activeSlotCount()?idx:-1;
+    return idx<mainSlotCount()?idx:-1;
+}
+int ChainPanel::mainSlotCount() const noexcept {
+    int count=0;
+    for(int pos=0;pos<processor.activeSlotCount();++pos)
+        if(processor.auxLane(processor.slotIdAt(pos))==0)++count;
+    return count;
+}
+int ChainPanel::physicalPosition(int row) const noexcept {
+    if(row<0)return -1;
+    for(int pos=0;pos<processor.activeSlotCount();++pos)
+        if(processor.auxLane(processor.slotIdAt(pos))==0&&row--==0)return pos;
+    return -1;
+}
+int ChainPanel::mainSlotIdAt(int row) const noexcept {
+    const auto pos=physicalPosition(row);return pos>=0?processor.slotIdAt(pos):-1;
 }
 void ChainPanel::paint(juce::Graphics& g) {
     Theme::selectFor(processor.state);
@@ -206,10 +221,10 @@ void ChainPanel::paint(juce::Graphics& g) {
         g.setColour(Theme::muted.withAlpha(.40f));g.drawEllipse(x-2.f,y-2.f,4.f,4.f,.8f);
     }
     clampScroll();
-    const int active=processor.activeSlotCount();
+    const int active=mainSlotCount();
     int links=0,occupied=0;
     for(int row=0;row<active;++row){
-        const int id=processor.slotIdAt(row);
+        const int id=mainSlotIdAt(row);
         if(processor.slotType(id)!=SkellPresetAudioProcessor::Empty)++occupied;
         if(sidechainLinked(id))++links;
     }
@@ -219,7 +234,7 @@ void ChainPanel::paint(juce::Graphics& g) {
         {12,27,82,14},9.f,dockingDrag?Theme::green:Theme::muted);
     for(int visual=0;visual<visibleRows && scrollOffset+visual<active;++visual) {
         const int row=scrollOffset+visual;
-        const int slot=processor.slotIdAt(row),top=rowStart+rowStep*visual;
+        const int slot=mainSlotIdAt(row),top=rowStart+rowStep*visual;
         auto box=juce::Rectangle<float>(10.f,(float)top,196.f,(float)rowHeight);
         auto* on=processor.state.getRawParameterValue("s"+juce::String(slot+1)+"_on");
         const int type=processor.slotType(slot);
@@ -366,8 +381,9 @@ void ChainPanel::paint(juce::Graphics& g) {
     const auto add=juce::Rectangle<float>(10.f,(float)addTop,196.f,(float)addHeight);
     g.setColour(Theme::panelAlt.withAlpha(.78f));g.fillRoundedRectangle(add,6.f);
     g.setColour(Theme::stroke.withAlpha(.90f));g.drawRoundedRectangle(add,6.f,1.f);
-    Theme::fittedText(g,active==16?juce::String("16/16 SLOTS ALLOCATED"):"+ ADD SLOT  ("+juce::String(active)+"/16)",
-        {18,addTop+5,180,23},11.6f,active==16?Theme::muted:Theme::green,true,juce::Justification::centred);
+    const int allocated=processor.activeSlotCount();
+    Theme::fittedText(g,allocated==16?juce::String("16/16 SLOTS ALLOCATED"):"+ ADD SLOT  ("+juce::String(allocated)+"/16)",
+        {18,addTop+5,180,23},11.6f,allocated==16?Theme::muted:Theme::green,true,juce::Justification::centred);
     // The dock fits the unused footer without shrinking the eight-row viewport.
     // Cable spine terminates in the real vocal-source link box; rack-side
     // scrolling and left/right docking retain the same local geometry.
@@ -375,7 +391,7 @@ void ChainPanel::paint(juce::Graphics& g) {
         g.setColour(Theme::green.withAlpha(.57f));
         int firstLinked=-1;
         for(int v=0;v<visibleRows && scrollOffset+v<active;++v)
-            if(sidechainLinked(processor.slotIdAt(scrollOffset+v))){
+            if(sidechainLinked(mainSlotIdAt(scrollOffset+v))){
                 firstLinked=rowStart+rowStep*v+37;break;
             }
         if(firstLinked>=0) {
@@ -387,11 +403,12 @@ void ChainPanel::paint(juce::Graphics& g) {
     g.setColour(Theme::panelAlt);g.fillRoundedRectangle(dock,5.f);
     g.setColour(Theme::stroke.withAlpha(.7f));
     g.drawRoundedRectangle(dock,5.f,.85f);
-    Theme::text(g,links?"SIDECHAIN":"ADD SIDECHAIN",{18,dockTop+3,116,17},11.f,Theme::white,true);
+    int sends=0;for(int lane=1;lane<=SkellPresetAudioProcessor::auxRackCount;++lane)if(processor.auxRackEnabled(lane))++sends;
+    Theme::text(g,(links||sends)?"SIDECHAIN":"ADD SIDECHAIN",{18,dockTop+3,116,17},11.f,Theme::white,true);
     const auto linkButton=juce::Rectangle<float>(137.f,(float)dockTop+3.f,62.f,19.f);
     g.setColour(Theme::stroke.withAlpha(.58f));g.fillRoundedRectangle(linkButton,4.f);
-    Theme::text(g,links?"EDIT  >":"ADD  >",{137,dockTop+3,62,19},10.f,Theme::green,true,juce::Justification::centred);
-    Theme::fittedText(g,juce::String(links)+(links==1?" LINKED EFFECT":" LINKED EFFECTS"),{18,dockTop+23,181,18},10.f,links?Theme::green:Theme::muted,true);
+    Theme::text(g,(links||sends)?"EDIT  >":"ADD  >",{137,dockTop+3,62,19},10.f,Theme::green,true,juce::Justification::centred);
+    Theme::fittedText(g,sends?juce::String(sends)+(sends==1?" SEND RACK":" SEND RACKS"):juce::String(links)+(links==1?" LINKED EFFECT":" LINKED EFFECTS"),{18,dockTop+23,181,18},10.f,(links||sends)?Theme::green:Theme::muted,true);
     // Reordering remains available through gestures and the context menu.
     // The visible FX movement/status strip is intentionally removed.
     if(contextOpen&&(!contextOverlay||!contextOverlay->isVisible()))paintContextMenu(g);
@@ -425,8 +442,10 @@ void ChainPanel::paintContextMenu(juce::Graphics& g) {
  }
 
 void ChainPanel::refreshIfChanged() {
-    const int currentSlots=processor.activeSlotCount();
-    bool changed=!visualSnapshotValid || currentSlots!=lastSlotCount;
+    const int currentSlots=mainSlotCount();
+    int enabledSends=0;for(int lane=1;lane<=SkellPresetAudioProcessor::auxRackCount;++lane)if(processor.auxRackEnabled(lane))enabledSends|=1<<lane;
+    bool changed=!visualSnapshotValid || currentSlots!=lastSlotCount || enabledSends!=lastSends;
+    lastSends=enabledSends;
     lastSlotCount=currentSlots;
     clampScroll();
     if(contextOpen && contextPosition()<0){
@@ -436,7 +455,7 @@ void ChainPanel::refreshIfChanged() {
         finishWetGesture();changed=true;
     }
     for(int row=0;row<currentSlots;++row) {
-        const int slot=processor.slotIdAt(row);
+        const int slot=mainSlotIdAt(row);
         const auto prefix="s"+juce::String(slot+1)+"_";
         const auto* enabled=processor.state.getRawParameterValue(prefix+"on");
         const int wetPercent=juce::jlimit(0,100,juce::roundToInt(slotWet(slot)*100.f));
@@ -452,8 +471,8 @@ void ChainPanel::refreshIfChanged() {
 }
 int ChainPanel::contextPosition() const noexcept {
     if(contextSlot<0)return -1;
-    for(int row=0;row<processor.activeSlotCount();++row)
-        if(processor.slotIdAt(row)==contextSlot)return row;
+    for(int row=0;row<mainSlotCount();++row)
+        if(mainSlotIdAt(row)==contextSlot)return row;
     return -1;
 }
 int ChainPanel::contextActionAt(int x,int y,int top) noexcept {
@@ -467,7 +486,7 @@ bool ChainPanel::contextActionEnabled(int index) const noexcept {
     if(index==7)return sidechainParameter(contextSlot)!=nullptr;
     const bool nonEmpty=processor.slotType(contextSlot)!=SkellPresetAudioProcessor::Empty;
     if(index==2)return pos>0 && nonEmpty;
-    if(index==3)return pos+1<processor.activeSlotCount() && nonEmpty;
+    if(index==3)return pos+1<mainSlotCount() && nonEmpty;
     if(index==4 || index==5)return nonEmpty;
     return true;
 }
@@ -504,7 +523,7 @@ void ChainPanel::selectContextAction(int index) {
     dismissContext();
     if(position<0)return;
     if(index==2 && position>0)movePhysicalSlot(physical,position-1);
-    if(index==3 && position+1<processor.activeSlotCount())
+    if(index==3 && position+1<mainSlotCount())
         movePhysicalSlot(physical,position+1);
     if(index==4)toggleSlotPower(physical);
     if(index==5) {
@@ -522,16 +541,16 @@ void ChainPanel::selectContextAction(int index) {
     repaint();
 }
 void ChainPanel::removeEffectAt(int position) {
-    if(position<0 || position>=processor.activeSlotCount())return;
-    const int physical=processor.slotIdAt(position);
+    if(position<0 || position>=mainSlotCount())return;
+    const int physical=mainSlotIdAt(position);
     if(processor.slotType(physical)==SkellPresetAudioProcessor::Empty)return;
     if(onBeforeRemove)onBeforeRemove();
     cancelPointerGestures();
     if(processor.activeSlotCount()<=SkellPresetAudioProcessor::defaultSlotCount) {
         processor.setSlotOn(physical,false);
         processor.setSlotType(physical,SkellPresetAudioProcessor::Empty);
-        processor.reorderSlot(position,processor.activeSlotCount()-1);
-    } else processor.removeRackSlot(position);
+        processor.reorderSlot(physicalPosition(position),processor.activeSlotCount()-1);
+    } else processor.removeRackSlot(physicalPosition(position));
     selected=-1;clampScroll();visualSnapshotValid=false;
     if(onAfterRemove)onAfterRemove();
     if(onClearSelection)onClearSelection();
@@ -544,7 +563,7 @@ void ChainPanel::addModule() {
     const int slot=processor.appendRackSlot();
     if(onAfterRemove)onAfterRemove();
     if(slot<0)return;
-    scrollOffset=juce::jmax(0,processor.activeSlotCount()-visibleRows);
+    scrollOffset=juce::jmax(0,mainSlotCount()-visibleRows);
     selected=slot;
     if(onSelection)onSelection(slot);
     // The plus button must open the searchable, movable library directly,
@@ -566,16 +585,16 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e) {
         openSidechainTargets();return;
     }
     // Rail clicks/drag move only the viewport; no audio order changes.
-    if(!e.mods.isPopupMenu() && processor.activeSlotCount()>visibleRows &&
+    if(!e.mods.isPopupMenu() && mainSlotCount()>visibleRows &&
        e.x>=205 && e.x<getWidth() &&
        e.y>=rowStart && e.y<rowStart+visibleRows*rowStep-4) {
         const float railTop=(float)rowStart;
         const float railHeight=(float)(visibleRows*rowStep-4);
         const float thumbHeight=railHeight*(float)visibleRows/
-            (float)processor.activeSlotCount();
+            (float)mainSlotCount();
         const float thumbY=railTop+
             (railHeight-thumbHeight)*(float)scrollOffset/
-            (float)(processor.activeSlotCount()-visibleRows);
+            (float)(mainSlotCount()-visibleRows);
         railGrabOffset=(float)e.y>=thumbY && (float)e.y<=thumbY+thumbHeight
             ?(float)e.y-thumbY:thumbHeight*.5f;
         railDragging=true;railHovered=true;
@@ -606,7 +625,7 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e) {
         // VISUAL control should leave the current effect editor.
         return;
     }
-    const auto slot=processor.slotIdAt(index);
+    const auto slot=mainSlotIdAt(index);
     if(e.mods.isPopupMenu()){popupFor(slot,e.getScreenPosition());return;}
     if(e.x>=28 && e.x<50 && (e.y-rowStart)%rowStep>=26 && e.getNumberOfClicks()==1){removeEffectAt(index);return;}
     if(e.x>=powerControlLeft && e.x<powerControlRight) {
@@ -657,7 +676,7 @@ void ChainPanel::mouseDrag(const juce::MouseEvent& e) {
         dragging=true;dragFrom=pendingFrom;dragTo=pendingFrom;
     }
     if(dragging) {
-        dragTo=juce::jlimit(0,processor.activeSlotCount()-1,scrollOffset+(e.y-rowStart)/rowStep);
+        dragTo=juce::jlimit(0,mainSlotCount()-1,scrollOffset+(e.y-rowStart)/rowStep);
         repaint();
     }
 }
@@ -670,7 +689,7 @@ void ChainPanel::mouseUp(const juce::MouseEvent& e) {
         finishWetGesture();
         const int hoverRow=(e.x>=wetControlLeft && e.x<=wetControlRight)?
             rowAt(e.y):-1;
-        hoveredWetSlot=hoverRow>=0?processor.slotIdAt(hoverRow):-1;
+        hoveredWetSlot=hoverRow>=0?mainSlotIdAt(hoverRow):-1;
         repaint();return;
     }
     if(dockingDrag) {
@@ -690,7 +709,7 @@ void ChainPanel::mouseDoubleClick(const juce::MouseEvent& e) {
     if(e.mods.isPopupMenu() || !e.mods.isLeftButtonDown() || contextOpen)return;
     const int row=rowAt(e.y);
     if(row<0 || e.x<10 || e.x>powerControlRight)return;
-    const int slot=processor.slotIdAt(row);
+    const int slot=mainSlotIdAt(row);
     if(e.x>=28 && e.x<50 && (e.y-rowStart)%rowStep>=26)return;
     if(e.x>=powerControlLeft)return; // power is a single-click switch
     if(e.x>=wetControlLeft) {
@@ -706,7 +725,7 @@ void ChainPanel::mouseDoubleClick(const juce::MouseEvent& e) {
     selectAndReplace(row);
 }
 void ChainPanel::mouseMove(const juce::MouseEvent& e) {
-    const bool nextRail=processor.activeSlotCount()>visibleRows &&
+    const bool nextRail=mainSlotCount()>visibleRows &&
         e.x>=205 && e.x<getWidth() &&
         e.y>=rowStart && e.y<rowStart+visibleRows*rowStep-4;
     if(railHovered!=nextRail){railHovered=nextRail;repaint();}
@@ -729,7 +748,7 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         return;
     }
     const int next=(e.x>=10 && e.x<=206)?rowAt(e.y):-1;
-    const int hoveredPhysical=next>=0?processor.slotIdAt(next):-1;
+    const int hoveredPhysical=next>=0?mainSlotIdAt(next):-1;
     if(wheelTargetSlot>=0 &&
        (std::abs(e.x-lastWheelX)>12 || std::abs(e.y-lastWheelY)>10)) {
         wheelTargetSlot=-1;
@@ -751,7 +770,7 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         setTooltip("Remove effect (undo available for native rack)");setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
     else if(next>=0 && e.x>=wetControlLeft && e.x<wetControlRight) {
-        const int physical=processor.slotIdAt(next);
+        const int physical=mainSlotIdAt(next);
         if(processor.slotType(physical)==SkellPresetAudioProcessor::Empty) {
             setTooltip("Empty rack slot: double-click its name to add an effect");
             setMouseCursor(juce::MouseCursor::NormalCursor);
@@ -764,7 +783,7 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         setTooltip("Click green dot to enable / bypass this effect");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     } else if(next>=0) {
-        const int physical=processor.slotIdAt(next);
+        const int physical=mainSlotIdAt(next);
         const auto hosted=processor.slotType(physical)==SkellPresetAudioProcessor::ExternalVST3
             ?processor.hostedVST3Name(physical):juce::String{};
         setTooltip((hosted.isNotEmpty()?hosted+" / ":"")+
@@ -784,12 +803,12 @@ bool ChainPanel::movePhysicalSlot(int physical,int destination){
     if(physical<0 || physical>=SkellPresetAudioProcessor::slotCount ||
        processor.slotType(physical)==SkellPresetAudioProcessor::Empty)return false;
     int from=-1;
-    for(int i=0;i<processor.activeSlotCount();++i)
-        if(processor.slotIdAt(i)==physical){from=i;break;}
-    if(from<0 || destination<0 || destination>=processor.activeSlotCount() ||
+    for(int i=0;i<mainSlotCount();++i)
+        if(mainSlotIdAt(i)==physical){from=i;break;}
+    if(from<0 || destination<0 || destination>=mainSlotCount() ||
        from==destination)return false;
     if(onBeforeRemove)onBeforeRemove();
-    processor.reorderSlot(from,destination);
+    processor.reorderSlot(physicalPosition(from),physicalPosition(destination));
     if(onAfterRemove)onAfterRemove();
     selectPhysical(physical);
     moveNotice=juce::String("FX ")+juce::String(from+1)+"  "+
@@ -800,8 +819,8 @@ bool ChainPanel::movePhysicalSlot(int physical,int destination){
 }
 void ChainPanel::selectPhysical(int physical){
     int position=-1;
-    for(int i=0;i<processor.activeSlotCount();++i)
-        if(processor.slotIdAt(i)==physical){position=i;break;}
+    for(int i=0;i<mainSlotCount();++i)
+        if(mainSlotIdAt(i)==physical){position=i;break;}
     if(position<0)return;
     // Keep the moved/keyboard-selected effect in the visible eight-row view.
     if(position<scrollOffset)scrollOffset=position;
@@ -815,7 +834,7 @@ void ChainPanel::selectPhysical(int physical){
     repaint();
 }
 void ChainPanel::moveRailTo(int y){
-    const int count=processor.activeSlotCount();
+    const int count=mainSlotCount();
     if(count<=visibleRows)return;
     const float height=(float)(visibleRows*rowStep-4);
     const float thumbHeight=height*(float)visibleRows/(float)count;
@@ -838,7 +857,7 @@ int ChainPanel::wheelRegionAt(int x,int y,bool shift) const{
     if(row<0)return 0;
     if(x>=wetControlLeft && x<=wetControlRight)return 2;
     // Effect name/grip: reorder. Wet control: trim. Power/gutter/Shift: scroll.
-    return x>=10&&x<wetControlLeft&&processor.slotType(processor.slotIdAt(row))!=SkellPresetAudioProcessor::Empty?1:0;
+    return x>=10&&x<wetControlLeft&&processor.slotType(mainSlotIdAt(row))!=SkellPresetAudioProcessor::Empty?1:0;
 }
 void ChainPanel::applyEffectWheel(int physical,float deltaY){
     if(!std::isfinite(deltaY) || deltaY==0.f)return;
@@ -857,8 +876,8 @@ void ChainPanel::applyEffectWheel(int physical,float deltaY){
     if(std::abs(effectWheelCarry)<.45f)return;
     effectWheelCarry=0.f;
     int position=-1;
-    for(int i=0;i<processor.activeSlotCount();++i)
-        if(processor.slotIdAt(i)==physical){position=i;break;}
+    for(int i=0;i<mainSlotCount();++i)
+        if(mainSlotIdAt(i)==physical){position=i;break;}
     if(position<0)return;
     const int next=position+(deltaY<0.f?1:-1);
     movePhysicalSlot(physical,next);
@@ -890,31 +909,31 @@ bool ChainPanel::keyPressed(const juce::KeyPress& key){
     const bool command=key.getModifiers().isCommandDown();
     const bool shift=key.getModifiers().isShiftDown();
     int position=-1;
-    for(int i=0;i<processor.activeSlotCount();++i)
-        if(processor.slotIdAt(i)==selected){position=i;break;}
-    if(position<0 && processor.activeSlotCount()>0)position=0;
+    for(int i=0;i<mainSlotCount();++i)
+        if(mainSlotIdAt(i)==selected){position=i;break;}
+    if(position<0 && mainSlotCount()>0)position=0;
     if(position<0)return false;
     const int code=key.getKeyCode();
     if(code==juce::KeyPress::upKey || code==juce::KeyPress::downKey){
         const int delta=code==juce::KeyPress::upKey?-1:1;
         if(command){
-            movePhysicalSlot(processor.slotIdAt(position),position+delta);
+            movePhysicalSlot(mainSlotIdAt(position),position+delta);
         } else if(shift){
             applyWheelDelta(delta<0?.5f:-.5f);
         } else {
-            const int next=juce::jlimit(0,processor.activeSlotCount()-1,
+            const int next=juce::jlimit(0,mainSlotCount()-1,
                 position+delta);
-            selectPhysical(processor.slotIdAt(next));
+            selectPhysical(mainSlotIdAt(next));
         }
         return true;
     }
     if(code==juce::KeyPress::homeKey || code==juce::KeyPress::endKey){
         const int target=code==juce::KeyPress::homeKey
-            ?0:processor.activeSlotCount()-1;
+            ?0:mainSlotCount()-1;
         if(command && shift)
-            movePhysicalSlot(processor.slotIdAt(position),target);
+            movePhysicalSlot(mainSlotIdAt(position),target);
         else if(!command)
-            selectPhysical(processor.slotIdAt(target));
+            selectPhysical(mainSlotIdAt(target));
         return true;
     }
     if(code==juce::KeyPress::pageUpKey ||
@@ -922,24 +941,24 @@ bool ChainPanel::keyPressed(const juce::KeyPress& key){
         const int delta=code==juce::KeyPress::pageUpKey
             ?-(visibleRows-1):visibleRows-1;
         scrollOffset=juce::jlimit(0,
-            juce::jmax(0,processor.activeSlotCount()-visibleRows),
+            juce::jmax(0,mainSlotCount()-visibleRows),
             scrollOffset+delta);
         moveNotice={};hoveredRow=-1;visualSnapshotValid=false;repaint();
         return true;
     }
     if((code==juce::KeyPress::deleteKey || code==juce::KeyPress::backspaceKey) && selected>=0){removeEffectAt(position);return true;}
     if(code==juce::KeyPress::returnKey){
-        selectPhysical(processor.slotIdAt(position));
+        selectPhysical(mainSlotIdAt(position));
         return true;
     }
     if(command && (code=='R' || code=='r')){
         selectAndReplace(position);return true;
     }
     if(command && (code=='B' || code=='b')){
-        toggleSlotPower(processor.slotIdAt(position));return true;
+        toggleSlotPower(mainSlotIdAt(position));return true;
     }
     if(command && code=='0'){
-        const int physical=processor.slotIdAt(position);
+        const int physical=mainSlotIdAt(position);
         const auto name="s"+juce::String(physical+1)+"_wet";
         if(processor.slotType(physical)!=SkellPresetAudioProcessor::Empty)
             if(auto* parameter=processor.state.getParameter(name)){
@@ -960,7 +979,7 @@ void ChainPanel::applyWheelDelta(float deltaY) {
     const int direction=railWheelCarry<0.f?1:-1;
     railWheelCarry=0.f;
     const int next=juce::jlimit(0,
-        juce::jmax(0,processor.activeSlotCount()-visibleRows),scrollOffset+direction);
+        juce::jmax(0,mainSlotCount()-visibleRows),scrollOffset+direction);
     if(next!=scrollOffset){scrollOffset=next;hoveredRow=-1;hoveredWetSlot=-1;
         moveNotice={};
         visualSnapshotValid=false;repaint();}
@@ -989,7 +1008,7 @@ void ChainPanel::mouseWheelMove(const juce::MouseEvent& event,
     const int row=rowAt(event.y);
     if(region==2 && row>=0){
         wheelTargetSlot=-1;
-        applyWetWheel(processor.slotIdAt(row),wheel.deltaY);
+        applyWetWheel(mainSlotIdAt(row),wheel.deltaY);
         return;
     }
     if(region==1 && row>=0){
@@ -1001,7 +1020,7 @@ void ChainPanel::mouseWheelMove(const juce::MouseEvent& event,
                                std::abs(event.y-lastWheelY)<=10;
         const int physical=wheelTargetSlot>=0 &&
             now-lastWheelEventMs<360. && samePointer
-            ?wheelTargetSlot:processor.slotIdAt(row);
+            ?wheelTargetSlot:mainSlotIdAt(row);
         lastWheelX=event.x;lastWheelY=event.y;
         applyEffectWheel(physical,wheel.deltaY);
         return;
@@ -1013,7 +1032,7 @@ void ChainPanel::mouseWheelMove(const juce::MouseEvent& event,
 bool ChainPanel::testWheelRegions(){
     // The three controls must remain independent at the first rack row.
     const int y=rowStart+rowHeight/2;
-    return wheelRegionAt(100,y,false)==(processor.slotType(processor.slotIdAt(rowAt(y)))==SkellPresetAudioProcessor::Empty?0:1) &&
+    return wheelRegionAt(100,y,false)==(processor.slotType(mainSlotIdAt(rowAt(y)))==SkellPresetAudioProcessor::Empty?0:1) &&
            wheelRegionAt(165,y,false)==2 &&
            wheelRegionAt(193,y,false)==0 &&
            wheelRegionAt(209,y,false)==0 &&
@@ -1030,10 +1049,10 @@ bool ChainPanel::testWheelRegions(){
            contextActionAt(13,50+contextHeader+7*contextStep+contextRowHeight,50)==-1;
 }
 bool ChainPanel::testProgrammaticSelectionReveal(){
-    if(processor.activeSlotCount()<=visibleRows)return false;
+    if(mainSlotCount()<=visibleRows)return false;
     const int oldSelection=selected,oldScroll=scrollOffset;
-    const int last=processor.activeSlotCount()-1;
-    const int target=processor.slotIdAt(last);
+    const int last=mainSlotCount()-1;
+    const int target=mainSlotIdAt(last);
     scrollOffset=0;
     setSelectedSlot(target);
     const bool revealed=selected==target &&
@@ -1043,12 +1062,12 @@ bool ChainPanel::testProgrammaticSelectionReveal(){
     return revealed;
 }
 bool ChainPanel::testRackRailNavigation(){
-    const int count=processor.activeSlotCount();
+    const int count=mainSlotCount();
     if(count<=visibleRows)return false;
     const int previousScroll=scrollOffset;
     const float previousGrab=railGrabOffset;
     std::array<int,SkellPresetAudioProcessor::slotCount> order{};
-    for(int i=0;i<count;++i)order[(size_t)i]=processor.slotIdAt(i);
+    for(int i=0;i<count;++i)order[(size_t)i]=mainSlotIdAt(i);
     // Exercise the actual mouse handlers, not just the geometry helper.
     // Grab the middle of the thumb, drag to both extremes, and release.
     dismissContext();scrollOffset=0;railGrabOffset=0.f;
@@ -1071,41 +1090,41 @@ bool ChainPanel::testRackRailNavigation(){
     mouseUp(event(down,false,true));
     bool valid=grabbed && atBottom && atTop && !railDragging;
     for(int i=0;i<count;++i)
-        valid=valid && processor.slotIdAt(i)==order[(size_t)i];
+        valid=valid && mainSlotIdAt(i)==order[(size_t)i];
     scrollOffset=previousScroll;railGrabOffset=previousGrab;
     visualSnapshotValid=false;repaint();
     return valid;
 }
 bool ChainPanel::testWheelReordersPhysicalEffect(){
-    const int count=processor.activeSlotCount();
+    const int count=mainSlotCount();
     if(count<3)return false;
-    const int first=processor.slotIdAt(0),second=processor.slotIdAt(1);
+    const int first=mainSlotIdAt(0),second=mainSlotIdAt(1);
     if(processor.slotType(first)==SkellPresetAudioProcessor::Empty)return false;
     std::array<int,SkellPresetAudioProcessor::slotCount> before{};
-    for(int i=0;i<count;++i)before[(size_t)i]=processor.slotIdAt(i);
+    for(int i=0;i<count;++i)before[(size_t)i]=mainSlotIdAt(i);
     const int oldSelected=selected,oldScroll=scrollOffset;
     const auto previousNotice=moveNotice;
     const float priorWet=slotWet(first);
     wheelTargetSlot=-1;effectWheelCarry=0.f;lastWheelEventMs=0.;
     applyEffectWheel(first,-.5f);
-    const bool down=processor.slotIdAt(1)==first &&
-        processor.slotIdAt(0)==second;
+    const bool down=mainSlotIdAt(1)==first &&
+        mainSlotIdAt(0)==second;
     applyEffectWheel(first,-.5f); // same physical ID, not the replacement row
-    const bool downTwice=processor.slotIdAt(2)==first;
+    const bool downTwice=mainSlotIdAt(2)==first;
     applyEffectWheel(first,.5f);
     applyEffectWheel(first,.5f);
     bool restored=true;
     for(int i=0;i<count;++i)
-        restored=restored && processor.slotIdAt(i)==before[(size_t)i];
+        restored=restored && mainSlotIdAt(i)==before[(size_t)i];
     if(!restored){
         int position=-1;
         for(int i=0;i<count;++i)
-            if(processor.slotIdAt(i)==first)position=i;
-        if(position>=0)processor.reorderSlot(position,0);
+            if(mainSlotIdAt(i)==first)position=i;
+        if(position>=0)processor.reorderSlot(physicalPosition(position),physicalPosition(0));
     }
     bool finalOrder=true;
     for(int i=0;i<count;++i)
-        finalOrder=finalOrder && processor.slotIdAt(i)==before[(size_t)i];
+        finalOrder=finalOrder && mainSlotIdAt(i)==before[(size_t)i];
     selected=oldSelected;scrollOffset=oldScroll;clampScroll();
     moveNotice=previousNotice;
     wheelTargetSlot=-1;effectWheelCarry=0.f;lastWheelEventMs=0.;
@@ -1114,9 +1133,9 @@ bool ChainPanel::testWheelReordersPhysicalEffect(){
            std::abs(slotWet(first)-priorWet)<.00001f;
 }
 bool ChainPanel::testRackKeyboardNavigation(){
-    const int count=processor.activeSlotCount();
+    const int count=mainSlotCount();
     if(count<=visibleRows || count<2)return false;
-    const int first=processor.slotIdAt(0),second=processor.slotIdAt(1);
+    const int first=mainSlotIdAt(0),second=mainSlotIdAt(1);
     if(processor.slotType(first)==SkellPresetAudioProcessor::Empty)return false;
     const int oldSelected=selected,oldScroll=scrollOffset;
     const auto oldNotice=moveNotice;
@@ -1128,11 +1147,11 @@ bool ChainPanel::testRackKeyboardNavigation(){
     keyPressed(juce::KeyPress(juce::KeyPress::upKey,plain,0));
     const bool arrowUp=selected==first;
     keyPressed(juce::KeyPress(juce::KeyPress::downKey,command,0));
-    const bool moveDown=processor.slotIdAt(1)==first;
+    const bool moveDown=mainSlotIdAt(1)==first;
     keyPressed(juce::KeyPress(juce::KeyPress::upKey,command,0));
-    const bool moveUp=processor.slotIdAt(0)==first;
+    const bool moveUp=mainSlotIdAt(0)==first;
     keyPressed(juce::KeyPress(juce::KeyPress::endKey,plain,0));
-    const bool end=selected==processor.slotIdAt(count-1) &&
+    const bool end=selected==mainSlotIdAt(count-1) &&
         scrollOffset==count-visibleRows;
     keyPressed(juce::KeyPress(juce::KeyPress::homeKey,plain,0));
     const bool home=selected==first && scrollOffset==0;
@@ -1144,20 +1163,20 @@ bool ChainPanel::testRackKeyboardNavigation(){
     moveNotice=oldNotice;visualSnapshotValid=false;repaint();
     return arrowDown && arrowUp && moveDown && moveUp &&
            end && home && pageDown && pageUp &&
-           processor.slotIdAt(0)==first && processor.slotIdAt(1)==second;
+           mainSlotIdAt(0)==first && mainSlotIdAt(1)==second;
 }
 bool ChainPanel::testWheelScrollDoesNotReorder() {
-    if(processor.activeSlotCount()<=visibleRows)return false;
+    if(mainSlotCount()<=visibleRows)return false;
     const int oldScroll=scrollOffset;
     std::array<int,SkellPresetAudioProcessor::slotCount> before{};
-    for(int i=0;i<processor.activeSlotCount();++i)
-        before[(size_t)i]=processor.slotIdAt(i);
+    for(int i=0;i<mainSlotCount();++i)
+        before[(size_t)i]=mainSlotIdAt(i);
     scrollOffset=0;
     railWheelCarry=0.f;
     applyWheelDelta(-.55f);
     bool valid=scrollOffset==1;
-    for(int i=0;i<processor.activeSlotCount();++i)
-        valid=valid && before[(size_t)i]==processor.slotIdAt(i);
+    for(int i=0;i<mainSlotCount();++i)
+        valid=valid && before[(size_t)i]==mainSlotIdAt(i);
     scrollOffset=oldScroll;
     railWheelCarry=0.f;
     visualSnapshotValid=false;
@@ -1165,8 +1184,8 @@ bool ChainPanel::testWheelScrollDoesNotReorder() {
     return valid;
 }
 bool ChainPanel::testWheelWetAndRack() {
-    if(processor.activeSlotCount()<=visibleRows)return false;
-    const int physical=processor.slotIdAt(0);
+    if(mainSlotCount()<=visibleRows)return false;
+    const int physical=mainSlotIdAt(0);
     if(processor.slotType(physical)==SkellPresetAudioProcessor::Empty)return false;
     const float previous=slotWet(physical);
     const int previousScroll=scrollOffset;
