@@ -680,7 +680,7 @@ void PresetBrowser::resized(){
     thumbnailView.setColour(juce::TextButton::textColourOffId,!listMode&&!showcaseMode?Theme::green:Theme::muted);
     listView.setColour(juce::TextButton::textColourOffId,!showcaseMode?Theme::green:Theme::muted);
     directoryBack.setVisible(!detailsOpen && hasDirectoryParent());
-    directoryBack.setBounds(185,9,61,28);
+    directoryBack.setBounds(18,9,60,28);
     detailsButton.setBounds(18,detailsOpen?62:getHeight()-38,exhibition?142:166,28);
     flImportButton.setVisible(true);
     flImportButton.setBounds(getWidth()-108,54,90,30);
@@ -1758,6 +1758,9 @@ bool PresetBrowser::testBrowserLayoutForTest() {
            sortPicker.isVisible()!=(!expanded && directoryMode()==DirectoryMode::none) ||
            !bounds.contains(directoryBack.getBounds()) ||
            directoryBack.getBounds().intersects(sortPicker.getBounds()) ||
+           directoryBack.getBounds().intersects(search.getBounds()) ||
+           directoryBack.getBounds().intersects(showcaseView.getBounds()) ||
+           directoryBack.getRight()>88 ||
            directoryBack.isVisible()!=(!expanded && hasDirectoryParent()))return false;
         if(search.isEnabled()==expanded || importButton.isVisible()!=expanded ||
            exportButton.isVisible()!=expanded || saveAsButton.isVisible()!=expanded ||
@@ -2361,11 +2364,12 @@ void PresetBrowser::paint(juce::Graphics&g) {
     g.setColour(Theme::muted);g.drawEllipse(30.f,60.f,12.f,12.f,1.5f);g.drawLine(40.f,70.f,46.f,76.f,1.5f);
     }
     g.setColour(Theme::stroke.withAlpha(.65f));g.drawHorizontalLine(103,18.f,(float)getWidth()-18.f);
-    g.setColour(Theme::green.withAlpha(.82f));g.fillRoundedRectangle(juce::Rectangle<float>(18.f,13.f,3.f,19.f),1.5f);
+    const bool showBack=!detailsOpen && hasDirectoryParent();
+    if(!showBack){g.setColour(Theme::green.withAlpha(.82f));g.fillRoundedRectangle(juce::Rectangle<float>(18.f,13.f,3.f,19.f),1.5f);}
     g.setColour(Theme::stroke.withAlpha(.7f));
     if(!showcaseMode||detailsOpen)g.drawVerticalLine(196,105.f,(float)getHeight()-15.f);
     Theme::text(g,detailsOpen?"MANAGE LIBRARY":"PRESET BROWSER",
-                {29,11,151,24},13.5f,Theme::white,true);
+                {showBack?88:29,11,151,24},13.5f,Theme::white,true);
     const auto directory=directoryMode();
     const auto entries=directory==DirectoryMode::none?filtered():std::vector<int>{};
     const auto cards=directory==DirectoryMode::none?std::vector<DirectoryCard>{}:directoryCards();
@@ -2379,7 +2383,7 @@ void PresetBrowser::paint(juce::Graphics&g) {
     const int visibleCount=directory==DirectoryMode::none?(int)entries.size():(int)cards.size();
     juce::ScopedValueSetter<int> countScope(frameResultCount,visibleCount);
     if(!detailsOpen)Theme::fittedText(g,location+"  /  " +juce::String(visibleCount),
-        {hasDirectoryParent()?252:188,12,std::max(0,getWidth()-(hasDirectoryParent()?483:419)),23},11.5f,Theme::muted,true,juce::Justification::centredLeft);
+        {showBack?244:188,12,std::max(0,getWidth()-(showBack?475:419)),23},11.5f,Theme::muted,true,juce::Justification::centredLeft);
     if(detailsOpen)
         Theme::text(g,"ESC TO RETURN",{getWidth()-204,11,150,25},
             10,Theme::muted,false,juce::Justification::centredRight);

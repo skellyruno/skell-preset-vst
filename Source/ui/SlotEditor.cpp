@@ -2145,7 +2145,7 @@ void SlotEditor::layoutParameterControls(int type){
 }
 bool SlotEditor::testPopupLayoutsForTest() const {
     const auto bounds=getLocalBounds();
-    if(getWidth()<906 || getHeight()<535)return false;
+    if(getWidth()<906 || getHeight()<561)return false;
     const juce::Component* popups[]{&modulePicker,&installedBrowser,&eqNodeMenu,
                                     &duckPanel,&vocalFeelStyles};
     for(const auto* popup:popups)
@@ -2219,8 +2219,10 @@ void SlotEditor::paint(juce::Graphics&g) {
     Theme::selectFor(processor.state);
     // ONE uninterrupted studio effect face. Controls and graph are inside
     // it; the former second box and duplicate knob panel are gone.
-    Theme::panelBox(g,{0,0,906.f,535.f},9.f);
-    Theme::workspaceFrame(g,{0,0,906.f,535.f});
+    // Follow the actual editor bounds so the frame ends at the rack footer.
+    const auto frame=getLocalBounds().toFloat();
+    Theme::panelBox(g,frame,9.f);
+    Theme::workspaceFrame(g,frame);
     g.setColour(Theme::stroke.withAlpha(.60f));
     g.drawHorizontalLine(65,20.f,886.f);
     const int type=processor.slotType(slot);
@@ -2253,11 +2255,17 @@ void SlotEditor::paint(juce::Graphics&g) {
                       {21,26,500,36},25,Theme::white,true);
     if(skellpreset::nativeFl::isType(type)){
         const bool ready=processor.nativeFlReady(slot);
-        Theme::panelBox(g,{35.f,100.f,836.f,310.f},8.f);
-        Theme::text(g,ready?"IMPORTED NATIVE FL STATE":"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
-        Theme::fittedText(g,ready?"Original saved engine settings / latency compensated":"Import a matching FL Studio preset using the top-right icon.",{58,181,780,58},18.f,Theme::white);
-        Theme::fittedText(g,"Use rack wet and bypass. Import an FL preset to change the saved settings.",{58,267,780,44},14.f,Theme::muted);
-        Theme::fittedText(g,"Native compatibility engine / FL audio parity not certified",{58,367,780,23},12.f,Theme::muted);
+        Theme::panelBox(g,{19.f,100.f,868.f,420.f},8.f);
+        Theme::text(g,"FL PRESET ENGINE",{43,119,560,22},12.f,Theme::muted,true);
+        Theme::text(g,ready?"PLAYBACK READY":"IMPORT REQUIRED",{43,145,820,38},25.f,ready?Theme::green:Theme::amber,true);
+        Theme::fittedText(g,ready?"Processed inside Skell Preset. FL Studio is not needed for saved-state playback.":"Choose a matching FL preset with the import button in the upper right.",{43,193,820,48},17.f,Theme::white);
+        g.setColour(Theme::stroke.withAlpha(.65f));
+        g.drawHorizontalLine(254,43.f,863.f);
+        Theme::text(g,"SETTINGS",{43,272,780,20},11.f,Theme::muted,true);
+        Theme::fittedText(g,ready?"Original imported controls are saved with this effect.":"No matching engine state loaded yet.",{43,296,820,39},17.f,Theme::white);
+        Theme::text(g,"EDITING",{43,350,780,20},11.f,Theme::muted,true);
+        Theme::fittedText(g,"Adjust wet and bypass in the rack. Import another FL preset to change the engine settings.",{43,374,820,56},16.f,Theme::white);
+        Theme::fittedText(g,"Compatibility engine  /  Exact FL audio parity not yet verified",{43,470,820,25},12.f,Theme::muted);
         return;
     }
     if(type==SkellPresetAudioProcessor::NativeCompressorFX){
