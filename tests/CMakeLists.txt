@@ -370,3 +370,11 @@ add_test(NAME SkellPresetBoundedStateEncodingTest COMMAND SkellPresetBoundedStat
 add_executable(SkellIsolatedAudioTransportTest test_isolated_audio_transport.cpp)
 target_compile_features(SkellIsolatedAudioTransportTest PRIVATE cxx_std_17)
 add_test(NAME SkellIsolatedAudioTransportTest COMMAND SkellIsolatedAudioTransportTest)
+
+if(UNIX AND NOT APPLE)
+    add_executable(SkellIsolatedAudioProcessTest test_isolated_audio_process.cpp)
+    target_compile_features(SkellIsolatedAudioProcessTest PRIVATE cxx_std_17)
+    target_link_libraries(SkellIsolatedAudioProcessTest PRIVATE Threads::Threads)
+    add_test(NAME SkellIsolatedAudioProcessTest COMMAND SkellIsolatedAudioProcessTest)
+    set_tests_properties(SkellIsolatedAudioProcessTest PROPERTIES TIMEOUT 20)
+endif()

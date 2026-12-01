@@ -520,3 +520,67 @@ jobs:
           path: build/alchemist-reference-ab.zip
           if-no-files-found: error
           retention-days: 30
+
+  isolated-host-trial-windows:
+    # Separate build artifact. Never replace the verified Skell Preset VST3.
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'codex/stability-audit-20261201' && !cancelled() && needs.quick4-source-cache.result == 'success' }}
+    needs: [quick4-source-cache]
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Quick4-offline-source-cache
+          path: trial-cache
+      - name: Reuse verified JUCE source cache
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force trial-deps | Out-Null
+          tar -xzf trial-cache/quick4-source-cache.tar.gz -C trial-deps juce PLUGIN_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'JUCE cache extraction failed' }
+          if ((Get-Content trial-deps/PLUGIN_COMMIT).Trim() -ne (git rev-parse HEAD).Trim()) { throw 'Mismatched trial source cache' }
+          cmake -S tools/isolated-host -B build-isolated -A x64 "-DJUCE_PATH=$PWD/trial-deps/juce"
+          if ($LASTEXITCODE -ne 0) { throw 'Bridge configure failed' }
+          cmake --build build-isolated --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Bridge VST3 or worker compile failed' }
+      - name: Package separate VST3 bridge and FloopHole worker candidate
+        shell: pwsh
+        run: |
+          $bundle = Get-ChildItem build-isolated -Recurse -Directory -Filter 'Skell Isolated Bridge Trial.vst3' | Select-Object -First 1
+          $worker = Get-ChildItem build-isolated -Recurse -File -Filter 'SkellIsolatedVST3Worker.exe' | Select-Object -First 1
+          if (-not $bundle -or -not $worker) { throw 'Missing compiled trial outputs' }
+          New-Item -ItemType Directory -Force isolated-trial/workers | Out-Null
+          Copy-Item -LiteralPath $bundle.FullName -Destination isolated-trial -Recurse
+          Copy-Item -LiteralPath $worker.FullName -Destination isolated-trial/workers
+          Copy-Item tools/isolated-host/README.md isolated-trial/README.md
+          git rev-parse HEAD | Set-Content isolated-trial/PRESET_COMMIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Skell-Isolated-VST3-Bridge-Trial-COMPILE-ONLY
+          path: isolated-trial/**
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/checkout@v5
+        with:
+          repository: skellyruno/skell-studio
+          ref: e215efa9845b8eb07c59801ce68472d20df443cf
+          path: trial-studio
+      - name: Build original Fruity Limiter SDK worker from pinned Studio
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          & tools/isolated-host/build-studio-worker.ps1 -StudioCheckout trial-studio -OutputDirectory "$PWD/isolated-trial/workers"
+          if (-not (Test-Path isolated-trial/workers/skell-preset-native-worker.exe)) { throw 'Native SDK worker missing' }
+          Copy-Item tools/isolated-host/skell-preset-native-worker.rs isolated-trial/
+          Copy-Item tools/isolated-host/build-studio-worker.ps1 isolated-trial/
+          @('GPL-3.0-or-later native worker; preserve upstream attribution.', 'Complete corresponding upstream source: https://github.com/skellyruno/skell-studio/tree/e215efa9845b8eb07c59801ce68472d20df443cf', 'The included worker source and build script are the local additions. No Image-Line binaries or bank data are included.') | Set-Content isolated-trial/NATIVE_WORKER_SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Skell-Isolated-Fruity-and-FloopHole-Trial-COMPILE-ONLY
+          path: isolated-trial/**
+          if-no-files-found: error
+          retention-days: 7

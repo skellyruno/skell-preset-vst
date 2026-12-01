@@ -1,6 +1,7 @@
 #include "Mapping.h"
 #include <cstdlib>
 #include <memory>
+#include <shellapi.h>
 namespace trial {
 class Window final:public juce::DocumentWindow {
 public:
@@ -54,4 +55,14 @@ int run(const juce::String& key,const juce::File& file){
     window.reset();plugin->releaseResources();plugin.reset();s.status.store(stopped);return 0;
 }
 }
-int main(){juce::ScopedJuceInitialiser_GUI gui;const auto args=juce::JUCEApplicationBase::getCommandLineParameterArray();if(args.size()!=2)return 2;return trial::run(args[0],juce::File(args[1]));}
+int main(){
+    juce::ScopedJuceInitialiser_GUI gui;
+    // JUCE console apps do not initialize JUCEApplicationBase's argc.
+    // Parse the native Unicode command line directly.
+    int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if(!argv)return 2;
+    if(argc!=3){LocalFree(argv);return 2;}
+    const juce::String key(argv[1]),path(argv[2]);LocalFree(argv);
+    if(!juce::File::isAbsolutePath(path))return 2;
+    return trial::run(key,juce::File(path));
+}

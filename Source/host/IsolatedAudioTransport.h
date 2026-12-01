@@ -43,12 +43,14 @@ inline void finishWork(Slot& s) noexcept {s.state.store(completed,std::memory_or
 class AudioEndpoint {
     std::array<float,quantum*2> input{},wet{};
     std::array<float,(delayFrames+maxPluginLatency)*2> dry{};
-    std::uint32_t packet=0,offset=0,head=0,filled=0,latency=0;
+    std::uint32_t packet=0,offset=0,head=0,filled=0,latency=0,dryFilled=0;
     bool validWet=false,attached=false;
 public:
     void reset(std::uint32_t pluginLatency) noexcept {
         packet=offset=head=filled=0;latency=std::min(pluginLatency,maxPluginLatency);
-        validWet=attached=false;input.fill(0);wet.fill(0);dry.fill(0);
+        // Reset the history logically, without clearing a half-MiB ring in
+        // the first audio callback when a new worker becomes available.
+        validWet=attached=false;dryFilled=missed=0;
     }
     std::uint32_t totalLatency() const noexcept {return delayFrames+latency;}
     std::uint32_t missingPackets() const noexcept {return missed;}
@@ -71,7 +73,9 @@ public:
             const float a=std::isfinite(l[n])?l[n]:0.f,b=std::isfinite(r[n])?r[n]:0.f;
             const auto k=offset*2,d=head*2;
             input[k]=a;input[k+1]=b;
-            const float dl=dry[d],dr=dry[d+1];
+            const bool historyReady=dryFilled>=totalLatency();
+            const float dl=historyReady?dry[d]:0.f,dr=historyReady?dry[d+1]:0.f;
+            if(!historyReady)++dryFilled;
             dry[d]=a;dry[d+1]=b;
             if(++head==totalLatency())head=0;
             const bool useWet=healthy&&attached&&validWet&&std::isfinite(wet[k])&&std::isfinite(wet[k+1]);

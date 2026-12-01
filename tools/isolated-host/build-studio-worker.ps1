@@ -5,6 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pin = 'e215efa9845b8eb07c59801ce68472d20df443cf'
 $studio = (Resolve-Path $StudioCheckout).Path
+$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $head = (& git -C $studio rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $head -ne $pin) { throw "Expected exact Skell Studio checkout $pin" }
 $source = Join-Path $PSScriptRoot 'skell-preset-native-worker.rs'

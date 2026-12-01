@@ -7,7 +7,7 @@ class Processor final:public juce::AudioProcessor,private juce::Timer {
     AudioEndpoint endpoint;
     std::atomic<Shared*> published{nullptr};
     Shared* audioMapping=nullptr;
-    juce::ChildProcess worker;
+    WorkerProcess worker;
     std::atomic<std::uint32_t> rate{0},missed{0};
     std::atomic<bool> playing{false};
     bool launched=false;
@@ -21,6 +21,7 @@ class Processor final:public juce::AudioProcessor,private juce::Timer {
             message="Worker stopped; latency-aligned dry fallback. Reload trial to retry.";
             stopTimer();return;
         }
+        if(rate.load(std::memory_order_acquire)!=s.sampleRate){s.status.store(failed);s.quit.store(1);worker.kill();message="Sample rate changed; reload trial.";stopTimer();return;}
         const auto status=s.status.load(std::memory_order_acquire);
         if(status==online&&!published.load(std::memory_order_acquire)){
             const auto pdc=s.latency.load(std::memory_order_acquire);
@@ -58,11 +59,11 @@ public:
         return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&layout.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
     }
     void prepareToPlay(double sr,int)override{
-        const auto newRate=static_cast<std::uint32_t>(std::clamp(sr,8000.,192000.));
+        const auto newRate=static_cast<std::uint32_t>(std::clamp(std::isfinite(sr)?sr:48000.,8000.,192000.));
         const auto previous=rate.exchange(newRate);
         if(previous==0){endpoint.reset(0);audioMapping=nullptr;}
-        if(previous!=0&&previous!=newRate&&mapping.shared){
-            mapping.shared->status.store(failed);mapping.shared->quit.store(1);
+        if(previous!=0&&previous!=newRate){
+            if(auto* s=published.load(std::memory_order_acquire)){s->status.store(failed);s->quit.store(1);}
         }
     }
     void releaseResources()override{playing.store(false);}
@@ -97,9 +98,8 @@ public:
         if(!exe.existsAsFile()){message="Install the matching trial worker in "+helperFolder().getFullPathName();return;}
         const auto key="Local\\SkellTrial-"+juce::Uuid().toString();
         if(!mapping.create(key,rate.load())){message="Could not create private audio mapping; reload trial.";return;}
-        juce::StringArray args{exe.getFullPathName(),key,selected.getFullPathName()};
         launched=true;launchTime=juce::Time::getMillisecondCounter();
-        if(!worker.start(args,0)){mapping.shared->status.store(failed);message="Could not start isolated worker.";return;}
+        if(!worker.start(exe,key,selected)){mapping.shared->status.store(failed);message="Could not start isolated worker.";return;}
         message="Starting worker. Keep playback stopped until online.";
         startTimer(50);
     }
