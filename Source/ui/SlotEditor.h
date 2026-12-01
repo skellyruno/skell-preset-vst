@@ -218,6 +218,13 @@ private:
     juce::ComboBox moduleBox;
     SkellSlotPowerDot slotPower;
     skellpreset::flimport::ImportIcon flImport;
+    std::array<juce::Slider,10> nativeDelayControls;
+    std::array<juce::Label,10> nativeDelayLabels;
+    std::array<int,10> nativeDelayIndices{};
+    juce::String nativeDelayUiState;
+    int nativeDelayUiSlot=-1,nativeDelayUiType=-1;
+    bool nativeDelayUiReady=false;
+    void refreshNativeDelayControls(int type);
     std::unique_ptr<juce::FileChooser> flChooser;
     bool flImportBusy=false;
     void chooseFlImport();

@@ -64,6 +64,8 @@ public:
         return type==Delay || type==VoxRackRoom || type==AdlibDoubler;
     }
     bool nativeDelayReady(int slot) const noexcept {return nativeDelays.ready(slot);}
+    juce::String nativeDelayStateForUI(int slot) const;
+    bool editNativeDelayControl(int slot,int index,int value);
     static constexpr int auxRackCount=skellpreset::dsp::expandedAuxCount;
     int auxLane(int slot) const noexcept;
     int auxKeyRack(int slot) const noexcept;

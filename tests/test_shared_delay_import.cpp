@@ -37,6 +37,25 @@ static bool render(const F::Record& record) {
             for(int off=0;off<block;off+=512)if(!reference->process(ll.data()+off,rr.data()+off,std::min(512,block-off)))return false;
             if(l!=ll||r!=rr)return false;
         }
+        // The first editable word changes the running engine, not its identity
+        // or delay history. Match a direct shared-engine update sample exactly.
+        const int index=0;auto edited=cfg->bytes;
+        auto control=skellay::liveControls(*cfg);
+        const int lo=skellay::liveControlMin(cfg->model,index),hi=skellay::liveControlMax(cfg->model,index);
+        const int value=control.values[0]==lo?hi:lo;
+        if(!D::editRawControl(type,edited,index,value)||!D::validState(type,edited)||
+           D::editRawControl(type,edited,index,hi+1)||!rack.editControl(0,type,index,value))return false;
+        const std::size_t word=type==50?0u:4u;
+        for(std::size_t i=0;i<edited.size();++i)if((i<word||i>=word+4)&&edited[i]!=cfg->bytes[i])return false;
+        control.values[0]=value;if(!reference->updateRealtimeControls(control))return false;
+        for(int t=0;t<8;++t){
+            for(int i=0;i<block;++i){l[i]=ll[i]=.1f*std::sin(i*.031f);r[i]=rr[i]=.09f*std::cos(i*.027f);}
+            D::Rack::ReadScope lease(rack);
+            if(!lease.process(0,type,l.data(),r.data(),block,80.))return false;
+            for(int off=0;off<block;off+=512)if(!reference->process(ll.data()+off,rr.data()+off,std::min(512,block-off)))return false;
+            if(l!=ll||r!=rr)return false;
+        }
+        if(rack.editControl(0,type,index,hi+1)||!rack.ready(0))return false;
         auto bad=cfg->bytes;bad.pop_back();if(rack.replaceOne(0,{type,bad},rate)||!rack.ready(0))return false;
         {D::Rack::ReadScope prior(rack);rack.invalidate(0);rack.reclaim();
             if(rack.ready(0)||!prior.process(0,type,l.data(),r.data(),block,80.))return false;}

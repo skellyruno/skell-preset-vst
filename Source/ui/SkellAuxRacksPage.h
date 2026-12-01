@@ -60,6 +60,12 @@ public:
         return rackViewport.getViewArea().contains(c.getBounds());
     }
     bool refresh(){
+        Theme::selectFor(processor.state);
+        auto& bar=rackViewport.getHorizontalScrollBar();
+        if(bar.findColour(juce::ScrollBar::thumbColourId)!=Theme::green.withAlpha(.55f)){
+            bar.setColour(juce::ScrollBar::thumbColourId,Theme::green.withAlpha(.55f));
+            bar.setColour(juce::ScrollBar::trackColourId,Theme::panelAlt);
+        }
         bool changed=false;int visible=0;const auto width=juce::jmax(1,(getWidth()-24-2*8)/3);
         int totalVisible=0;for(int lane=1;lane<=P::auxRackCount;++lane)if(exists(lane))++totalVisible;
         const int stripWidth=juce::jmax(rackViewport.getWidth(),totalVisible*(width+8)-8);

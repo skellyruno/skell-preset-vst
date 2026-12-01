@@ -2644,6 +2644,21 @@ juce::Result SkellPresetAudioProcessor::importFlRack(const skellpreset::flimport
     }
     return applyValidatedPresetDocument(doc);
 }
+juce::String SkellPresetAudioProcessor::nativeDelayStateForUI(int slot) const {
+    if(slot<0||slot>=slotCount||!skellpreset::nativeDelay::isType(slotType(slot)))return {};
+    return state.state.getProperty(slotPrefix(slot)+"nativeDelayState").toString();
+}
+bool SkellPresetAudioProcessor::editNativeDelayControl(int slot,int index,int value){
+    namespace D=skellpreset::nativeDelay;
+    if(slot<0||slot>=slotCount)return false;
+    const int t=slotType(slot);
+    auto raw=D::decode(t,nativeDelayStateForUI(slot));
+    if(!raw||!D::editRawControl(t,raw->bytes,index,value))return false;
+    if(!nativeDelays.editControl(slot,t,index,value))return false;
+    state.state.setProperty(slotPrefix(slot)+"nativeDelayState",D::encode(raw->bytes),nullptr);
+    emptyRackIdentity.store(false,std::memory_order_release);
+    return true;
+}
 juce::Result SkellPresetAudioProcessor::importFlEffect(int physicalSlot,const skellpreset::flimport::Settings& s){
     if(!validFlSettings(s)||physicalSlot<0||physicalSlot>=slotCount||skellpreset::flimport::effectForModule(slotType(physicalSlot))!=s.effect)
         return juce::Result::fail("FL preset does not match the current effect.");
