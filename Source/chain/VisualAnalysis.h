@@ -69,20 +69,24 @@ inline PitchReading estimatePitch(const PitchHistory::Samples& x,float sr) noexc
     double mean=0.,energy=0.;
     for(int j=0;j<window;++j){const float a=x[(size_t)(j+512)];if(!std::isfinite(a))return {};mean+=a;energy+=a*a;}
     if(energy/window-(mean/window)*(mean/window)<1.e-7)return {};
-    std::array<double,513> diff{};double cumulative=0.;
     const int start=PitchHistory::capacity-window-maxLag-1;
-    for(int lag=1;lag<=maxLag+1;++lag){
+    // Check the complete legacy search range once, before early exit. This
+    // preserves rejection of invalid input even beyond the winning lag.
+    for(int j=start;j<PitchHistory::capacity;++j)
+        if(!std::isfinite(x[(size_t)j]))return {};
+    std::array<double,513> diff{};double cumulative=0.;
+    for(int next=1;next<=maxLag+1;++next){
         double d=0.;
         for(int j=0;j<window;++j){
-            const double a=x[(size_t)(start+j)],b=x[(size_t)(start+j+lag)];
-            if(!std::isfinite(a)||!std::isfinite(b))return {};
-            const double delta=a-b;d+=delta*delta;
+            const double delta=(double)x[(size_t)(start+j)]-x[(size_t)(start+j+next)];
+            d+=delta*delta;
         }
-        cumulative+=d;diff[(size_t)lag]=cumulative>1.e-20?d*lag/cumulative:1.;
-    }
-    for(int lag=minLag;lag<=maxLag;++lag){
-        if(diff[(size_t)lag]>.16 || diff[(size_t)lag]>diff[(size_t)lag+1])continue;
-        const double a=diff[(size_t)lag-1],b=diff[(size_t)lag],c=diff[(size_t)lag+1];
+        cumulative+=d;diff[(size_t)next]=cumulative>1.e-20?d*next/cumulative:1.;
+        // Once the right-hand neighbour exists, the first qualifying lag
+        // is final. Computing later lags cannot affect its interpolation.
+        const int lag=next-1;
+        if(lag<minLag || diff[(size_t)lag]>.16 || diff[(size_t)lag]>diff[(size_t)next])continue;
+        const double a=diff[(size_t)lag-1],b=diff[(size_t)lag],c=diff[(size_t)next];
         const double den=a-2.*b+c;
         const double offset=std::abs(den)>1.e-12?std::clamp(.5*(a-c)/den,-.5,.5):0.;
         const float hz=(float)(sr/(lag+offset));

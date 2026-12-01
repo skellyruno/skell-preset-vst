@@ -84,21 +84,35 @@ public:
             hasEnergy=hasEnergy||weighted[i]!=0.;
         }
         if(!hasEnergy)return result;
-        for(int band=0;band<bands;++band) {
-            const float f=frequency(band);
-            // Frequencies outside the actual band limit are unavailable,
-            // not multiple copies of the same near-Nyquist value.
-            if(f>sr*.45)continue;
-            const double omega=twoPi*(double)f/sr;
-            const double coeff=2.*std::cos(omega);
-            double q1=0.,q2=0.;
-            for(int i=0;i<LiveSpectrumCapture::capacity;++i) {
-                const double q=weighted[(size_t)i]+coeff*q1-q2;
-                q2=q1;q1=q;
+        // Four independent Goertzel recurrences share each window sample.
+        // The inner lane loop is vectorizable without changing the sample
+        // order within any band, or requiring a platform-specific SIMD ISA.
+        constexpr int lanes=4;
+        static_assert(bands%lanes==0);
+        for(int first=0;first<bands;first+=lanes) {
+            std::array<double,lanes> coeff{},q1{},q2{};
+            int active=0;
+            for(int lane=0;lane<lanes;++lane) {
+                const float f=frequency(first+lane);
+                // Frequencies are increasing, so remaining lanes are invalid.
+                if(f>sr*.45)break;
+                coeff[(size_t)lane]=2.*std::cos(twoPi*(double)f/sr);
+                ++active;
             }
-            const double energy=std::max(0.,q1*q1+q2*q2-coeff*q1*q2);
-            result[(size_t)band]=(float)std::clamp(
-                std::sqrt(energy)*normalization,0.,8.);
+            if(active==0)break;
+            for(const double sample:weighted) {
+                for(int lane=0;lane<lanes;++lane) {
+                    const auto k=(size_t)lane;
+                    const double q=sample+coeff[k]*q1[k]-q2[k];
+                    q2[k]=q1[k];q1[k]=q;
+                }
+            }
+            for(int lane=0;lane<active;++lane) {
+                const auto k=(size_t)lane;
+                const double energy=std::max(0.,q1[k]*q1[k]+q2[k]*q2[k]-coeff[k]*q1[k]*q2[k]);
+                result[(size_t)(first+lane)]=(float)std::clamp(
+                    std::sqrt(energy)*normalization,0.,8.);
+            }
         }
         return result;
     }

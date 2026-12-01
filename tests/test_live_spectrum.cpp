@@ -7,7 +7,135 @@
 #include <cstdio>
 using namespace skellpreset::visual;
 constexpr double twoPi=6.28318530717958647;
+namespace {
+// Keep the pre-optimization algorithms in the test only, as independent
+// scalar references for the vectorizable bands and early pitch search.
+class ScalarSpectrumReference final {
+public:
+    static constexpr int bands=36;
+    ScalarSpectrumReference() noexcept {
+        double sum=0.;
+        for(int i=0;i<LiveSpectrumCapture::capacity;++i) {
+            const double x=(double)i/(LiveSpectrumCapture::capacity-1);
+            window[(size_t)i]=(float)(.5-.5*std::cos(twoPi*x));
+            sum+=window[(size_t)i];
+        }
+        normalization=(float)(2./sum);
+    }
+    static float frequency(int band) noexcept {
+        const float fraction=std::clamp((float)band/(bands-1),0.f,1.f);
+        return 80.f*std::pow(112.5f,fraction); // 80Hz...9kHz
+    }
+    std::array<float,bands> analyze(
+         const std::array<float,LiveSpectrumCapture::capacity>& samples,
+         double sampleRate) const noexcept {
+        std::array<float,bands> result{};
+        const double sr=std::clamp(std::isfinite(sampleRate)?sampleRate:48000.,
+                                   8000.,192000.);
+        std::array<double,LiveSpectrumCapture::capacity> weighted{};
+        bool hasEnergy=false;
+        for(std::size_t i=0;i<weighted.size();++i){
+            const float sample=std::isfinite(samples[i])?std::clamp(samples[i],-8.f,8.f):0.f;
+            weighted[i]=static_cast<double>(sample)*window[i];
+            hasEnergy=hasEnergy||weighted[i]!=0.;
+        }
+        if(!hasEnergy)return result;
+        for(int band=0;band<bands;++band) {
+            const float f=frequency(band);
+            // Frequencies outside the actual band limit are unavailable,
+            // not multiple copies of the same near-Nyquist value.
+            if(f>sr*.45)continue;
+            const double omega=twoPi*(double)f/sr;
+            const double coeff=2.*std::cos(omega);
+            double q1=0.,q2=0.;
+            for(int i=0;i<LiveSpectrumCapture::capacity;++i) {
+                const double q=weighted[(size_t)i]+coeff*q1-q2;
+                q2=q1;q1=q;
+            }
+            const double energy=std::max(0.,q1*q1+q2*q2-coeff*q1*q2);
+            result[(size_t)band]=(float)std::clamp(
+                std::sqrt(energy)*normalization,0.,8.);
+        }
+        return result;
+    }
+private:
+    static constexpr double twoPi=6.283185307179586476925286766559;
+    std::array<float,LiveSpectrumCapture::capacity> window{};
+    float normalization=0.f;
+};
+inline PitchReading estimatePitchReference(const PitchHistory::Samples& x,float sr) noexcept {
+    if(!std::isfinite(sr) || sr<4000.f || sr>16000.f)return {};
+    constexpr int window=1024;
+    const int minLag=std::max(2,(int)(sr/1100.f));
+    const int maxLag=std::min(511,(int)(sr/65.f));
+    if(minLag>=maxLag)return {};
+    double mean=0.,energy=0.;
+    for(int j=0;j<window;++j){const float a=x[(size_t)(j+512)];if(!std::isfinite(a))return {};mean+=a;energy+=a*a;}
+    if(energy/window-(mean/window)*(mean/window)<1.e-7)return {};
+    std::array<double,513> diff{};double cumulative=0.;
+    const int start=PitchHistory::capacity-window-maxLag-1;
+    for(int lag=1;lag<=maxLag+1;++lag){
+        double d=0.;
+        for(int j=0;j<window;++j){
+            const double a=x[(size_t)(start+j)],b=x[(size_t)(start+j+lag)];
+            if(!std::isfinite(a)||!std::isfinite(b))return {};
+            const double delta=a-b;d+=delta*delta;
+        }
+        cumulative+=d;diff[(size_t)lag]=cumulative>1.e-20?d*lag/cumulative:1.;
+    }
+    for(int lag=minLag;lag<=maxLag;++lag){
+        if(diff[(size_t)lag]>.16 || diff[(size_t)lag]>diff[(size_t)lag+1])continue;
+        const double a=diff[(size_t)lag-1],b=diff[(size_t)lag],c=diff[(size_t)lag+1];
+        const double den=a-2.*b+c;
+        const double offset=std::abs(den)>1.e-12?std::clamp(.5*(a-c)/den,-.5,.5):0.;
+        const float hz=(float)(sr/(lag+offset));
+        if(hz<65.f || hz>1100.f)return {};
+        return {hz,(float)std::clamp(1.-b,0.,1.),69.f+12.f*std::log2(hz/440.f)};
+    }
+    return {};
+}
+bool verifyVisualParity() {
+    LiveSpectrumAnalyzer optimized;
+    ScalarSpectrumReference reference;
+    std::array<float,LiveSpectrumCapture::capacity> signal{};
+    PitchHistory::Samples pitch{};
+    unsigned seed=998u;
+    auto random=[&](){seed=1664525u*seed+1013904223u;return (float)(seed>>8)/8388608.f-1.f;};
+    for(double sr:{8000.,11025.,16000.,44100.,48000.,88200.,96000.,192000.,
+                   std::numeric_limits<double>::quiet_NaN()}) {
+        for(int kind=0;kind<16;++kind){
+            for(size_t j=0;j<signal.size();++j)signal[j]=random();
+            if(kind==0)signal.fill(0.f);
+            if(kind==1)signal.fill(std::numeric_limits<float>::quiet_NaN());
+            if(kind==2)signal[12]=std::numeric_limits<float>::infinity();
+            if(kind==3)signal.fill(99.f);
+            const auto actual=optimized.analyze(signal,sr),expected=reference.analyze(signal,sr);
+            for(size_t j=0;j<actual.size();++j)
+                if(!std::isfinite(actual[j])||std::abs(actual[j]-expected[j])>2.e-6f)return false;
+        }
+    }
+    for(float sr:{4000.f,8000.f,11025.f,12000.f,16000.f}) {
+        for(int kind=0;kind<64;++kind){
+            for(size_t j=0;j<pitch.size();++j){
+                const double t=(double)j/sr,f=65.+kind*16.;
+                pitch[j]=(float)(.25*std::sin(twoPi*f*t)+.08*std::sin(twoPi*2*f*t)+.01*random());
+            }
+            if(kind==0)pitch.fill(0.f);
+            if(kind==1)for(auto& x:pitch)x=random();
+            if(kind==2)pitch.back()=std::numeric_limits<float>::quiet_NaN();
+            if(kind==3)pitch[800]=std::numeric_limits<float>::infinity();
+            const auto actual=estimatePitch(pitch,sr),expected=estimatePitchReference(pitch,sr);
+            if(!std::isfinite(actual.hz)||!std::isfinite(actual.confidence)||!std::isfinite(actual.midi)||
+               std::abs(actual.hz-expected.hz)>1.e-4f||std::abs(actual.confidence-expected.confidence)>1.e-6f||
+               std::abs(actual.midi-expected.midi)>1.e-5f)return false;
+        }
+    }
+    return true;
+}
+} // namespace
 int main() {
+    SKELL_REQUIRE(verifyVisualParity());
+    std::puts("PASS: scalar spectrum and full-search pitch visual parity");
     LiveSpectrumCapture in,out;
     std::array<float,LiveSpectrumCapture::capacity> input{},output{};
     in.snapshot(input);
