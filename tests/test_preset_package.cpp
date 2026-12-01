@@ -52,6 +52,16 @@ int main(){
             doc.originalFlMixer=bad;check(skellpreset::package::write(file,doc).failed(),"Reject malformed original FL archive");
         }
     }
+    {
+        namespace F=skellpreset::nativeFl;
+        for(int type=54;type<=57;++type){
+            const auto valid=F::encode(nativeFlFixture::make(type));
+            check(F::decode(type,valid).has_value(),"Native FL state canonical decode");
+            for(const auto& bad:{juce::String("2147483647.A"),juce::String("-1.A"),juce::String("99999999.A"),
+                juce::String("131089.A"),juce::String("17.A"),juce::String("017.A"),valid+"A",valid.dropLastCharacters(1)})
+                check(!F::decode(type,bad),"Reject native FL allocation bomb or malformed frame");
+        }
+    }
     // Fresh default racks must export/import with stable slot identities and no active effects.
     {
         skellpreset::package::Document empty;

@@ -1,5 +1,6 @@
 #include "chain/AuxLaneTiming.h"
 #include "chain/FlMixerArchive.h"
+#include "chain/BoundedStateEncoding.h"
 #include "PluginProcessor.h"
 #include "chain/FlVst3PresetBridge.h"
 #include "chain/VocalStarterChains.h"
@@ -1224,8 +1225,9 @@ void SkellPresetAudioProcessor::handleAsyncUpdate() {
         }
         juce::MemoryBlock bytes;
         const bool hasPayload=payload.isNotEmpty();
-        if(hasPayload && (payload.length()>=3*1024*1024 || !bytes.fromBase64Encoding(payload) ||
-                          bytes.isEmpty() || bytes.getSize()>=2*1024*1024)) {
+        if(hasPayload && (payload.length()>=3*1024*1024 ||
+                          !stateEncoding::declaredSize(payload.toRawUTF8(),1,2*1024*1024-1) ||
+                          !bytes.fromBase64Encoding(payload) || bytes.isEmpty() || bytes.getSize()>=2*1024*1024)) {
             // Keep the serialized source in the APVTS, but never play an old
             // effect as a substitute for a corrupt restored project insert.
             hostedEditorWindows[(size_t)s].reset();hosted.detach(s);continue;
