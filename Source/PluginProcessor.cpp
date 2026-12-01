@@ -1,4 +1,5 @@
 #include "chain/AuxLaneTiming.h"
+#include "chain/FlMixerArchive.h"
 #include "PluginProcessor.h"
 #include "chain/VocalStarterChains.h"
 #include "chain/LiveMatchOptimizer.h"
@@ -2222,6 +2223,7 @@ int SkellPresetAudioProcessor::appendRackSlot() {
 }
 
 void SkellPresetAudioProcessor::clearRackToEmpty() {
+    state.state.removeProperty("originalFlMixer",nullptr);
     suppressProgramIdentityUpdates.store(true,std::memory_order_release);
     emptyRackIdentity.store(false,std::memory_order_release);
     selectedProgram=-1;
@@ -2244,6 +2246,7 @@ void SkellPresetAudioProcessor::clearRackToEmpty() {
 
 void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
     if(index<0||index>=(int)factoryPresets.size())return;
+    state.state.removeProperty("originalFlMixer",nullptr);
     emptyRackIdentity.store(false,std::memory_order_release);
     selectedProgram=index;const auto& preset=factoryPresets[(size_t)index];name=preset.name;
     const int recipe=recipeForFactoryIndex(index);
@@ -2542,6 +2545,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
     skellpreset::package::Document& doc) const {
     doc={};
     doc.name=name;
+    doc.originalFlMixer=state.state.getProperty("originalFlMixer").toString();
     doc.activeSlotCount=activeSlotCount();
     for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;doc.auxEnabled[k]=auxRackEnabled(i+1);doc.auxSend[k]=rawAuxSend[k]->load();doc.auxReturn[k]=rawAuxReturn[k]->load();doc.auxTapMain[k]=auxRackTapMain(i+1);doc.auxInlineReturn[k]=auxRackInlineReturn(i+1);}
     doc.bank=state.state.getProperty("presetBank","My Presets").toString();
@@ -2651,6 +2655,16 @@ juce::Result SkellPresetAudioProcessor::importFlStandalone(const skellpreset::fl
     fillFlSlot(doc.slots[0],s);doc.outputDb=s.mainDb;
     return applyValidatedPresetDocument(doc);
 }
+bool SkellPresetAudioProcessor::hasOriginalFlMixer() const {
+    return state.state.getProperty("originalFlMixer").toString().isNotEmpty();
+}
+juce::Result SkellPresetAudioProcessor::exportOriginalFlMixer(const juce::File& file) const {
+    const auto source=skellpreset::flimport::decodeMixerArchive(state.state.getProperty("originalFlMixer").toString());
+    if(!source)return juce::Result::fail("No verified original FL mixer archive in the active preset.");
+    // Explicit user-selected destination; never replace an imported source
+    // through any import or normal preset save operation.
+    return file.replaceWithData(source->data(),source->size())?juce::Result::ok():juce::Result::fail("Could not write original FL mixer.");
+}
 juce::Result SkellPresetAudioProcessor::importFlRack(const skellpreset::flimport::RackPlan& plan,const juce::String& importedName){
     if(!plan.error.empty()||plan.entries.size()>10||(plan.stereoSeparation&&(*plan.stereoSeparation < -96||*plan.stereoSeparation>96)))return juce::Result::fail("Invalid FL mixer plan.");
     if(plan.stereoOnly){
@@ -2661,6 +2675,10 @@ juce::Result SkellPresetAudioProcessor::importFlRack(const skellpreset::flimport
     for(int n=0;n<slotCount;++n)if(slotType(n)==ExternalVST3)return juce::Result::fail("Save your DAW project and remove hosted effects before replacing this rack.");
     skellpreset::package::Document doc;doc.name=(importedName+(plan.omitted.empty()?juce::String{}:juce::String(" (FL partial)"))).substring(0,80);doc.bank="My Presets";
     if(plan.stereoSeparation)doc.stereoSeparation=*plan.stereoSeparation;
+    if(!plan.sourceMixer.empty()){
+        doc.originalFlMixer=skellpreset::flimport::encodeMixerArchive(plan.sourceMixer);
+        if(!skellpreset::flimport::decodeMixerArchive(doc.originalFlMixer))return juce::Result::fail("Invalid original FL mixer archive.");
+    }
     std::array<bool,10> occupied{};
     for(const auto& entry:plan.entries){
         if(entry.slot<0||entry.slot>=10||!validFlSettings(entry.settings)||entry.settings.mainDb!=0.f||!std::isfinite(entry.wet)||entry.wet<0.f||entry.wet>1.f)
@@ -2775,6 +2793,7 @@ juce::Result SkellPresetAudioProcessor::loadVocalStarter(int profile,int variant
 juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     const skellpreset::package::Document& doc) {
     // Prepare imported engines before mutating any rack state.
+    if(doc.originalFlMixer.isNotEmpty()&&!skellpreset::flimport::decodeMixerArchive(doc.originalFlMixer))return juce::Result::fail("Invalid original FL mixer archive.");
     namespace D=skellpreset::nativeDelay;
     D::Rack::States wanted{};
     for(const auto& slot:doc.slots)if(D::isType(slot.type)){
@@ -2863,6 +2882,8 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     selectedProgram=-1; // Imported sound is not a factory preset.
     state.state.setProperty("presetName",name,nullptr);
     state.state.setProperty("presetBank",doc.bank,nullptr);
+    if(doc.originalFlMixer.isEmpty())state.state.removeProperty("originalFlMixer",nullptr);
+    else state.state.setProperty("originalFlMixer",doc.originalFlMixer,nullptr);
     updateHostLatency();
     return juce::Result::ok();
 }
@@ -3064,6 +3085,8 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
             ensureDefault("s"+juce::String(slot)+"_studioEq"+eqFields[field]+juce::String(band),eqLegacyDefaults[field]);
         // Repair untrusted host XML before JUCE copies it into APVTS atomics.
         sanitizeParameterStateValues(loaded, state);
+        if(loaded.hasProperty("originalFlMixer")&&!skellpreset::flimport::decodeMixerArchive(loaded.getProperty("originalFlMixer").toString()))
+            loaded.removeProperty("originalFlMixer",nullptr);
         setPresentation(skellcore::ui::presentationFromString(loaded.getProperty("effectPresentation").toString().toStdString()));
         loaded.removeProperty("effectPresentation",nullptr); // UI state, not a parameter
         pendingNativeDelayRestore.store(false);nativeDelays.invalidateAll();

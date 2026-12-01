@@ -203,7 +203,14 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     detailsButton.onClick=[this]{showDetails(!detailsOpen);};
     importButton.onClick=[this] {chooseImport();};
     flImportButton.setTooltip("Import FL Studio Preset (.fst) - load supported effects immediately");
-    flImportButton.onClick=[this]{chooseFlImport();};
+    flImportButton.onClick=[this]{
+        if(!processor.hasOriginalFlMixer()){chooseFlImport();return;}
+        juce::PopupMenu menu;menu.addItem(1,"Import FL Studio preset...");menu.addItem(2,"Export original source FST...");
+        juce::Component::SafePointer<PresetBrowser> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&flImportButton),[safe](int choice){
+            if(!safe)return;if(choice==1)safe->chooseFlImport();else if(choice==2)safe->chooseOriginalFlExport();
+        });
+    };
     exportButton.onClick=[this] {saveActivePreset(false);};
     saveAsButton.onClick=[this] {saveActivePreset(true);};
     artworkButton.onClick=[this] {chooseArtwork();};
@@ -734,6 +741,22 @@ void PresetBrowser::setChooserActive(bool active) {
     categoryEditor.setEnabled(!active);
     refreshOrganizationEditor();
 }
+void PresetBrowser::chooseOriginalFlExport(){
+    if(chooserActive||saveInFlight||loadInFlight||coverWriteInFlight||!processor.hasOriginalFlMixer())return;
+    setChooserActive(true);const auto revision=selectionRevision;const int program=processor.getCurrentProgram();
+    fileChooser=std::make_unique<juce::FileChooser>("Export original (unedited) FL mixer preset",juce::File{},"*.fst");
+    juce::Component::SafePointer<PresetBrowser> safe(this);
+    fileChooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,
+        [safe,revision,program](const juce::FileChooser& chooser){
+            if(!safe)return;
+            auto file=chooser.getResult();safe->setChooserActive(false);
+            if(file==juce::File{})return;
+            if(safe->selectionRevision!=revision||safe->processor.getCurrentProgram()!=program){skellpreset::flimport::warning("The active preset changed. Export again.");return;}
+            const auto result=safe->processor.exportOriginalFlMixer(file.withFileExtension(".fst"));
+            if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());
+            else safe->setSaveStatus("ORIGINAL FL SOURCE EXPORTED");
+        });
+}
 void PresetBrowser::chooseFlImport() {
     using namespace skellpreset::flimport;
     if(chooserActive||saveInFlight||loadInFlight||coverWriteInFlight)return;
@@ -763,9 +786,11 @@ void PresetBrowser::chooseFlImport() {
                 // Import has already succeeded. A report is informational,
                 // not another confirmation gate. The loaded chain is audible now.
                 if(partial){
-                    juce::String message="Imported "+juce::String(static_cast<int>(plan->entries.size()))+" of "+juce::String(static_cast<int>(plan->entries.size()+plan->omitted.size()))+" effects.\n\nNot imported (source slots remain empty):\n";
+                    juce::String message="Imported "+juce::String(static_cast<int>(plan->entries.size()))+" of "+juce::String(static_cast<int>(plan->entries.size()+plan->omitted.size()))+" effects for playback.\n\nUnconnected effects (playable slots remain empty):\n";
                     for(const auto& missing:plan->omitted)message+=juce::String(missing)+"\n";
-                    message+="\nMixer sends, fader, pan and routing are not transferred. EQ response may differ.";
+                    if(safe->processor.hasOriginalFlMixer())message+="\nAll original source records are retained in the saved project/preset. Use FL Import > Export original source FST to recover the unedited file.";
+                    else message+="\nThe source exceeds the archive limit or could not be archived. Keep the original FST.";
+                    message+="\nMixer sends, fader, pan and routing are not transferred to playback. EQ response may differ.";
                     warning(message);
                 }
             };

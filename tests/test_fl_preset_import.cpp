@@ -48,6 +48,9 @@ int main(int argc,char** argv){
     assert(directImport(inv).kind==DirectImport::Kind::rejected); // ambiguous mixer
     Inventory unnamed;unnamed.records.push_back({"",raw});assert(directImport(unnamed).kind==DirectImport::Kind::chooseIdentity);
     const auto plan=planRack(mixed);assert(plan.error.empty()&&plan.entries.size()==2&&plan.omitted.size()==1);
+    assert(mixed.sourceMixer==wrap(good,true)&&plan.sourceMixer==mixed.sourceMixer);
+    assert(inspect(fst).sourceMixer.empty()&&inv.sourceMixer.empty());
+    auto large=good;event(large,240,Bytes(maxArchivedMixerBytes));const auto largeMixer=inspect(wrap(large,true));assert(largeMixer.mixerSettingsValid&&largeMixer.sourceMixer.empty());
     assert(plan.entries[0].slot==1&&plan.entries[0].enabled&&plan.entries[0].wet==.5f);
     assert(plan.entries[1].slot==7&&!plan.entries[1].enabled&&plan.entries[1].wet==1.f);
     assert(directImport(inspect(wrap({213,0x80}))).kind==DirectImport::Kind::rejected);

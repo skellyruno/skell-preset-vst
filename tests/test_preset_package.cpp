@@ -1,6 +1,7 @@
 #include "../Source/chain/PresetPackage.h"
 #include "../Source/chain/EffectRegistry.h"
 #include "../Source/chain/NativeDelaySerialization.h"
+#include "../Source/chain/FlMixerArchive.h"
 #include <iostream>
 #include <string>
 
@@ -24,6 +25,31 @@ int main(){
     const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
                    .getNonexistentChildFile("skell-preset-tests","",false);
     if(dir.createDirectory().failed()){std::cerr<<"Unable to create test folder\n";return 1;}
+    {
+        namespace F=skellpreset::flimport;
+        // Synthetic mixer: one opaque record and validated ten-slot metadata.
+        F::Bytes stream;
+        auto event=[&](unsigned id,const F::Bytes& payload){
+            stream.push_back(static_cast<std::uint8_t>(id));auto n=payload.size();
+            while(n>=128){stream.push_back(static_cast<std::uint8_t>((n&127)|128));n>>=7;}
+            stream.push_back(static_cast<std::uint8_t>(n));stream.insert(stream.end(),payload.begin(),payload.end());
+        };
+        F::Bytes name{'U','n','m','a','p','p','e','d',0};event(201,name);event(213,{1,2,3,4});
+        for(unsigned n=0;n<10;++n)stream.insert(stream.end(),{98,static_cast<std::uint8_t>(n),0});
+        F::Bytes controls(384);
+        for(unsigned k=0;k<20;++k){const auto at=12*k;controls[at+4]=static_cast<std::uint8_t>(k%2);controls[at+5]=0x1f;controls[at+6]=static_cast<std::uint8_t>(0xc0+k/2);controls[at+7]=0x70;const unsigned value=k%2?12800:1;for(unsigned j=0;j<4;++j)controls[at+8+j]=static_cast<std::uint8_t>(value>>(8*j));}
+        event(225,controls);
+        F::Bytes bytes{'F','L','h','d',6,0,0,0,64,0,0,0,0,0,'F','L','d','t',0,0,0,0};
+        for(unsigned i=0;i<4;++i)bytes[18+i]=static_cast<std::uint8_t>(stream.size()>>(8*i));bytes.insert(bytes.end(),stream.begin(),stream.end());
+        const auto encoded=F::encodeMixerArchive(bytes);auto decoded=F::decodeMixerArchive(encoded);
+        check(decoded&&*decoded==bytes,"Original FL source archive byte equality");
+        skellpreset::package::Document doc,restored;doc.originalFlMixer=encoded;
+        const auto file=testFile(dir,"source-fl-mixer");
+        check(skellpreset::package::write(file,doc).wasOk()&&skellpreset::package::read(file,restored).wasOk()&&restored.originalFlMixer==encoded,"Original FL mixer package roundtrip");
+        for(const auto& bad:{juce::String("2147483647.A"),encoded+"A",juce::String("0."),F::encodeMixerArchive({1,2,3})}){
+            doc.originalFlMixer=bad;check(skellpreset::package::write(file,doc).failed(),"Reject malformed original FL archive");
+        }
+    }
     // Fresh default racks must export/import with stable slot identities and no active effects.
     {
         skellpreset::package::Document empty;

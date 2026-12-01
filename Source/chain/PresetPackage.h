@@ -52,6 +52,7 @@ struct Document {
     juce::String name = "Custom";
     juce::String author = "Skell Audio";
     juce::String bank = "My Presets";
+    juce::String originalFlMixer; // optional inert, byte-exact source archive
     int mode = 1;
     int activeSlotCount = legacySlotCount;
     float inputDb = 0, mix = 1, outputDb = 0;

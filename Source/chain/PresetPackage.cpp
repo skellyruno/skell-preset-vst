@@ -1,6 +1,7 @@
 #include "PresetPackage.h"
 #include "EffectRegistry.h"
 #include "NativeDelaySerialization.h"
+#include "FlMixerArchive.h"
 #include <cmath>
 #include <memory>
 
@@ -41,6 +42,7 @@ bool hasJsonProperty(const juce::var& object, const char* name) {
 juce::Result validate(const Document& d) {
     if (! validText(d.name, 96) || ! validText(d.author, 96)
         || ! validText(d.bank, 64)) return juce::Result::fail("Invalid preset name, author or bank");
+    if(d.originalFlMixer.isNotEmpty()&&!flimport::decodeMixerArchive(d.originalFlMixer))return juce::Result::fail("Invalid original FL mixer archive");
     if (d.mode < 0 || d.mode > 3 || d.activeSlotCount < legacySlotCount
         || d.activeSlotCount > slotCount || ! finiteRange(d.inputDb, -24, 24)
         || ! finiteRange(d.mix, 0, 1) || ! finiteRange(d.outputDb, -24, 24)
@@ -106,6 +108,7 @@ juce::var toJson(const Document& d) {
     root->setProperty("name", d.name);
     root->setProperty("author", d.author);
     root->setProperty("bank", d.bank);
+    if(d.originalFlMixer.isNotEmpty())root->setProperty("originalFlMixer",d.originalFlMixer);
     auto* global = new juce::DynamicObject;
     global->setProperty("mode", d.mode);
     global->setProperty("inputDb", d.inputDb);
@@ -204,6 +207,11 @@ juce::Result fromJson(const juce::var& root, Document& out) {
     if (! name.isString() || ! author.isString() || ! bank.isString())
         return juce::Result::fail("Missing preset identity");
     candidate.name=name.toString();candidate.author=author.toString();candidate.bank=bank.toString();
+    if(hasJsonProperty(root,"originalFlMixer")){
+        const auto source=root.getProperty("originalFlMixer",{});
+        if(!source.isString()||!flimport::decodeMixerArchive(source.toString()))return juce::Result::fail("Invalid original FL mixer archive");
+        candidate.originalFlMixer=source.toString();
+    }
     const auto globals=root.getProperty("globals", {});
     if (! globals.isObject() || ! decodeInteger(globals.getProperty("mode", {}), 0, 3, candidate.mode)
         || ! decodeFloat(globals.getProperty("inputDb", {}), -24, 24, candidate.inputDb)

@@ -148,6 +148,7 @@ private:
     void setChooserActive(bool active);
     void chooseImport();
     void chooseFlImport();
+    void chooseOriginalFlExport();
     // SAVE overwrites the selected personal preset; factories and never-saved
     // chains open SAVE AS. A second click can never queue a duplicate write.
     void saveActivePreset(bool chooseName);

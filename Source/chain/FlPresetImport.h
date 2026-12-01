@@ -8,6 +8,7 @@
 #include <string>
 #include <optional>
 #include "FlRawState.h"
+#include "FlMixerInventory.h"
 #include <vector>
 #include "SkellFlangusAdapter.h"
 #include "StudioChorusDSP.h"
@@ -16,113 +17,11 @@
 #endif
 
 namespace skellpreset::flimport {
-using Bytes=std::vector<std::uint8_t>;
 enum class Effect { unknown, eq2, flangus, chorus, delay2, delay3, delayBank };
 inline constexpr int module(Effect e) noexcept {return e==Effect::eq2?34:e==Effect::flangus?47:e==Effect::chorus?49:e==Effect::delay2?50:e==Effect::delay3?51:e==Effect::delayBank?52:0;}
 inline constexpr Effect effectForModule(int id) noexcept {return id==34?Effect::eq2:id==47?Effect::flangus:(id==20||id==49)?Effect::chorus:id==50?Effect::delay2:id==51?Effect::delay3:id==52?Effect::delayBank:Effect::unknown;}
 inline const char* label(Effect e) noexcept {return e==Effect::eq2?"Fruity Parametric EQ 2":e==Effect::flangus?"Fruity Flangus":e==Effect::chorus?"Fruity Chorus":e==Effect::delay2?"Fruity Delay 2":e==Effect::delay3?"Fruity Delay 3":e==Effect::delayBank?"Fruity Delay Bank":"Unknown effect";}
 inline Effect namedEffect(const std::string& s) noexcept {return s==label(Effect::eq2)?Effect::eq2:s==label(Effect::flangus)?Effect::flangus:s==label(Effect::chorus)?Effect::chorus:s==label(Effect::delay2)?Effect::delay2:s==label(Effect::delay3)?Effect::delay3:s==label(Effect::delayBank)?Effect::delayBank:Effect::unknown;}
-struct Record {std::string name;Bytes payload;int mixerSlot=-1;};
-struct MixerSlot {bool enabled=false;float wet=1.f;};
-struct Inventory {
-    std::vector<Record> records;bool mixer=false;std::string error;
-    std::array<MixerSlot,10> mixerSlots{};bool mixerSettingsValid=false;
-    std::optional<int> stereoSeparation;
-};
-inline constexpr std::size_t maxFileBytes=32u*1024u*1024u;
-inline std::uint32_t u32(const Bytes& b,std::size_t i) noexcept {
-    std::uint32_t x=0;for(unsigned k=0;k<4;++k)x|=std::uint32_t(b[i+k])<<(8*k);return x;
-}
-inline int i32(const Bytes& b,std::size_t i) noexcept {
-    const auto x=u32(b,i);return static_cast<int>(static_cast<std::int64_t>(x)-(x>=0x80000000u?4294967296LL:0LL));
-}
-inline std::string nameAt(const Bytes& b,std::size_t pos,std::size_t n) {
-    // FloopHole's standalone native FST writer uses a NUL-terminated ASCII
-    // name in event 201 (upstream 6f368fa). FL's recovered mixer fixtures use
-    // UTF-16LE. The encodings are distinguished by their byte structure,
-    // never by a guessed plugin identity or payload size.
-    constexpr const char* unsupported="(unsupported plugin name)";
-    if(n==0||n>1024||pos>b.size()||n>b.size()-pos)return unsupported;
-    const auto printable=[](unsigned c){return c>=32&&c<=126;};
-    if(n>1 && b[pos+n-1]==0 && std::all_of(b.begin()+static_cast<std::ptrdiff_t>(pos),b.begin()+static_cast<std::ptrdiff_t>(pos+n-1),printable))
-        return std::string(b.begin()+static_cast<std::ptrdiff_t>(pos),b.begin()+static_cast<std::ptrdiff_t>(pos+n-1));
-    if(n%2!=0)return unsupported;
-    std::string name;bool ended=false;
-    for(std::size_t k=0;k<n;k+=2){const unsigned lo=b[pos+k],hi=b[pos+k+1];
-        if(lo==0&&hi==0){ended=true;continue;}
-        if(ended||hi!=0||!printable(lo))return unsupported;
-        name+=static_cast<char>(lo);
-    }
-    return name.empty()?unsupported:name;
-}
-inline Inventory inspect(const Bytes& b) {
-    Inventory out;
-    const auto fail=[](const char* message){Inventory bad;bad.error=message;return bad;};
-    if(b.size()<22||b.size()>maxFileBytes)return fail("Invalid or oversized FL preset.");
-    constexpr std::uint8_t h[]{'F','L','h','d',6,0,0,0};
-    constexpr std::uint8_t d[]{'F','L','d','t'};
-    if(!std::equal(std::begin(h),std::end(h),b.begin())||!std::equal(std::begin(d),std::end(d),b.begin()+14)||u32(b,18)!=b.size()-22)
-        return fail("Unsupported or truncated FL preset container.");
-    out.mixer=b[8]==0x40;
-    std::string name;int pendingRecord=-1;
-    bool sawMixerSettings=false,ambiguousMixer=false,emptySlotRun=false;
-    std::array<bool,10> seenSlots{};
-    for(std::size_t pos=22;pos<b.size();){
-        const auto eventStart=pos;const unsigned id=b[pos++];std::size_t n=id<64?1:id<128?2:4;
-        if(id>=192){n=0;bool complete=false;for(unsigned shift=0;shift<=28;shift+=7){
-            if(pos>=b.size())return fail("Truncated FL event length.");
-            const unsigned v=b[pos++];if(shift==28&&(v&0xf0u))return fail("Oversized FL event length.");
-            n|=std::size_t(v&127u)<<shift;if(!(v&128u)){complete=true;break;}
-        }if(!complete)return fail("Oversized FL event length.");}
-        if(n>b.size()-pos)return fail("Truncated FL event.");
-        if(id==201){if(!name.empty())return fail("Ambiguous FL plugin identity.");name=nameAt(b,pos,n);}
-        else if(id==213){
-            if(out.records.size()>=64)return fail("Too many FL effect records.");
-            if(pendingRecord>=0)ambiguousMixer=true;
-            out.records.push_back({name,Bytes(b.begin()+static_cast<std::ptrdiff_t>(pos),b.begin()+static_cast<std::ptrdiff_t>(pos+n))});name.clear();
-            pendingRecord=static_cast<int>(out.records.size()-1);
-        }else if(id==98&&out.mixer){
-            const unsigned slot=b[pos]|(unsigned(b[pos+1])<<8);
-            if(slot>=10||seenSlots[slot])ambiguousMixer=true;
-            else {seenSlots[slot]=true;if(pendingRecord>=0)out.records[static_cast<std::size_t>(pendingRecord)].mixerSlot=static_cast<int>(slot);}
-            pendingRecord=-1;
-        }else if(id==225){
-            out.mixer=true;
-            if(sawMixerSettings||n!=384)ambiguousMixer=true;
-            else {
-                // Validated 32x12-byte mixer parameter block. Only the first
-                // twenty slot bypass/wet entries are translated here.
-                // Accept a validated empty ten-slot marker run only for mixer-only settings.
-                if(b[8]==0x40&&out.records.empty()&&eventStart>=52){
-                    emptySlotRun=true;
-                    for(unsigned k=0;k<10;++k){const auto at=eventStart-30+3*k;
-                        if(b[at]!=98||b[at+1]!=k||b[at+2]!=0)emptySlotRun=false;}
-                }
-                const unsigned base=b[pos+6],track=b[pos+7];
-                if((base&15u)!=0)ambiguousMixer=true;
-                for(unsigned k=0;k<20;++k){
-                    const auto offset=pos+12*k;const int value=i32(b,offset+8);
-                    if(u32(b,offset)!=0||b[offset+4]!=(k&1u)||b[offset+5]!=0x1f||b[offset+6]!=base+k/2||b[offset+7]!=track)ambiguousMixer=true;
-                    if(k%2==0){if(value!=0&&value!=1)ambiguousMixer=true;out.mixerSlots[k/2].enabled=value==1;}
-                    else {if(value<0||value>12800)ambiguousMixer=true;out.mixerSlots[k/2].wet=static_cast<float>(value)/12800.f;}
-                }
-                const auto stereoAt=pos+22*12;
-                const int separation=i32(b,stereoAt+8);
-                if(u32(b,stereoAt)==0&&b[stereoAt+4]==0xc2&&b[stereoAt+5]==0x1f&&b[stereoAt+6]==base&&b[stereoAt+7]==track&&separation>=-64&&separation<=64)
-                    out.stereoSeparation=static_cast<int>(std::lround(separation*1.5));
-                sawMixerSettings=true;
-            }
-        }
-        pos+=n;
-    }
-    out.mixerSettingsValid=out.mixer&&sawMixerSettings&&!ambiguousMixer&&pendingRecord<0&&
-        (std::all_of(seenSlots.begin(),seenSlots.end(),[](bool seen){return seen;})||(out.records.empty()&&emptySlotRun));
-    if(!name.empty())return fail("FL plugin name has no state record.");
-    if(out.records.size()>1)out.mixer=true;
-    if(!out.mixerSettingsValid)out.stereoSeparation.reset();
-    if(out.records.empty()&&!out.stereoSeparation)out.error="No supported effect-state or mixer stereo records.";
-    return out;
-}
 // Version-12 FL wrapper is a sequence of 32-bit tags followed by 64-bit
 // little-endian lengths, beginning after the four-byte marker. Walk the
 // exact framing rather than searching byte patterns inside vendor data.
@@ -262,7 +161,7 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown)
 #if defined(SKELL_PRESET_NATIVE_DELAY) && SKELL_PRESET_NATIVE_DELAY
         const auto t=module(s.effect);
         if(!nativeDelay::validState(t,b))return fail("Invalid or unsupported native delay state.");
-        s.nativeState=b;s.notes="Original FL delay state preserved and rendered by the shared Skellay engine. Internal controls are not yet editable here; reimport to change them.";
+        s.nativeState=b;s.notes="Original FL delay state preserved and rendered by the shared Skellay engine. Supported native controls are editable; other settings remain in the imported state.";
 #else
         s.error=unmappedState(record);return s;
 #endif
@@ -302,11 +201,12 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown)
     return s;
 }
 struct RackEntry {int slot=-1;Settings settings;bool enabled=false;float wet=1.f;};
-struct RackPlan {std::vector<RackEntry> entries;std::vector<std::string> omitted;std::string error;std::optional<int> stereoSeparation;bool stereoOnly=false;};
+struct RackPlan {std::vector<RackEntry> entries;std::vector<std::string> omitted;std::string error;std::optional<int> stereoSeparation;bool stereoOnly=false;Bytes sourceMixer;};
 inline RackPlan planRack(const Inventory& inv){
     RackPlan plan;
     if(!inv.error.empty()||!inv.mixerSettingsValid){plan.error="Mixer slot and wet/bypass metadata cannot be safely mapped. Extract an individual effect instead.";return plan;}
     plan.stereoSeparation=inv.stereoSeparation;
+    plan.sourceMixer=inv.sourceMixer;
     plan.stereoOnly=inv.records.empty()&&plan.stereoSeparation.has_value();
     for(const auto& record:inv.records){
         if(record.mixerSlot<0||record.mixerSlot>=10){plan.entries.clear();plan.error="Unbound mixer effect record.";return plan;}
