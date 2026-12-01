@@ -123,7 +123,7 @@ juce::var toJson(const Document& d) {
     global->setProperty("micGateHysteresisDb",d.micGateHysteresisDb);
     global->setProperty("micGateDepth",d.micGateDepth);
     global->setProperty("stereoSeparation",d.stereoSeparation);
-    {juce::Array<juce::var> lanes;for(size_t i=0;i<d.auxSend.size();++i){auto* lane=new juce::DynamicObject;lane->setProperty("enabled",d.auxEnabled[i]);lane->setProperty("send",d.auxSend[i]);lane->setProperty("return",d.auxReturn[i]);lanes.add(juce::var(lane));}global->setProperty("auxRacks",juce::var(lanes));}
+    {juce::Array<juce::var> lanes;for(size_t i=0;i<d.auxSend.size();++i){auto* lane=new juce::DynamicObject;lane->setProperty("enabled",d.auxEnabled[i]);lane->setProperty("send",d.auxSend[i]);lane->setProperty("return",d.auxReturn[i]);if(d.auxTapMain[i])lane->setProperty("tapMain",true);lanes.add(juce::var(lane));}global->setProperty("auxRacks",juce::var(lanes));}
     global->setProperty("micTubeOn",d.micTubeOn);
     global->setProperty("micTubeGain",d.micTubeGain);global->setProperty("micTubeDrive",d.micTubeDrive);
     global->setProperty("micTubeAir",d.micTubeAir);global->setProperty("micTubeTrim",d.micTubeTrim);
@@ -270,7 +270,8 @@ juce::Result fromJson(const juce::var& root, Document& out) {
         if(!lanes.isArray()||lanes.getArray()->size()!=3)return juce::Result::fail("Invalid send rack array");
         for(int i=0;i<3;++i){const auto lane=(*lanes.getArray())[i];const auto on=lane.getProperty("enabled",{});
             if(!on.isBool()||!decodeFloat(lane.getProperty("send",{}),0.f,1.f,candidate.auxSend[(size_t)i])||!decodeFloat(lane.getProperty("return",{}),0.f,1.f,candidate.auxReturn[(size_t)i]))return juce::Result::fail("Invalid send rack settings");
-            candidate.auxEnabled[(size_t)i]=(bool)on;}
+            candidate.auxEnabled[(size_t)i]=(bool)on;
+            if(hasJsonProperty(lane,"tapMain")){const auto tap=lane.getProperty("tapMain",{});if(!tap.isBool())return juce::Result::fail("Invalid send rack tap");candidate.auxTapMain[(size_t)i]=(bool)tap;}}
     }
     if(hasJsonProperty(globals,"stereoSeparation") &&
        !decodeInteger(globals.getProperty("stereoSeparation",{}),-96,96,

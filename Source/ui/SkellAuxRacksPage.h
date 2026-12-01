@@ -12,17 +12,17 @@ class SkellAuxRacksPage final : public juce::Component {
     struct Column : juce::Component {
         juce::Component content;
         juce::Viewport viewport;
-        SkellActionButton add{"+ ADD EFFECT"}, power{"ON"};
+        SkellActionButton add{"+ ADD EFFECT"}, power{"ON"},tap{"TAP: MIC"};
         juce::Slider send,returnGain;
         std::array<SkellActionButton,P::slotCount> rows,move;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sendAttachment,returnAttachment;
         Column(){
-            addAndMakeVisible(add);addAndMakeVisible(power);addAndMakeVisible(send);addAndMakeVisible(returnGain);
+            addAndMakeVisible(add);addAndMakeVisible(power);addAndMakeVisible(tap);tap.setTooltip("Choose post-MIC or main chain immediately before the first assigned effect. Return remains at the output; stop playback before changing routing.");addAndMakeVisible(send);addAndMakeVisible(returnGain);
             viewport.setViewedComponent(&content,false);viewport.setScrollBarsShown(true,false);addAndMakeVisible(viewport);
             for(auto* s:{&send,&returnGain}){s->setSliderStyle(juce::Slider::LinearHorizontal);s->setTextBoxStyle(juce::Slider::TextBoxRight,false,45,20);}
             for(int i=0;i<P::slotCount;++i){content.addChildComponent(rows[(size_t)i]);content.addChildComponent(move[(size_t)i]);move[(size_t)i].setButtonText("X");move[(size_t)i].setTooltip("Move effect back to main rack");}
         }
-        void resized() override {const int w=getWidth(),h=getHeight();power.setBounds(w-67,9,57,26);send.setBounds(10,58,w-20,25);returnGain.setBounds(10,105,w-20,25);viewport.setBounds(10,141,w-20,juce::jmax(1,h-188));add.setBounds(10,h-40,w-20,30);}
+        void resized() override {const int w=getWidth(),h=getHeight();power.setBounds(w-67,9,57,26);tap.setBounds(10,38,w-20,25);send.setBounds(10,84,w-20,25);returnGain.setBounds(10,131,w-20,25);viewport.setBounds(10,167,w-20,juce::jmax(1,h-214));add.setBounds(10,h-40,w-20,30);}
     };
 public:
     explicit SkellAuxRacksPage(P& p):processor(p){
@@ -34,6 +34,7 @@ public:
         for(int i=0;i<P::auxRackCount;++i){const auto k=(size_t)i;auto& c=columns[k];const int lane=i+1;
             addChildComponent(c);c.add.onClick=[this,lane]{showAdd(lane);};
             c.power.onClick=[this,lane]{before();processor.setAuxRackEnabled(lane,!processor.auxRackEnabled(lane));after();refresh();};
+            c.tap.onClick=[this,lane]{before();processor.setAuxRackTapMain(lane,!processor.auxRackTapMain(lane));after();refresh();};
             const auto prefix="auxRack"+juce::String(lane);
             c.sendAttachment=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.state,prefix+"Send",c.send);
             c.returnAttachment=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.state,prefix+"Return",c.returnGain);
@@ -52,6 +53,8 @@ public:
             const auto label=processor.auxRackEnabled(lane)?"ON":"MUTED";
             if(c.power.getButtonText()!=label){c.power.setButtonText(label);changed=true;}
             c.power.setToggleState(processor.auxRackEnabled(lane),juce::dontSendNotification);
+            const auto tapLabel=processor.auxRackTapMain(lane)?"TAP: MAIN":"TAP: MIC";
+            if(c.tap.getButtonText()!=tapLabel){c.tap.setButtonText(tapLabel);changed=true;}
             int row=0;
             for(int s=0;s<P::slotCount;++s){const auto k=(size_t)s;const bool assigned=active(s)&&processor.auxLane(s)==lane&&processor.slotType(s)!=P::Empty;
                 if(c.rows[k].isVisible()!=assigned){c.rows[k].setVisible(assigned);c.move[k].setVisible(assigned);changed=true;}}
@@ -72,8 +75,8 @@ public:
         Theme::selectFor(processor.state);int visible=0;
         for(int lane=1;lane<=P::auxRackCount;++lane){auto& c=columns[(size_t)(lane-1)];if(!c.isVisible())continue;++visible;const auto r=c.getBounds();
             Theme::panelBox(g,r.toFloat(),8.f);Theme::fittedText(g,"SIDECHAIN "+juce::String(lane),{r.getX()+10,r.getY()+8,r.getWidth()-81,27},15.f,Theme::green,true);
-            Theme::text(g,"SEND LEVEL",{r.getX()+10,r.getY()+38,r.getWidth()-20,18},10.f,Theme::muted,true);
-            Theme::text(g,"RETURN LEVEL",{r.getX()+10,r.getY()+85,r.getWidth()-20,18},10.f,Theme::muted,true);
+            Theme::text(g,"SEND LEVEL",{r.getX()+10,r.getY()+64,r.getWidth()-20,18},10.f,Theme::muted,true);
+            Theme::text(g,"RETURN LEVEL",{r.getX()+10,r.getY()+111,r.getWidth()-20,18},10.f,Theme::muted,true);
         }
         if(visible==0){Theme::fittedText(g,"Create your first sidechain rack",{12,100,getWidth()-24,38},22.f,Theme::white,true,juce::Justification::centred);
             Theme::fittedText(g,"Add effects in a separate chain; adjust its send and return.",{12,145,getWidth()-24,30},14.f,Theme::muted,false,juce::Justification::centred);}

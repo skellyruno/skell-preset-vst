@@ -1,3 +1,4 @@
+#include "chain/AuxLaneTiming.h"
 #include "PluginProcessor.h"
 #include "chain/VocalStarterChains.h"
 #include "chain/LiveMatchOptimizer.h"
@@ -167,7 +168,8 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
     for(int i=0;i<auxRackCount;++i){const auto pre="auxRack"+juce::String(i+1);
         rawAuxEnabled[(size_t)i]=state.getRawParameterValue(pre+"On");
         rawAuxSend[(size_t)i]=state.getRawParameterValue(pre+"Send");
-        rawAuxReturn[(size_t)i]=state.getRawParameterValue(pre+"Return");}
+        rawAuxReturn[(size_t)i]=state.getRawParameterValue(pre+"Return");
+        rawAuxTapMain[(size_t)i]=state.getRawParameterValue(pre+"TapMain");}
     for(int k=0;k<4;k++)rawGlobal.macros[(size_t)k]=state.getRawParameterValue("macro"+juce::String(k+1));
     addProgramIdentityListeners();
     // New instances start with a clean, latency-free rack. APVTS slot type
@@ -476,6 +478,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
         p.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"s"+juce::String(s)+"_nativeDelayType",1},
             "Slot "+juce::String(s)+" native delay model",juce::StringArray{"Off","Delay 2","Delay 3","Delay Bank"},0,
             juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+    // Append non-automatable topology controls; preserve existing parameter indices.
+    for(int i=1;i<=auxRackCount;++i)
+        p.add(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID{"auxRack"+juce::String(i)+"TapMain",1},
+            "Send rack "+juce::String(i)+" tap at first effect",false,
+            juce::AudioParameterBoolAttributes().withAutomatable(false)));
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
@@ -547,17 +555,21 @@ void SkellPresetAudioProcessor::updateHostLatency() {
     const int latency=limiterLookahead.load(std::memory_order_acquire);
     const int count=activeSlotCount();
     const auto order=packedOrder.load(std::memory_order_acquire);
-    std::array<int,auxRackCount+1> latencyByLane{};
+    skellpreset::dsp::AuxLaneTiming<auxRackCount> timing;
+    std::array<bool,auxRackCount> tapMain{};
+    for(int i=0;i<auxRackCount;++i)tapMain[(size_t)i]=auxRackTapMain(i+1);
     for(int position=0;position<count;++position) {
         const int id=(int)((order >> (4*position)) & 0x0fU);
         if(id<0 || id>=slotCount || !rawSlots[(size_t)id].type)continue;
         const int type=slotType(id);
-        latencyByLane[(size_t)auxLane(id)]+=skellpreset::realtime::stageLatency(
+        if(type==Empty)continue;
+        const auto lane=(size_t)auxLane(id);
+        timing.addStage(lane,skellpreset::realtime::stageLatency(
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,latency,
             type==ExternalVST3?hosted.getLatency(id):0,
-            skellpreset::dsp::SpectralPitchFormant::latencySamples);
+            skellpreset::dsp::SpectralPitchFormant::latencySamples),lane>0&&tapMain[lane-1]);
     }
-    const int total=*std::max_element(latencyByLane.begin(),latencyByLane.end());
+    const int total=*std::max_element(timing.latency.begin(),timing.latency.end());
     if(total!=currentReportedLatency){currentReportedLatency=total;setLatencySamples(total);}
 }
 
@@ -721,6 +733,14 @@ int SkellPresetAudioProcessor::slotType(int slot) const noexcept {
 int SkellPresetAudioProcessor::auxLane(int slot) const noexcept {
     if(slot<0||slot>=slotCount)return 0;
     return juce::jlimit(0,auxRackCount,juce::roundToInt(rawSlots[(size_t)slot].auxLane->load()));
+}
+bool SkellPresetAudioProcessor::auxRackTapMain(int lane) const noexcept {
+    return lane>0&&lane<=auxRackCount&&rawAuxTapMain[(size_t)(lane-1)]->load()>.5f;
+}
+void SkellPresetAudioProcessor::setAuxRackTapMain(int lane,bool tapMain) {
+    if(lane<1||lane>auxRackCount)return;
+    setReal("auxRack"+juce::String(lane)+"TapMain",tapMain?1.f:0.f);
+    updateHostLatency();
 }
 bool SkellPresetAudioProcessor::auxRackEnabled(int lane) const noexcept {
     return lane>0&&lane<=auxRackCount&&rawAuxEnabled[(size_t)(lane-1)]->load()>.5f;
@@ -1132,8 +1152,9 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     const auto packed=packedOrder.load(std::memory_order_acquire);
     const std::uint32_t activeMask=skellpreset::realtime::activeSlotMask(packed,chainCount,slotCount);
     bool hasParallelReturn=false;
-    std::array<bool,auxRackCount> hasLane{};
+    std::array<bool,auxRackCount> hasLane{},tapMain{};
     for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;
+        tapMain[k]=auxRackTapMain(i+1);
         auxSendSmooth[k].setTargetValue(juce::jlimit(0.f,1.f,rawAuxSend[k]->load()));
         auxReturnSmooth[k].setTargetValue(auxRackEnabled(i+1)?juce::jlimit(0.f,1.f,rawAuxReturn[k]->load()):0.f);
     }
@@ -1373,18 +1394,19 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
     for(int i=0;i<slotCount;++i)
         sequence[(size_t)i]=(int)((packed>>(4*i)) & 0x0fU);
     const int lookahead=limiterLookahead.load(std::memory_order_acquire);
-    std::array<int,auxRackCount+1> latencyByLane{};
+    skellpreset::dsp::AuxLaneTiming<auxRackCount> timing;
+    const auto& latencyByLane=timing.latency;
     std::array<int,slotCount> precedingLatency{};
     for(int position=0;position<chainCount;++position) {
         const int id=sequence[(size_t)position];
         if(id<0 || id>=slotCount)continue;
         const auto type=controlCache[(size_t)id].type;
+        if(type==Empty)continue;
         const auto lane=(size_t)controlCache[(size_t)id].lane;
-        precedingLatency[(size_t)id]=latencyByLane[lane];
-        latencyByLane[lane]+=skellpreset::realtime::stageLatency(
+        precedingLatency[(size_t)id]=timing.addStage(lane,skellpreset::realtime::stageLatency(
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,lookahead,
             type==ExternalVST3?hostedBlock.getLatency(id):0,
-            skellpreset::dsp::SpectralPitchFormant::latencySamples);
+            skellpreset::dsp::SpectralPitchFormant::latencySamples),lane>0&&tapMain[lane-1]);
     }
     const int blockLatency=juce::jlimit(0,slotCount*(lookahead+skellpreset::dsp::SpectralPitchFormant::latencySamples)+
         skellpreset::host::HostedVST3::maxTotalLatency,*std::max_element(latencyByLane.begin(),latencyByLane.end()));
@@ -1456,13 +1478,19 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         externalKeyHistory.pushBlock(keyL?keyL+offset:nullptr,keyR?keyR+offset:nullptr,frames);
         // Capture the exact post-MIC signal before any rack effect mutates it.
         if(liveSpectrumActive)liveSpectrumInput.pushBlock(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
-        // Separate serial sends start from post-MIC input; no cross-lane feedback.
-        for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;
-            if(!hasLane[k]){auxSendSmooth[k].skip(frames);continue;}
+        // Legacy sends fork from post-MIC; positioned sends fork once, at
+        // the first nonempty slot in their lane. Neither reads another lane.
+        std::array<bool,auxRackCount> tapStarted{};
+        const auto startSend=[&](size_t k,const juce::AudioBuffer<float>& input){
             auto& work=auxWork[k];work.setSize(2,frames,false,false,true);
             for(int n=0;n<frames;++n){const float send=auxSendSmooth[k].getNextValue();
-                work.setSample(0,n,sidechainWork.getSample(0,n)*send);
-                work.setSample(1,n,sidechainWork.getSample(1,n)*send);}
+                work.setSample(0,n,input.getSample(0,n)*send);
+                work.setSample(1,n,input.getSample(1,n)*send);}
+            tapStarted[k]=true;
+        };
+        for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;
+            if(!hasLane[k]){auxSendSmooth[k].skip(frames);continue;}
+            if(!tapMain[k])startSend(k,sidechainWork);
         }
         // The rack is processed one block per stage. Hosted VST3 effects
         // receive proper blocks instead of one-sample callbacks.
@@ -1472,6 +1500,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             const auto& c=controlCache[(size_t)s];
             if(c.type==Empty)continue;
             auto& e=engines[(size_t)s];
+            if(c.lane>0&&!tapStarted[(size_t)(c.lane-1)])
+                startSend((size_t)(c.lane-1),rackWork);
             auto& stageWork=c.lane>0?auxWork[(size_t)(c.lane-1)]:rackWork;
             const auto& source=c.parallelReturn?sidechainWork:stageWork;
             const bool captureVisual=s==visualSlot;
@@ -2322,7 +2352,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
     else if(index==skellpreset::alchemist_serial_dynamics_blend_trial::factoryIndex)
         loadNativeStages(skellpreset::alchemist_serial_dynamics_blend_trial::stages);
     for(int s=0;s<slotCount;++s)setReal(slotPrefix(s)+"auxLane",0.f);
-    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);setReal(pre+"On",0.f);setReal(pre+"Send",1.f);setReal(pre+"Return",.35f);}
+    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);setReal(pre+"On",0.f);setReal(pre+"Send",1.f);setReal(pre+"Return",.35f);setReal(pre+"TapMain",0.f);}
     setReal("mode",1);setReal("mix",1);setReal("input",0);setReal("output",0);
     setReal("delta",0.f); // explicit preset selection restores normal monitoring
     // Every factory program restores the output stage to verified neutral.
@@ -2357,7 +2387,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
     doc={};
     doc.name=name;
     doc.activeSlotCount=activeSlotCount();
-    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;doc.auxEnabled[k]=auxRackEnabled(i+1);doc.auxSend[k]=rawAuxSend[k]->load();doc.auxReturn[k]=rawAuxReturn[k]->load();}
+    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;doc.auxEnabled[k]=auxRackEnabled(i+1);doc.auxSend[k]=rawAuxSend[k]->load();doc.auxReturn[k]=rawAuxReturn[k]->load();doc.auxTapMain[k]=auxRackTapMain(i+1);}
     doc.bank=state.state.getProperty("presetBank","My Presets").toString();
     doc.mode=juce::jlimit(0,3,(int)value("mode"));
     doc.inputDb=value("input");doc.mix=value("mix");doc.outputDb=value("output");
@@ -2652,7 +2682,7 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     // so every existing preset loads verified neutral rather than inheriting
     // whatever the previous program left on the control.
     setReal("stereoSeparation",(float)doc.stereoSeparation);
-    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;const auto pre="auxRack"+juce::String(i+1);setReal(pre+"On",doc.auxEnabled[k]?1.f:0.f);setReal(pre+"Send",doc.auxSend[k]);setReal(pre+"Return",doc.auxReturn[k]);}
+    for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;const auto pre="auxRack"+juce::String(i+1);setReal(pre+"On",doc.auxEnabled[k]?1.f:0.f);setReal(pre+"Send",doc.auxSend[k]);setReal(pre+"Return",doc.auxReturn[k]);setReal(pre+"TapMain",doc.auxTapMain[k]?1.f:0.f);}
     for(int i=0;i<8;++i)setReal("macro"+juce::String(i+1),doc.macros[(size_t)i]);
     name=doc.name;
     emptyRackIdentity.store(false,std::memory_order_release);
@@ -2830,7 +2860,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
                 ensureDefault("s"+juce::String(slot)+"_fxExt"+juce::String(extension),0.f);
         for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_nativeDelayType",0.f);
         ensureDefault("micGateOn",0.f);
-        for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);ensureDefault(pre+"On",0.f);ensureDefault(pre+"Send",1.f);ensureDefault(pre+"Return",.35f);}
+        for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);ensureDefault(pre+"On",0.f);ensureDefault(pre+"Send",1.f);ensureDefault(pre+"Return",.35f);ensureDefault(pre+"TapMain",0.f);}
         for(int s=1;s<=slotCount;++s)ensureDefault("s"+juce::String(s)+"_auxLane",0.f);
         struct GateLegacyDefault {const char* id;float initial;};
         constexpr GateLegacyDefault defaults[]{
@@ -2899,7 +2929,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
                         "stereoSeparation","micTubeOn","micTubeGain","micTubeDrive","micTubeAir","micTubeTrim"})
         add(id);
     for(int macro=1;macro<=8;++macro)add("macro"+juce::String(macro));
-    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);add(pre+"On");add(pre+"Send");add(pre+"Return");}
+    for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);add(pre+"On");add(pre+"Send");add(pre+"Return");add(pre+"TapMain");}
     for(const auto* lane:{"A","B","C"}) {
         const auto prefix="lane"+juce::String(lane);
         add(prefix+"_level");add(prefix+"_pan");add(prefix+"_mute");

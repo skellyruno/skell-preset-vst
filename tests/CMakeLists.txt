@@ -355,3 +355,7 @@ if(TARGET skellay_shared_native)
     target_compile_definitions(SkellPresetFlPresetImportTest PRIVATE SKELL_PRESET_NATIVE_DELAY=1)
 endif()
 add_test(NAME SkellPresetFlPresetImportTest COMMAND SkellPresetFlPresetImportTest)
+
+add_executable(SkellPresetAuxLaneTimingTest test_aux_lane_timing.cpp)
+target_compile_features(SkellPresetAuxLaneTimingTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetAuxLaneTimingTest COMMAND SkellPresetAuxLaneTimingTest)

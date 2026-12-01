@@ -68,7 +68,7 @@ struct Document {
     // -96..+96 (negative widens, positive merges, 0 neutral). Absent in older
     // packages, so every existing preset loads at verified neutral.
     int stereoSeparation = 0;
-    std::array<bool,3> auxEnabled{};
+    std::array<bool,3> auxEnabled{},auxTapMain{};
     std::array<float,3> auxSend{{1.f,1.f,1.f}},auxReturn{{.35f,.35f,.35f}};
     // Independent optional MIC preamp; legacy archives remain neutral/off.
     bool micTubeOn=false;

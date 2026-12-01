@@ -920,20 +920,20 @@ int main(int argc, char** argv) {
             const auto configure=[&]{processor.clearRackToEmpty();for(int i=0;i<4;++i){processor.setSlotType(i,P::Limiter);processor.setSlotOn(i,false);}processor.setAuxRackEnabled(1,true);processor.setAuxRackEnabled(2,true);
                 check(processor.assignAuxLane(1,1)&&processor.assignAuxLane(2,1)&&processor.assignAuxLane(3,2),"assign independent serial lanes");
                 set("auxRack1Send",.5f);set("auxRack1Return",.25f);set("auxRack2Send",.75f);set("auxRack2Return",.2f);};
-            configure();juce::MemoryBlock hostState;processor.getStateInformation(hostState);
+            configure();processor.setAuxRackTapMain(1,true);juce::MemoryBlock hostState;processor.getStateInformation(hostState);
             auto nativePreset=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("skell-aux-audit",".skellpreset");
             check(processor.exportPreset(nativePreset).wasOk(),"write send rack state");processor.clearRackToEmpty();check(!processor.auxRackEnabled(1)&&processor.auxLane(1)==0,"reset routing");
-            check(processor.importPreset(nativePreset).wasOk()&&processor.auxRackEnabled(1)&&processor.auxLane(2)==1&&processor.auxLane(3)==2,"native package recall");nativePreset.deleteFile();
-            processor.clearRackToEmpty();processor.setStateInformation(hostState.getData(),(int)hostState.getSize());check(processor.auxLane(1)==1&&processor.auxRackEnabled(2),"host state recall");
-            for(double rate:{44100.,48000.,96000.,192000.}){
+            check(processor.importPreset(nativePreset).wasOk()&&processor.auxRackEnabled(1)&&processor.auxLane(2)==1&&processor.auxLane(3)==2&&processor.auxRackTapMain(1),"native package recall");nativePreset.deleteFile();
+            processor.clearRackToEmpty();processor.setStateInformation(hostState.getData(),(int)hostState.getSize());check(processor.auxLane(1)==1&&processor.auxRackEnabled(2)&&processor.auxRackTapMain(1),"host state recall");
+            for(double rate:{44100.,48000.,96000.,192000.})for(bool tap:{false,true}){
                 processor.clearRackToEmpty();processor.setSlotType(0,P::Limiter);processor.setSlotOn(0,false);processor.prepareToPlay(rate,128);const int one=processor.getLatencySamples();processor.releaseResources();
-                configure();processor.prepareToPlay(rate,128);const int latency=processor.getLatencySamples();check(one>0&&latency==2*one,"longest lane PDC, not sum");
+                configure();processor.setAuxRackTapMain(1,tap);processor.prepareToPlay(rate,128);const int latency=processor.getLatencySamples();check(one>0&&latency==(tap?3:2)*one,"longest lane PDC including positioned fork");
                 juce::MidiBuffer midi;int at=0;float peak=0.f;int hit=-1;int nonzero=0;
                 while(at<latency+1024){juce::AudioBuffer<float> b(2,257);b.clear();if(at==0){b.setSample(0,0,.2f);b.setSample(1,0,-.1f);}processor.processBlock(b,midi);for(int i=0;i<b.getNumSamples();++i){const float x=b.getSample(0,i),y=b.getSample(1,i);if(std::abs(x)>1.e-6f){++nonzero;peak=x;hit=at+i;check(std::abs(y+.5f*x)<1.e-6f,"stereo alignment");}}at+=b.getNumSamples();}
                 check(nonzero==1&&hit==latency&&std::abs(peak-.255f)<1.e-5f,"independent sends, exact aligned impulse sum");
                 std::fprintf(stderr,"Aux rack %.0f Hz: one slot PDC %d, graph PDC %d, impulse index %d, amplitude %.7f, nonzero %d\n",rate,one,latency,hit,peak,nonzero);processor.releaseResources();
             }
-            processor.loadFactoryPreset(0);check(processor.auxLane(1)==0&&!processor.auxRackEnabled(1)&&!processor.auxRackEnabled(2),"factory routing resets");
+            processor.loadFactoryPreset(0);check(processor.auxLane(1)==0&&!processor.auxRackEnabled(1)&&!processor.auxRackEnabled(2)&&!processor.auxRackTapMain(1),"factory routing resets");
             processor.clearRackToEmpty();processor.setSlotType(0,P::StudioEQFX);processor.setSlotOn(0,true);processor.setSlotType(1,P::Compressor);processor.setSlotOn(1,true);
             processor.setAuxRackEnabled(1,true);processor.setAuxRackEnabled(2,true);processor.setSlotType(2,P::StudioDelayFX);processor.setSlotOn(2,true);processor.assignAuxLane(2,1);processor.setSlotType(3,P::StudioEQFX);processor.setSlotOn(3,true);processor.assignAuxLane(3,1);
             processor.setSlotType(4,P::VoxRackRoom);processor.setSlotOn(4,true);processor.assignAuxLane(4,2);processor.prepareToPlay(48000.,512);

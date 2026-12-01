@@ -66,6 +66,8 @@ public:
     static constexpr int auxRackCount=3;
     int auxLane(int slot) const noexcept;
     bool auxRackEnabled(int lane) const noexcept;
+    bool auxRackTapMain(int lane) const noexcept;
+    void setAuxRackTapMain(int lane,bool tapMain);
     void setAuxRackEnabled(int lane,bool enabled);
     bool assignAuxLane(int slot,int lane);
     static constexpr int defaultSlotCount=10;
@@ -307,7 +309,7 @@ private:
     std::array<skellpreset::dsp::StereoSampleDelay,auxRackCount+1> lanePdc;
     std::array<bool,auxRackCount+1> laneHistoryUsed{};
     std::array<juce::SmoothedValue<float>,auxRackCount> auxSendSmooth,auxReturnSmooth;
-    std::array<std::atomic<float>*,auxRackCount> rawAuxEnabled{},rawAuxSend{},rawAuxReturn{};
+    std::array<std::atomic<float>*,auxRackCount> rawAuxEnabled{},rawAuxSend{},rawAuxReturn{},rawAuxTapMain{};
     int hostChunkCapacity=512;
     struct Controls {
         int type=0;bool on=false;float wet=1;float eqLowCut=0,eqHighCut=0;
