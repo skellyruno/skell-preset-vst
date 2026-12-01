@@ -208,7 +208,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Artist artwork bank validation failed' }
           "SKELL_ARTIST_BANK_FILE=$env:RUNNER_TEMP/artist-bank-build.json" >> $env:GITHUB_ENV
       - name: Configure JUCE 8 and SkellCore
-        run: cmake -S . -B build -A x64 -DSKELL_PRESET_ALCHEMIST_RENDERER=ON -DSKELL_PRESET_BUILD_UI_RENDERER=ON -DSKELL_PRESET_TEST_SHARED_SKELLAY=ON
+        run: cmake -S . -B build -A x64 -DSKELL_PRESET_ALCHEMIST_RENDERER=ON -DSKELL_PRESET_BUILD_UI_RENDERER=ON -DSKELL_PRESET_TEST_SHARED_SKELLAY=ON -DSKELL_PRESET_TEST_NATIVE_FL_FOUR=ON
       # Build the user-testable VST3 before unrelated heavy JUCE renderer,
       # nested-host and package-test executables. Production checks still run.
       - name: Compile shipping Windows VST3 first
@@ -268,6 +268,7 @@ jobs:
           New-Item -ItemType Directory -Path $packageRoot | Out-Null
           Copy-Item -LiteralPath $vst.FullName -Destination $packageRoot -Recurse -Force
           Copy-Item -LiteralPath 'Skell-Preset-BUILD-INFO.txt' -Destination $packageRoot -Force
+          Copy-Item -LiteralPath 'licenses' -Destination $packageRoot -Recurse -Force
       - name: Upload early Windows VST3 test preview
         uses: actions/upload-artifact@v5
         with:

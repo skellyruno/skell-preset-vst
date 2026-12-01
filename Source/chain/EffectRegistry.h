@@ -15,7 +15,7 @@ struct Effect {
     const char* terms;
     const char* reference322; // provenance/equivalent only, no Web Audio import
 };
-inline constexpr std::array<Effect,54> effects{{
+inline constexpr std::array<Effect,58> effects{{
     {0,"Empty","Utility","none clear empty bypass",""},
     {1,"EQ (Classic)","Tone","frequency bands low high shelf bell filter","322.EQ"},
     {2,"Compressor","Dynamics","compression level loud voice threshold knee","322.COMP"},
@@ -69,15 +69,19 @@ inline constexpr std::array<Effect,54> effects{{
     {50,"Native Delay 2","Space","FL Fruity Delay 2 imported classic Skellay state",""},
     {51,"Native Delay 3","Space","FL Fruity Delay 3 imported modern Skellay state",""},
     {52,"Native Delay Bank","Space","FL Fruity Delay Bank eight bank imported Skellay state",""},
-    {53,"Native FL Compressor Trial","Dynamics","FL Fruity Compressor imported threshold ratio trim attack release knee",""}
+    {53,"Native FL Compressor Trial","Dynamics","FL Fruity Compressor imported threshold ratio trim attack release knee",""},
+    {54,"Fruity Limiter / Imported","Dynamics","FL native limiter original saved state",""},
+    {55,"Maximus / Imported","Dynamics","FL native multiband curves original saved state",""},
+    {56,"Soundgoodizer / Imported","Dynamics","FL native A B C D bank original saved state",""},
+    {57,"Fruity Reeverb 2 / Imported","Space","FL native reverb original saved state",""}
 }};
-static_assert(effects.size()==54,"Keep registry in sync with ModuleType");
+static_assert(effects.size()==58,"Keep registry in sync with ModuleType");
 constexpr const Effect& at(int id) noexcept {
     return effects[static_cast<std::size_t>(id<0||id>=(int)effects.size()?0:id)];
 }
-inline constexpr std::array<const char*,54> displayNames{{"Empty","Skelly EQ Classic","Skelly Compressor Classic","Skelly Limiter Classic","Skelly Gate","Skelly Drive","Skelly Reverb Classic","Skelly Delay Classic","Skelly Exciter","Skelly Throw","Skelly Doubler","Skelly De-Esser","External VST3","Skelly Radio","Skelly Crush","Skelly Tremolo","Skelly Width","Skelly Multiband","Skelly Room","Skelly Smooth Comp","Skelly Chorus","Skelly Flanger","Skelly Ring Mod","Skelly Rider","Skelly Duck Delay","Skelly Vibrato","Skelly EQ 8","Skelly Dual Comp","Skelly Resonance","Skelly Noise Gate","Skelly Pitch","Skelly Vocal Finish","Skelly Mic","Skelldizer","Skelly EQ","Skelly Limiter","Skelly Compressor","Skelly Distortion","Skelly Delay","Skelly Chop","Skelly Motion","Skelly Filter","Skelly Adlib Drive","Skelly Opto","Skelly Vocal Suite","Skelly Phase","Skelly Polish","Skelly Flangus","Skelly Leveler","Skelly Chorus FL","Skelly Delay 2 FL","Skelly Delay 3 FL","Skelly Delay Bank FL","Skelly Compressor FL (Trial)"}};
+inline constexpr std::array<const char*,58> displayNames{{"Empty","Skelly EQ Classic","Skelly Compressor Classic","Skelly Limiter Classic","Skelly Gate","Skelly Drive","Skelly Reverb Classic","Skelly Delay Classic","Skelly Exciter","Skelly Throw","Skelly Doubler","Skelly De-Esser","External VST3","Skelly Radio","Skelly Crush","Skelly Tremolo","Skelly Width","Skelly Multiband","Skelly Room","Skelly Smooth Comp","Skelly Chorus","Skelly Flanger","Skelly Ring Mod","Skelly Rider","Skelly Duck Delay","Skelly Vibrato","Skelly EQ 8","Skelly Dual Comp","Skelly Resonance","Skelly Noise Gate","Skelly Pitch","Skelly Vocal Finish","Skelly Mic","Skelldizer","Skelly EQ","Skelly Limiter","Skelly Compressor","Skelly Distortion","Skelly Delay","Skelly Chop","Skelly Motion","Skelly Filter","Skelly Adlib Drive","Skelly Opto","Skelly Vocal Suite","Skelly Phase","Skelly Polish","Skelly Flangus","Skelly Leveler","Skelly Chorus FL","Skelly Delay 2 FL","Skelly Delay 3 FL","Skelly Delay Bank FL","Skelly Compressor FL (Trial)","Fruity Limiter FL","Maximus FL","Soundgoodizer FL","Fruity Reeverb 2 FL"}};
 constexpr const char* displayName(int id) noexcept {
-    return displayNames[static_cast<std::size_t>(id<0 || id>=54?0:id)];
+    return displayNames[static_cast<std::size_t>(id<0 || id>=58?0:id)];
 }
 // Curated insertion list. Legacy DSP stays addressable by its original ID.
 constexpr bool recommended(int id) noexcept {

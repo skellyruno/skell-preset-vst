@@ -794,7 +794,7 @@ void PresetBrowser::chooseFlImport() {
                     warning(message);
                 }
             };
-            auto inventory=readFile(file);auto decision=directImport(inventory);
+            auto inventory=readFile(file);auto decision=directImport(inventory,installedSoundgoodizerBank);
             switch(decision.kind){
                 case DirectImport::Kind::rack: apply(nullptr,&decision.rack);break;
                 case DirectImport::Kind::standalone: apply(&decision.settings,nullptr);break;

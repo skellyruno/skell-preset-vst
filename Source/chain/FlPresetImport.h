@@ -7,6 +7,10 @@
 #include <cstdint>
 #include <string>
 #include <optional>
+#include <functional>
+#if SKELL_PRESET_NATIVE_FL_FOUR
+#include "NativeFlFourDSP.h"
+#endif
 #include "FlRawState.h"
 #include "FlCompressorDSP.h"
 #include "FlMixerInventory.h"
@@ -18,11 +22,11 @@
 #endif
 
 namespace skellpreset::flimport {
-enum class Effect { unknown, eq2, flangus, chorus, delay2, delay3, delayBank, compressor };
-inline constexpr int module(Effect e) noexcept {return e==Effect::eq2?34:e==Effect::flangus?47:e==Effect::chorus?49:e==Effect::delay2?50:e==Effect::delay3?51:e==Effect::delayBank?52:e==Effect::compressor?53:0;}
-inline constexpr Effect effectForModule(int id) noexcept {return id==34?Effect::eq2:id==47?Effect::flangus:(id==20||id==49)?Effect::chorus:id==50?Effect::delay2:id==51?Effect::delay3:id==52?Effect::delayBank:id==53?Effect::compressor:Effect::unknown;}
-inline const char* label(Effect e) noexcept {return e==Effect::eq2?"Fruity Parametric EQ 2":e==Effect::flangus?"Fruity Flangus":e==Effect::chorus?"Fruity Chorus":e==Effect::delay2?"Fruity Delay 2":e==Effect::delay3?"Fruity Delay 3":e==Effect::delayBank?"Fruity Delay Bank":e==Effect::compressor?"Fruity Compressor":"Unknown effect";}
-inline Effect namedEffect(const std::string& s) noexcept {return s==label(Effect::eq2)?Effect::eq2:s==label(Effect::flangus)?Effect::flangus:s==label(Effect::chorus)?Effect::chorus:s==label(Effect::delay2)?Effect::delay2:s==label(Effect::delay3)?Effect::delay3:s==label(Effect::delayBank)?Effect::delayBank:s==label(Effect::compressor)?Effect::compressor:Effect::unknown;}
+enum class Effect { unknown, eq2, flangus, chorus, delay2, delay3, delayBank, compressor, limiter, maximus, soundgoodizer, reeverb2 };
+inline constexpr int module(Effect e) noexcept {return e==Effect::eq2?34:e==Effect::flangus?47:e==Effect::chorus?49:e==Effect::delay2?50:e==Effect::delay3?51:e==Effect::delayBank?52:e==Effect::compressor?53:e==Effect::limiter?54:e==Effect::maximus?55:e==Effect::soundgoodizer?56:e==Effect::reeverb2?57:0;}
+inline constexpr Effect effectForModule(int id) noexcept {return id==34?Effect::eq2:id==47?Effect::flangus:(id==20||id==49)?Effect::chorus:id==50?Effect::delay2:id==51?Effect::delay3:id==52?Effect::delayBank:id==53?Effect::compressor:id==54?Effect::limiter:id==55?Effect::maximus:id==56?Effect::soundgoodizer:id==57?Effect::reeverb2:Effect::unknown;}
+inline const char* label(Effect e) noexcept {return e==Effect::eq2?"Fruity Parametric EQ 2":e==Effect::flangus?"Fruity Flangus":e==Effect::chorus?"Fruity Chorus":e==Effect::delay2?"Fruity Delay 2":e==Effect::delay3?"Fruity Delay 3":e==Effect::delayBank?"Fruity Delay Bank":e==Effect::compressor?"Fruity Compressor":e==Effect::limiter?"Fruity Limiter":e==Effect::maximus?"Maximus":e==Effect::soundgoodizer?"Soundgoodizer":e==Effect::reeverb2?"Fruity Reeverb 2":"Unknown effect";}
+inline Effect namedEffect(const std::string& s) noexcept {return s==label(Effect::eq2)?Effect::eq2:s==label(Effect::flangus)?Effect::flangus:s==label(Effect::chorus)?Effect::chorus:s==label(Effect::delay2)?Effect::delay2:s==label(Effect::delay3)?Effect::delay3:s==label(Effect::delayBank)?Effect::delayBank:s==label(Effect::compressor)?Effect::compressor:s==label(Effect::limiter)?Effect::limiter:s==label(Effect::maximus)?Effect::maximus:s==label(Effect::soundgoodizer)?Effect::soundgoodizer:s==label(Effect::reeverb2)?Effect::reeverb2:Effect::unknown;}
 // Version-12 FL wrapper is a sequence of 32-bit tags followed by 64-bit
 // little-endian lengths, beginning after the four-byte marker. Walk the
 // exact framing rather than searching byte patterns inside vendor data.
@@ -147,9 +151,11 @@ struct Settings {
     std::array<bool,8> on{};
     float mainDb=0.f;
     std::string notes,error;
+    Bytes nativeBank; // owner-installed Soundgoodizer bank; captured at import
     Bytes nativeState; // original validated FL payload, not sixteen normalized controls
 };
-inline Settings translate(const Record& record,Effect requested=Effect::unknown) {
+using BankLoader=std::function<Bytes(int)>;
+inline Settings translate(const Record& record,Effect requested=Effect::unknown,const BankLoader& bankLoader={}) {
     Settings s;s.params.fill(.5f);s.q.fill(.5f);
     const auto fail=[&](const char* why){s.effect=Effect::unknown;s.error=why;return s;};
     const auto named=namedEffect(record.name);
@@ -158,7 +164,21 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown)
     s.effect=named!=Effect::unknown?named:requested;
     if(s.effect==Effect::unknown)return fail("Unnamed FL state: explicitly choose the corresponding native effect.");
     const auto& b=record.payload;
-    if(s.effect==Effect::delay2||s.effect==Effect::delay3||s.effect==Effect::delayBank){
+    if(module(s.effect)>=54&&module(s.effect)<=57){
+#if SKELL_PRESET_NATIVE_FL_FOUR
+        nativeFl::State state{static_cast<nativeFl::Kind>(module(s.effect)-54),b,{}};
+        if(s.effect==Effect::soundgoodizer){
+            if(b.size()!=12||i32(b,0)!=3||i32(b,4)<0||i32(b,4)>3)return fail("Invalid Soundgoodizer state.");
+            if(bankLoader)state.bank=bankLoader(i32(b,4));
+            if(state.bank.empty())return fail("Soundgoodizer needs the selected A-D bank from your FL Studio installation.");
+        }
+        std::string error;if(!nativeFl::validate(state,error)){s.effect=Effect::unknown;s.error=error;return s;}
+        s.nativeState=b;s.nativeBank=std::move(state.bank);
+        s.notes="Original FL state rendered by the native compatibility engine. Wet and bypass are editable; import FL presets to change saved engine settings. FL audio parity is not certified.";
+#else
+        return fail("This build does not include the native FL compatibility engines.");
+#endif
+    }else if(s.effect==Effect::delay2||s.effect==Effect::delay3||s.effect==Effect::delayBank){
 #if defined(SKELL_PRESET_NATIVE_DELAY) && SKELL_PRESET_NATIVE_DELAY
         const auto t=module(s.effect);
         if(!nativeDelay::validState(t,b))return fail("Invalid or unsupported native delay state.");
@@ -208,7 +228,7 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown)
 }
 struct RackEntry {int slot=-1;Settings settings;bool enabled=false;float wet=1.f;};
 struct RackPlan {std::vector<RackEntry> entries;std::vector<std::string> omitted;std::string error;std::optional<int> stereoSeparation;bool stereoOnly=false;Bytes sourceMixer;};
-inline RackPlan planRack(const Inventory& inv){
+inline RackPlan planRack(const Inventory& inv,const BankLoader& banks={}){
     RackPlan plan;
     if(!inv.error.empty()||!inv.mixerSettingsValid){plan.error="Mixer slot and wet/bypass metadata cannot be safely mapped. Extract an individual effect instead.";return plan;}
     plan.stereoSeparation=inv.stereoSeparation;
@@ -216,7 +236,7 @@ inline RackPlan planRack(const Inventory& inv){
     plan.stereoOnly=inv.records.empty()&&plan.stereoSeparation.has_value();
     for(const auto& record:inv.records){
         if(record.mixerSlot<0||record.mixerSlot>=10){plan.entries.clear();plan.error="Unbound mixer effect record.";return plan;}
-        auto s=translate(record);const auto slot=static_cast<std::size_t>(record.mixerSlot);
+        auto s=translate(record,Effect::unknown,banks);const auto slot=static_cast<std::size_t>(record.mixerSlot);
         if(!s.error.empty()||s.mainDb!=0.f){
             plan.omitted.push_back("Slot "+std::to_string(slot+1)+": "+(record.name.empty()?"Unnamed effect":recordDisplayName(record))+(s.mainDb!=0.f?" (EQ main gain needs standalone import)":" ("+s.error+")"));
             continue;
@@ -235,11 +255,11 @@ struct DirectImport {
     Settings settings;
     std::string error;
 };
-inline DirectImport directImport(const Inventory& inv){
+inline DirectImport directImport(const Inventory& inv,const BankLoader& banks={}){
     DirectImport result;
     if(!inv.error.empty()){result.error=inv.error;return result;}
     if(inv.mixer){
-        result.rack=planRack(inv);
+        result.rack=planRack(inv,banks);
         if(result.rack.error.empty())result.kind=DirectImport::Kind::rack;
         else {
             result.error=result.rack.error;
@@ -249,7 +269,7 @@ inline DirectImport directImport(const Inventory& inv){
     }
     if(inv.records.size()!=1){result.error="Invalid single-effect preset.";return result;}
     if(inv.records.front().name.empty()){result.kind=DirectImport::Kind::chooseIdentity;return result;}
-    result.settings=translate(inv.records.front());
+    result.settings=translate(inv.records.front(),Effect::unknown,banks);
     if(result.settings.error.empty())result.kind=DirectImport::Kind::standalone;
     else result.error=recordDisplayName(inv.records.front())+": "+result.settings.error;
     return result;

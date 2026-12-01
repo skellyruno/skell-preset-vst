@@ -58,6 +58,7 @@ class HostedVST3 final {
     struct Entry {
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         std::atomic<int> latency{0};
+        std::atomic<bool> audioEnabled{true};
         bool prepared=false; // non-realtime lifecycle only
         void release() {
             if(prepared){plugin->releaseResources();prepared=false;}
@@ -76,7 +77,10 @@ public:
             host.readers.fetch_add(1,std::memory_order_seq_cst);
             for(int i=0;i<slotCount;++i) {
                 entries[(size_t)i]=host.active[(size_t)i].load(std::memory_order_seq_cst);
-                if(auto* entry=entries[(size_t)i])latency[(size_t)i]=entry->latency.load(std::memory_order_acquire);
+                if(auto* entry=entries[(size_t)i]){
+                    if(entry->audioEnabled.load(std::memory_order_acquire))latency[(size_t)i]=entry->latency.load(std::memory_order_acquire);
+                    else entries[(size_t)i]=nullptr;
+                }
             }
         }
         ~AudioReadScope(){host.readers.fetch_sub(1,std::memory_order_seq_cst);}
@@ -169,8 +173,8 @@ public:
     juce::Result load(int slot,const juce::File& path,double sr,int block,
                       const juce::String& identifier={},const juce::PluginDescription* scanned=nullptr,
                       const juce::MemoryBlock* vstPreset=nullptr,
-                      const juce::MemoryBlock* projectState=nullptr) {
-        if(!valid(slot))return juce::Result::fail("Invalid rack slot");
+                      const juce::MemoryBlock* projectState=nullptr,int latencyBudget=maxTotalLatency) {
+        if(!valid(slot)||latencyBudget<0||latencyBudget>maxTotalLatency)return juce::Result::fail("Invalid rack slot or latency budget");
         if((vstPreset&&projectState)||(projectState&&projectState->getSize()>=2*1024*1024))
             return juce::Result::fail("Invalid hosted state request");
         const auto safety=nestedHostSafety(path.getFileNameWithoutExtension());
@@ -244,7 +248,7 @@ public:
         int total=latency;
         for(int i=0;i<slotCount;++i)
             if(i!=slot)total+=getLatency(i);
-        if(total>maxTotalLatency) {
+        if(total>latencyBudget) {
             instance->releaseResources();
             return juce::Result::fail("Combined hosted latency exceeds the safe PDC budget");
         }
@@ -284,21 +288,27 @@ public:
                          int chunkOffset,double sampleRate) {
         transport.update(std::move(position),chunkOffset,sampleRate);
     }
-    void pollLatencies() {
+    void pollLatencies(int latencyBudget=maxTotalLatency) {
         std::lock_guard<std::mutex> lock(lifecycle);
         reclaimRetiredLocked();
-        // Report actual latency within the existing PDC safety budget.
-        // Dynamic over-budget changes remain unsupported, never allocate
-        // additional compensation buffers from the audio callback.
+        // Enforce the combined budget, including native imported stages.
+        // An unsupported dynamic change falls back to dry on the next reader
+        // lease and can recover when the plugin returns to a supported mode.
+        int remaining=juce::jlimit(0,maxTotalLatency,latencyBudget);
         for(int slot=0;slot<slotCount;++slot)
             if(auto* entry=active[(size_t)slot].load(std::memory_order_seq_cst)) {
                 const int value=entry->plugin->getLatencySamples();
-                if(value>=0 && value<=maxTotalLatency) {
-                    entry->latency.store(value,std::memory_order_release);
-                    latencies[(size_t)slot].store(value,std::memory_order_release);
-                }
+                const bool supported=value>=0&&value<=remaining;
+                if(supported){entry->latency.store(value,std::memory_order_release);remaining-=value;}
+                entry->audioEnabled.store(supported,std::memory_order_release);
+                latencies[(size_t)slot].store(supported?value:0,std::memory_order_release);
             }
     }
+    bool latencySupported(int slot) const noexcept {
+        auto* e=valid(slot)?active[(size_t)slot].load(std::memory_order_seq_cst):nullptr;
+        return !e||e->audioEnabled.load(std::memory_order_acquire);
+    }
+    int latencyTotal() const noexcept {int total=0;for(int s=0;s<slotCount;++s)total+=getLatency(s);return total;}
     size_t retainedCountForTest(int slot) {
         std::lock_guard<std::mutex> lock(lifecycle);
         return valid(slot)?owned[(size_t)slot].size():0;

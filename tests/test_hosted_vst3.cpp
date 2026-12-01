@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../Source/host/HostedVST3.h"
 #include "../Source/host/InstalledVST3Index.h"
+#include "../Source/PluginProcessor.h"
 #include <cmath>
 #include <cstdio>
 
@@ -191,6 +192,45 @@ int main(int argc,char** argv) {
         if(host.retainedCountForTest(0)!=1)return 17;
     }
     host.release();host.prepare(44100.,256);host.release();
+    {
+        skellpreset::host::HostedVST3 budgeted;
+        if(budgeted.load(0,fixture,48000.,512).failed()||budgeted.load(1,fixture,48000.,512).failed())return 31;
+        budgeted.get(0)->setLatencySamples(40000);budgeted.get(1)->setLatencySamples(40000);
+        budgeted.pollLatencies();
+        {
+            skellpreset::host::HostedVST3::AudioReadScope read(budgeted);
+            if(!read.get(0)||read.getLatency(0)!=40000||read.get(1)||read.getLatency(1)!=0||budgeted.latencySupported(1))return 32;
+        }
+        budgeted.get(1)->setLatencySamples(8000);budgeted.pollLatencies();
+        {
+            skellpreset::host::HostedVST3::AudioReadScope read(budgeted);
+            if(!read.get(1)||read.getLatency(1)!=8000||!budgeted.latencySupported(1))return 33;
+        }
+        budgeted.pollLatencies(40000);
+        if(budgeted.latencySupported(1)||budgeted.getLatency(1)!=0)return 34;
+        budgeted.pollLatencies();
+        if(!budgeted.latencySupported(1)||budgeted.latencyTotal()!=48000)return 35;
+    }
+    {
+        // No editor and no editor-timer/manual refresh call. The processor
+        // timer must pick up a nested instance's changed latency itself.
+        auto rack=std::make_unique<SkellPresetAudioProcessor>();
+        rack->prepareToPlay(48000.,512);
+        if(rack->loadHostedVST3(0,fixture,choices[0].identifier).failed()||rack->getActiveEditor())return 27;
+        auto* nestedInstance=rack->hostedVST3InstanceForUI(0);
+        if(!nestedInstance)return 28;
+        nestedInstance->setLatencySamples(137);
+        for(int i=0;i<20&&rack->getLatencySamples()!=137;++i){
+            juce::Thread::sleep(25);juce::Timer::callPendingTimersSynchronously();
+        }
+        if(rack->hostedVST3LatencySamples(0)!=137||rack->getLatencySamples()!=137)return 29;
+        nestedInstance->setLatencySamples(0);
+        for(int i=0;i<20&&rack->getLatencySamples()!=0;++i){
+            juce::Thread::sleep(25);juce::Timer::callPendingTimersSynchronously();
+        }
+        if(rack->getLatencySamples()!=0)return 30;
+        rack->releaseResources();
+    }
     std::printf("PASS nested JUCE VST3 load, transport, stereo processing, PDC, state and deferred replacement\n");
     return 0;
 }

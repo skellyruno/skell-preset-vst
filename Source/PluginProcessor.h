@@ -39,15 +39,16 @@
 #include "chain/FactoryPresets.h"
 #include "chain/PresetPackage.h"
 #include "chain/NativeDelaySerialization.h"
+#include "chain/NativeFlSerialization.h"
 #include "chain/FlCompressorDSP.h"
 #include "host/HostedVST3.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
 
-class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::AudioProcessorValueTreeState::Listener {
+class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener {
 public:
-    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NativeCompressorFX, NumberOfModules };
+    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NativeCompressorFX, NativeLimiterFX, NativeMaximusFX, NativeSoundgoodizerFX, NativeReeverb2FX, NumberOfModules };
     static constexpr int slotCount=16;
     juce::String moduleDisplayName(int type) const;
     static bool supportsWetSidechain(int type) noexcept {
@@ -56,7 +57,7 @@ public:
                type==DuckingPingPongFX || type==AdlibDoubler;
     }
     static bool supportsEffectSidechain(int type) noexcept {
-        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && type!=NativeCompressorFX && !skellpreset::nativeDelay::isType(type);
+        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && type!=NativeCompressorFX && !skellpreset::nativeDelay::isType(type) && !skellpreset::nativeFl::isType(type);
     }
     static const char* sidechainEnableSuffix(int type) noexcept {
         return type==AdlibDoubler?"dubDuckOn":supportsWetSidechain(type)?"duckOn":"duckEffect";
@@ -64,6 +65,7 @@ public:
     static bool supportsParallelReturn(int type) noexcept {
         return type==Delay || type==VoxRackRoom || type==AdlibDoubler;
     }
+    bool nativeFlReady(int slot) {return nativeFlEffects.ready(slot,slotType(slot));}
     bool nativeDelayReady(int slot) const noexcept {return nativeDelays.ready(slot);}
     juce::String nativeDelayStateForUI(int slot) const;
     bool editNativeDelayControl(int slot,int index,int value);
@@ -180,6 +182,9 @@ public:
         return hosted.get(slot);
     }
     int hostedVST3LatencySamples(int slot) const noexcept {return hosted.getLatency(slot);}
+    juce::String hostedVST3AudioStatus(int slot) const {
+        return hosted.latencySupported(slot)?juce::String{}:juce::String("Hosted latency exceeds the rack budget. Dry fallback; choose a lower-latency mode.");
+    }
     void refreshHostedLatency();
     double preparedAudioRate() const noexcept {
         return displayedRate.load(std::memory_order_acquire);
@@ -313,6 +318,9 @@ private:
     skellpreset::studio::StudioDelayBank<slotCount> studioDelayBank;
     std::array<EngineSlot,slotCount> engines;
     skellpreset::nativeDelay::Rack nativeDelays;
+    skellpreset::nativeFl::Rack nativeFlEffects;
+    std::atomic<bool> pendingNativeFlRestore{false};
+    bool restoreNativeFl();
     std::atomic<bool> pendingNativeDelayRestore{false};
     bool restoreNativeDelays();
     skellpreset::host::HostedVST3 hosted;
@@ -351,7 +359,7 @@ private:
     std::atomic<int> activeSlots{defaultSlotCount};
     struct RawSlot {
         std::atomic<float>* type=nullptr;std::atomic<float>* extension=nullptr;
-        std::atomic<float>* nativeDelayType=nullptr,*nativeComp=nullptr;
+        std::atomic<float>* nativeDelayType=nullptr,*nativeComp=nullptr,*nativeFlEffect=nullptr;
         std::array<std::atomic<float>*,6> nativeCompRaw{};
         std::atomic<float>* extension2=nullptr;
         std::atomic<float>* extension3=nullptr;
@@ -444,8 +452,10 @@ private:
     skellpreset::dsp::MixerStereoSeparation stereoSeparation;
     std::atomic<int> limiterLookahead{0};
     int currentReportedLatency=0;
+    int hostingLatencyBudget();
     void updateHostLatency();
     void handleAsyncUpdate() override;
+    void timerCallback() override;
     juce::SmoothedValue<float,juce::ValueSmoothingTypes::Linear> inputSmooth,outputSmooth,mixSmooth,bypassSmooth;
     // Continuous per-slot wet/bypass fades; all memory is owned by processor.
     std::array<juce::SmoothedValue<float,juce::ValueSmoothingTypes::Linear>,slotCount> slotWetSmooth;

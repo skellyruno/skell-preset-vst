@@ -3,6 +3,24 @@
 #include "../chain/FlPresetImport.h"
 #include "Theme.h"
 namespace skellpreset::flimport {
+// Read data only from known local FL installations, never execute a DLL or
+// follow a path embedded in an imported preset. This runs before publication.
+inline Bytes installedSoundgoodizerBank(int index){
+    if(index<0||index>3)return {};
+   #if JUCE_WINDOWS
+    const auto imageLine=juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getChildFile("Image-Line");
+    auto roots=imageLine.findChildFiles(juce::File::findDirectories,false,"FL Studio*");
+    roots.sort();
+    for(int i=roots.size();--i>=0;){
+        const auto file=roots[i].getChildFile("Plugins/Fruity/Effects/Soundgoodizer/Data/Presets/"+juce::String::charToString(static_cast<juce::juce_wchar>('a'+index))+".dat");
+        juce::FileInputStream stream(file);const auto length=stream.getTotalLength();
+        if(!stream.openedOk()||length<1||length>65536)continue;
+        Bytes bank(static_cast<std::size_t>(length));
+        if(stream.read(bank.data(),static_cast<int>(length))==length&&stream.isExhausted())return bank;
+    }
+   #endif
+    return {};
+}
 inline Inventory readFile(const juce::File& file) {
     if(file.getSize()<22||file.getSize()>static_cast<juce::int64>(maxFileBytes)){Inventory bad;bad.error="Invalid or oversized FL preset.";return bad;}
     juce::FileInputStream stream(file);const auto size=stream.getTotalLength();
@@ -23,7 +41,7 @@ inline void chooseRecord(Inventory inv,Effect target,juce::Component& anchor,std
     if(!inv.error.empty()){warning(inv.error);if(cancelled)cancelled();return;}
     struct Choice {Settings settings;juce::String title;};
     std::vector<Choice> choices;juce::PopupMenu menu;
-    auto plan=planRack(inv);const bool canRack=inv.mixer&&selectedRack&&plan.error.empty();
+    auto plan=planRack(inv,installedSoundgoodizerBank);const bool canRack=inv.mixer&&selectedRack&&plan.error.empty();
     if(inv.mixer&&selectedRack){
         menu.addSectionHeader("Mixer preset");
         menu.addItem(1000,canRack&&plan.stereoOnly?"Import mixer stereo separation only":canRack?"Import mapped rack ("+juce::String(static_cast<int>(plan.entries.size()))+"/"+juce::String(static_cast<int>(inv.records.size()))+" effects)":"Mapped rack unavailable",canRack);
@@ -32,7 +50,7 @@ inline void chooseRecord(Inventory inv,Effect target,juce::Component& anchor,std
     menu.addSectionHeader(inv.mixer?"Extract ONE effect":"Select FL effect");
     for(std::size_t i=0;i<inv.records.size();++i){
         const auto& record=inv.records[i];const auto prefix=record.mixerSlot>=0?"Slot "+juce::String(record.mixerSlot+1)+": ":"Record "+juce::String(static_cast<int>(i+1))+": ";
-        const auto add=[&](Effect wanted,juce::String title){auto s=translate(record,wanted);const bool supported=s.error.empty();
+        const auto add=[&](Effect wanted,juce::String title){auto s=translate(record,wanted,installedSoundgoodizerBank);const bool supported=s.error.empty();
             choices.push_back({std::move(s),std::move(title)});menu.addItem(static_cast<int>(choices.size()),choices.back().title,supported);};
         if(record.name.empty()&&target==Effect::unknown&&!inv.mixer){
             add(Effect::eq2,prefix+"Fruity Parametric EQ 2 (explicit identity)");
@@ -41,6 +59,11 @@ inline void chooseRecord(Inventory inv,Effect target,juce::Component& anchor,std
             add(Effect::delay2,prefix+"Fruity Delay 2 (explicit identity)");
             add(Effect::delay3,prefix+"Fruity Delay 3 (explicit identity)");
             add(Effect::delayBank,prefix+"Fruity Delay Bank (explicit identity)");
+            add(Effect::compressor,prefix+"Fruity Compressor (explicit identity)");
+            add(Effect::limiter,prefix+"Fruity Limiter (explicit identity)");
+            add(Effect::maximus,prefix+"Maximus (explicit identity)");
+            add(Effect::soundgoodizer,prefix+"Soundgoodizer (explicit identity)");
+            add(Effect::reeverb2,prefix+"Fruity Reeverb 2 (explicit identity)");
         }else if(record.name.empty()&&inv.mixer){choices.push_back({translate(record),prefix+"Unnamed mixer effect (unsupported)"});menu.addItem(static_cast<int>(choices.size()),choices.back().title,false);}
         else add(target,prefix+(record.name.empty()?juce::String(label(target))+" (explicit identity)":juce::String(recordDisplayName(record))));
     }

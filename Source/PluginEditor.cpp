@@ -1893,7 +1893,6 @@ public:
     void timerCallback() override{
         flushGestureHistory();
         updateVisualHover();
-        processor.refreshHostedLatency();
         if(micPanel.isVisible())micPanel.refreshIfChanged();
         const bool micActive=micPanel.anyActive();
         micButton.setToggleState(micActive || micPanel.isVisible(),juce::dontSendNotification);

@@ -1799,6 +1799,7 @@ void SlotEditor::refreshIfChanged() {
     const bool powerOn=power && power->load()>.5f && type!=SkellPresetAudioProcessor::Empty;
     slotPower.setStatus(powerOn,type!=SkellPresetAudioProcessor::Empty);
     slotPower.setVisible(type!=SkellPresetAudioProcessor::Empty);
+    if(type==SkellPresetAudioProcessor::ExternalVST3)slotPower.setTooltip(processor.hostedVST3AudioStatus(slot));
     flImport.setVisible(type==SkellPresetAudioProcessor::ExternalVST3 || skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     refreshNativeDelayControls(type);
     const bool preciseFlangus=processor.usesPreciseFlangus(slot);
@@ -2250,6 +2251,15 @@ void SlotEditor::paint(juce::Graphics&g) {
         ?processor.hostedVST3Name(slot):juce::String{};
     Theme::fittedText(g,hostedName.isNotEmpty()?hostedName:processor.moduleDisplayName(type),
                       {21,26,500,36},25,Theme::white,true);
+    if(skellpreset::nativeFl::isType(type)){
+        const bool ready=processor.nativeFlReady(slot);
+        Theme::panelBox(g,{35.f,100.f,836.f,310.f},8.f);
+        Theme::text(g,ready?"IMPORTED NATIVE FL STATE":"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
+        Theme::fittedText(g,ready?"Original saved engine settings / latency compensated":"Import a matching FL Studio preset using the top-right icon.",{58,181,780,58},18.f,Theme::white);
+        Theme::fittedText(g,"Use rack wet and bypass. Import an FL preset to change the saved settings.",{58,267,780,44},14.f,Theme::muted);
+        Theme::fittedText(g,"Native compatibility engine / FL audio parity not certified",{58,367,780,23},12.f,Theme::muted);
+        return;
+    }
     if(type==SkellPresetAudioProcessor::NativeCompressorFX){
         Theme::panelBox(g,{35.f,100.f,836.f,310.f},8.f);
         Theme::text(g,"NATIVE COMPRESSOR / TRIAL",{58,133,780,30},18.f,Theme::green,true);
@@ -2272,7 +2282,8 @@ void SlotEditor::paint(juce::Graphics&g) {
         if(!embeddedEditor || !embeddedEditor->isVisible()) {
             const auto hint=embeddedFitRejected?"FIXED-SIZE NATIVE EDITOR / OPEN UI":
                 processor.hasHostedVST3(slot)?"OPEN PLUGIN UI":"LOAD A VST3 EFFECT";
-            Theme::fittedText(g,hint,{25,240,856,40},15.f,Theme::muted,true,juce::Justification::centred);
+            const auto audioStatus=processor.hostedVST3AudioStatus(slot);
+            Theme::fittedText(g,audioStatus.isNotEmpty()?audioStatus:hint,{25,240,856,70},15.f,audioStatus.isNotEmpty()?Theme::amber:Theme::muted,true,juce::Justification::centred);
         }
         return;
     }
@@ -4677,7 +4688,7 @@ bool SlotEditor::testIntegratedEffectLayout() const {
         for(size_t j=i+1;j<effectCategories.size();++j)
             if(category.getBounds().intersects(effectCategories[j].getBounds()))return false;
     }
-    if(faceType==SkellPresetAudioProcessor::NativeCompressorFX||skellpreset::nativeDelay::isType(faceType))return std::none_of(knobs.begin(),knobs.end(),[](const auto& k){return k.isVisible();});
+    if(faceType==SkellPresetAudioProcessor::NativeCompressorFX||skellpreset::nativeDelay::isType(faceType)||skellpreset::nativeFl::isType(faceType))return std::none_of(knobs.begin(),knobs.end(),[](const auto& k){return k.isVisible();});
     if(skellpreset::face::hardware(faceType)) {
         for(int i=0;i<4;++i) {
             const auto& knob=knobs[(size_t)i];

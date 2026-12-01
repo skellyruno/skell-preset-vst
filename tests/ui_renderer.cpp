@@ -441,6 +441,7 @@ int main(int argc, char** argv) {
         covered[SkellPresetAudioProcessor::NativeDelay3FX]=true;
         covered[SkellPresetAudioProcessor::NativeDelayBankFX]=true;
         covered[SkellPresetAudioProcessor::NativeCompressorFX]=true;
+        for(int t=54;t<=57;++t)covered[(size_t)t]=true; // Imported raw-state faces exercised by FL audit.
         for(const auto& effect:effectScenes){
             if(covered[(size_t)effect.second]){std::fprintf(stderr,"Duplicate effect capture type %d\n",effect.second);++failures;}
             covered[(size_t)effect.second]=true;
@@ -1065,7 +1066,7 @@ int main(int argc, char** argv) {
             for(const auto model:{skellay::Model::classic,skellay::Model::modern,skellay::Model::bank}){
                 auto cfg=skellay::defaults(model);const int type=D::type(model);
                 const F::Record record{F::label(F::effectForModule(type)),cfg.bytes};
-                const auto v=F::translate(record);
+                const auto v=F::translate(record,F::Effect::unknown,F::installedSoundgoodizerBank);
                 processor.prepareToPlay(48000.,256);
                 check(v.error.empty()&&v.nativeState==cfg.bytes&&processor.importFlStandalone(v,"Native delay QA").wasOk()&&processor.nativeDelayReady(0),"native delay import and preparation");
                 check(processor.makePresetDocument(doc).wasOk()&&doc.slots[0].type==type&&doc.slots[0].nativeDelayState==D::encode(cfg.bytes),"complete delay state saved");
@@ -1110,14 +1111,16 @@ int main(int argc, char** argv) {
                 int imported=0,rejected=0;
                 const auto directory=juce::File(flFixtures);
                 for(const auto& file:directory.findChildFiles(juce::File::findFiles,false,"*.fst")){
-                    auto inventory=F::readFile(file);const auto decision=F::directImport(inventory);const auto rack=F::planRack(inventory);
+                    auto inventory=F::readFile(file);const auto decision=F::directImport(inventory,F::installedSoundgoodizerBank);const auto rack=F::planRack(inventory,F::installedSoundgoodizerBank);
                     if(rack.error.empty()&&inventory.mixer)check(decision.kind==F::DirectImport::Kind::rack&&decision.rack.entries.size()==rack.entries.size()&&decision.rack.omitted==rack.omitted,"direct mixer decision");
                     bool loaded=false;
                     if(rack.error.empty()){
                         loaded=processor.importFlRack(rack,"Fixture QA").wasOk();check(loaded,"real mixer import");
                         check(processor.makePresetDocument(doc).wasOk(),"real mixer document");
                         if(file.getFileName().equalsIgnoreCase("angelic.fst")||file.getFileName().equalsIgnoreCase("angeliclib.fst")){
-                            check(rack.entries.size()==6&&rack.omitted.size()==4&&processor.nativeDelayReady(7)&&doc.slots[7].type==52&&doc.slots[5].type==53,"Angelic six native effects including Compressor trial and actual Delay Bank");
+                            check(rack.entries.size()==10&&rack.omitted.empty()&&processor.nativeDelayReady(7)&&doc.slots[7].type==52&&doc.slots[5].type==53,"Angelic ten imported effects including all four native adapters");
+                            const auto checkNative=[&]{for(const auto& e:rack.entries)if(skellpreset::nativeFl::isType(F::module(e.settings.effect)))check(processor.nativeFlReady(e.slot),"prepared native FL insert");};
+                            checkNative();
                             check(processor.hasOriginalFlMixer()&&rack.sourceMixer==inventory.sourceMixer&&!rack.sourceMixer.empty(),"original full Angelic archive");
                             const auto original=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("original-angelic",".fst");
                             const auto pkg=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("archived-angelic",".skellpreset");
@@ -1127,9 +1130,19 @@ int main(int argc, char** argv) {
                             check(processor.exportPreset(pkg).wasOk(),"Angelic package archive");
                             juce::MemoryBlock host;processor.getStateInformation(host);processor.clearRackToEmpty();check(!processor.hasOriginalFlMixer(),"empty rack clears source archive");
                             processor.setStateInformation(host.getData(),static_cast<int>(host.getSize()));processor.prepareToPlay(48000.,256);
-                            check(sourceMatches(),"Angelic host source recall");
+                            check(sourceMatches(),"Angelic host source recall");checkNative();
                             processor.clearRackToEmpty();check(processor.importPreset(pkg).wasOk()&&sourceMatches(),"Angelic package source recall");
-                            check(processor.getLatencySamples()>=skellpreset::dsp::FlCompressor::latency,"Angelic compressor PDC");
+                            checkNative();
+                            check(processor.getLatencySamples()==64+96+96+167,"Angelic full native PDC at 48 kHz");
+                            for(double sampleRate:{44100.,48000.,96000.,192000.}){
+                                processor.prepareToPlay(sampleRate,256);checkNative();
+                                for(int block=0;block<20;++block){juce::AudioBuffer<float> audio(2,256);juce::MidiBuffer midi;
+                                    for(int ch=0;ch<2;++ch)for(int n=0;n<256;++n)audio.setSample(ch,n,.01f*std::sin(float(block*256+n)*.071f));
+                                    processor.processBlock(audio,midi);
+                                    for(int ch=0;ch<2;++ch)for(int n=0;n<256;++n)check(std::isfinite(audio.getSample(ch,n)),"finite full Angelic rack render");
+                                }
+                            }
+                            processor.prepareToPlay(48000.,256);
                             original.deleteFile();pkg.deleteFile();
                             std::fprintf(stderr,"Angelic: %zu of %zu playable, original source bytes preserved\n",rack.entries.size(),inventory.records.size());
                             editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(7,0);shot(file.getFileName().equalsIgnoreCase("angeliclib.fst")?"angeliclib-delay-bank":"angelic-delay-bank");
@@ -1138,7 +1151,7 @@ int main(int argc, char** argv) {
                         if(rack.stereoSeparation)check(doc.stereoSeparation==*rack.stereoSeparation,"real stereo separation");
                         for(const auto& e:rack.entries)check(doc.slots[static_cast<size_t>(e.slot)].type==F::module(e.settings.effect)&&doc.slots[static_cast<size_t>(e.slot)].enabled==e.enabled&&std::abs(doc.slots[static_cast<size_t>(e.slot)].wet-e.wet)<.001f,"real mixer slot");
                     }else if(!inventory.mixer&&inventory.records.size()==1){
-                        auto v=F::translate(inventory.records.front());
+                        auto v=F::translate(inventory.records.front(),F::Effect::unknown,F::installedSoundgoodizerBank);
                         if(!v.error.empty()&&inventory.records.front().name.empty()){v=F::translate(inventory.records.front(),F::Effect::flangus);if(!v.error.empty())v=F::translate(inventory.records.front(),F::Effect::chorus);}
                         if(v.error.empty()){loaded=processor.importFlStandalone(v,"Fixture QA").wasOk();check(loaded,"real Flangus import");}
                     }

@@ -1,6 +1,7 @@
 #include "PresetPackage.h"
 #include "EffectRegistry.h"
 #include "NativeDelaySerialization.h"
+#include "NativeFlSerialization.h"
 #include "FlMixerArchive.h"
 #include <cmath>
 #include <memory>
@@ -68,6 +69,9 @@ juce::Result validate(const Document& d) {
             || slot.type < 0 || slot.type >= skellpreset::registry::count()
             || ! finiteRange(slot.wet, 0, 1))
             return juce::Result::fail("Invalid chain slot");
+        if(nativeFl::isType(slot.type)){
+            if(!nativeFl::decode(slot.type,slot.nativeFlState))return juce::Result::fail("Invalid native FL state");
+        }else if(slot.nativeFlState.isNotEmpty())return juce::Result::fail("Native FL state on wrong effect");
         if(nativeDelay::isType(slot.type)){
             if(!nativeDelay::decode(slot.type,slot.nativeDelayState))return juce::Result::fail("Invalid native delay state");
         }else if(slot.nativeDelayState.isNotEmpty())return juce::Result::fail("Native delay state on wrong effect");
@@ -151,6 +155,7 @@ juce::var toJson(const Document& d) {
         for (float value : slot.params) params.add(value);
         item->setProperty("params", juce::var(params));
         if(slot.flangusPrecise)item->setProperty("flangusPrecise",true);
+        if(slot.nativeFlState.isNotEmpty())item->setProperty("nativeFlState",slot.nativeFlState);
         if(slot.nativeDelayState.isNotEmpty())item->setProperty("nativeDelayState",slot.nativeDelayState);
         juce::Array<juce::var> eqQ;
         for(float value:slot.eqQ)eqQ.add(value);
@@ -330,6 +335,11 @@ juce::Result fromJson(const juce::var& root, Document& out) {
             || ! decodeFloat(item.getProperty("wet", {}),0,1,slot.wet))
             return juce::Result::fail("Invalid chain metadata");
         slot.enabled=(bool)enabled;
+        if(hasJsonProperty(item,"nativeFlState")){
+            const auto rawState=item.getProperty("nativeFlState",{});
+            if(!rawState.isString())return juce::Result::fail("Invalid native FL state encoding");
+            slot.nativeFlState=rawState.toString();
+        }
         if(hasJsonProperty(item,"nativeDelayState")){
             const auto rawState=item.getProperty("nativeDelayState",{});
             if(!rawState.isString())return juce::Result::fail("Invalid native delay state encoding");
