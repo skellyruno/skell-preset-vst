@@ -1573,7 +1573,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         // before touching host outputs (aux input can alias main output).
         // Always retain history, including when no key is currently enabled.
         preMicHistory.pushBlock(rawDetectorWork.getReadPointer(0),rawDetectorWork.getReadPointer(1),frames);
-        postMicHistory.pushBlock(sidechainWork.getReadPointer(0),sidechainWork.getReadPointer(1),frames);
+        if(!microphoneIdle||!postMicHistory.copyLatestFrom(preMicHistory,frames))
+            postMicHistory.pushBlock(sidechainWork.getReadPointer(0),sidechainWork.getReadPointer(1),frames);
         externalKeyHistory.pushBlock(keyL?keyL+offset:nullptr,keyR?keyR+offset:nullptr,frames);
         // Capture the exact post-MIC signal before any rack effect mutates it.
         if(liveSpectrumActive)liveSpectrumInput.pushBlock(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
@@ -1804,10 +1805,10 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     // input is already aligned and must not be delayed again.
                     const int keyDelay=c.parallelReturn?0:precedingLatency[(size_t)s];
                     const auto& detector=c.duckSource==1?rawDetectorWork:c.duckSource==2?source:sidechainWork;
-                    const auto key=c.duckExternal?externalKeyHistory.at(frames,n,keyDelay):
+                    const auto key=c.duckExternal?externalKeyHistory.stereoKeyAt(frames,n,keyDelay):
                         c.duckRack>0?rackKey(c.duckRack,n,keyDelay):
                         (keyDelay>0 && c.duckSource!=2)?
-                        (c.duckSource==1?preMicHistory:postMicHistory).at(frames,n,keyDelay):
+                        (c.duckSource==1?preMicHistory:postMicHistory).stereoKeyAt(frames,n,keyDelay):
                         std::array<float,2>{detector.getSample(0,n),detector.getSample(1,n)};
                     duckGain=e.voiceDuck.processGain(key[0],key[1]);
                 }
@@ -2053,10 +2054,10 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 // Generic effects duck the latency-aligned wet contribution.
                 if(genericKey) {
                     const int delay=precedingLatency[(size_t)s]+ownLatency;
-                    const auto key=c.duckExternal?externalKeyHistory.at(frames,n,delay):
+                    const auto key=c.duckExternal?externalKeyHistory.stereoKeyAt(frames,n,delay):
                         c.duckRack>0?rackKey(c.duckRack,n,delay):
                         c.duckSource==2?std::array<float,2>{l,r}:
-                        (c.duckSource==1?preMicHistory:postMicHistory).at(frames,n,delay);
+                        (c.duckSource==1?preMicHistory:postMicHistory).stereoKeyAt(frames,n,delay);
                     duckGain=e.voiceDuck.processGain(key[0],key[1]);
                     if(c.on && c.duckOn && c.wet>0.f)
                         duckMinimum[(size_t)s]=std::min(duckMinimum[(size_t)s],duckGain);

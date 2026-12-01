@@ -1078,23 +1078,16 @@ int main(int argc, char** argv) {
                 check(!D::decode(type,"2147483647.A")&&!D::decode(type,D::encode(cfg.bytes)+"A"),"reject oversized and noncanonical delay state");
                 editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
                 shot(type==50?"delay-2-import":type==51?"delay-3-import":"delay-bank-import");
+                // Snapshotting an unattached editor does not make its root
+                // visible. Find the actual locally visible slider without
+                // requiring a desktop peer or visible top-level parent.
                 const auto findControl=[](auto&& self,juce::Component& root)->juce::Slider*{
-                    if(root.getComponentID()=="native-delay-control-0"&&root.isShowing())return dynamic_cast<juce::Slider*>(&root);
+                    if(root.getComponentID()=="native-delay-control-0"&&root.isVisible())return dynamic_cast<juce::Slider*>(&root);
                     for(int child=0;child<root.getNumChildComponents();++child)
                         if(auto* found=self(self,*root.getChildComponent(child)))return found;
                     return nullptr;
                 };
-                // Headless captures need not have a desktop peer; search the
-                // visible component tree rather than requiring isShowing().
-                const auto findVisible=[](auto&& self,juce::Component& root)->juce::Slider*{
-                    if(!root.isVisible())return nullptr;
-                    if(root.getComponentID()=="native-delay-control-0")return dynamic_cast<juce::Slider*>(&root);
-                    for(int child=0;child<root.getNumChildComponents();++child)
-                        if(auto* found=self(self,*root.getChildComponent(child)))return found;
-                    return nullptr;
-                };
-                (void)findControl;
-                auto* slider=findVisible(findVisible,editor);
+                auto* slider=findControl(findControl,editor);
                 check(slider!=nullptr,"native delay control visible");
                 auto edited=cfg.bytes;
                 const int lo=skellay::liveControlMin(model,0),hi=skellay::liveControlMax(model,0);

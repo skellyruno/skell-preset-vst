@@ -59,11 +59,25 @@ public:
         const auto capacity=data.size();
         if(!l&&!r&&!used){head=(head+static_cast<std::size_t>(frames))%capacity;return;}
         if(l||r)used=true;
-        for(int n=0;n<frames;++n){
-            const float a=l&&std::isfinite(l[n])?std::abs(l[n]):0.f;
-            const float b=r&&std::isfinite(r[n])?std::abs(r[n]):0.f;
-            data[head]=std::max(a,b);
-            if(++head==capacity)head=0;
+        // Contiguous spans avoid a ring-wrap branch on each sample. Absent
+        // buses retain their delayed history until the final sample expires.
+        std::size_t left=static_cast<std::size_t>(frames),offset=0;
+        while(left>0){
+            const auto span=std::min(left,capacity-head);
+            auto* dst=data.data()+head;
+            if(!l&&!r)std::fill_n(dst,span,0.f);
+            else if(l&&r){
+                for(std::size_t n=0;n<span;++n){
+                    const float a=std::isfinite(l[offset+n])?std::abs(l[offset+n]):0.f;
+                    const float b=std::isfinite(r[offset+n])?std::abs(r[offset+n]):0.f;
+                    dst[n]=std::max(a,b);
+                }
+            }else{
+                const float* src=(l?l:r)+offset;
+                for(std::size_t n=0;n<span;++n)dst[n]=std::isfinite(src[n])?std::abs(src[n]):0.f;
+            }
+            head+=span;if(head==capacity)head=0;
+            offset+=span;left-=span;
         }
     }
     float at(int frames,int n,int delay) const noexcept {
@@ -71,6 +85,24 @@ public:
         const auto age=static_cast<std::size_t>(frames-n)+static_cast<std::size_t>(delay);
         if(age>=data.size())return 0.f;
         return data[head>=age?head-age:data.size()-(age-head)];
+    }
+    std::array<float,2> stereoKeyAt(int frames,int n,int delay) const noexcept {
+        const float peak=at(frames,n,delay);return {peak,peak};
+    }
+    // When the MIC path is settled off, pre/post detector samples are equal.
+    // Copy only this chunk's peak history; never discard earlier coloured
+    // post-MIC samples still needed by a delayed key.
+    bool copyLatestFrom(const RackKeyHistory& other,int frames) noexcept {
+        if(this==&other||data.empty()||data.size()!=other.data.size()||frames<0)return false;
+        const auto cap=data.size(),n=static_cast<std::size_t>(frames);
+        if(other.head!=(head+n)%cap)return false;
+        if(n>=cap)std::copy(other.data.begin(),other.data.end(),data.begin());
+        else if(n){
+            const auto span=std::min(n,cap-head);
+            std::copy_n(other.data.data()+head,span,data.data()+head);
+            if(n>span)std::copy_n(other.data.data(),n-span,data.data());
+        }
+        head=other.head;used=used||other.used;return true;
     }
 };
 

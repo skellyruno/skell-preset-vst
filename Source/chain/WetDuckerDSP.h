@@ -20,11 +20,11 @@ public:
         enabled=on;
         depth=finiteClamp(amount,0.f,1.f);
         const float db=finiteClamp(thresholdDb,-60.f,-12.f);
-        threshold=std::pow(10.f,db/20.f);
         const float ms=finiteClamp(releaseMs,50.f,1500.f);
-        gainRelease=std::exp(-1.0/(sr*.001*(double)ms));
-        gainAttack=std::exp(-1.0/(sr*.001*(double)
-            finiteClamp(attackMs,2.f,80.f)));
+        const float attack=finiteClamp(attackMs,2.f,80.f);
+        if(!configured||db!=cachedDb){threshold=std::pow(10.f,db/20.f);cachedDb=db;}
+        if(!configured||ms!=cachedRelease){gainRelease=std::exp(-1.0/(sr*.001*(double)ms));cachedRelease=ms;}
+        if(!configured||attack!=cachedAttack){gainAttack=std::exp(-1.0/(sr*.001*(double)attack));cachedAttack=attack;}
         configured=true;
     }
     float processGain(float left,float right) noexcept {
@@ -56,6 +56,7 @@ private:
     double sr=48000.,detectAttack=.99,detectRelease=.999,
            gainAttack=.998,gainRelease=.999;
     float envelope=0.f,gain=1.f,threshold=.025f,depth=.65f;
+    float cachedDb=0.f,cachedRelease=0.f,cachedAttack=0.f;
     bool enabled=false,configured=false;
 };
 } // namespace skellpreset::dsp

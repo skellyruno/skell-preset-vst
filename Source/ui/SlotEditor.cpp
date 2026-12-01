@@ -2078,7 +2078,7 @@ void SlotEditor::resized() {
     layoutParameterControls(processor.slotType(slot));
 }
 void SlotEditor::layoutNativeDelayControls(int type){
-    const int spacing=type==52?84:54;
+    const int spacing=type==52?84:type==51?51:54;
     const int top=type==52?196:178;
     for(std::size_t k=0;k<nativeDelayControls.size();++k){
         const int x=58+static_cast<int>(k%2)*402,y=top+static_cast<int>(k/2)*spacing;
