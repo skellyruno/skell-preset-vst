@@ -7,7 +7,7 @@
 #include <cmath>
 #include <type_traits>
 namespace skellpreset::isolated {
-constexpr std::uint32_t magic=0x534b464c,version=1,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
+constexpr std::uint32_t magic=0x534b464c,version=2,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
 enum : std::uint32_t { vacant,submitted,working,completed };
 enum : std::uint32_t { starting,online,failed,stopped };
 struct alignas(4) Slot {
@@ -18,12 +18,28 @@ struct alignas(4) Slot {
 struct alignas(4) Shared {
     std::uint32_t signature=magic,protocol=version,sampleRate=48000,parentPid=0;
     std::atomic<std::uint32_t> status{starting},latency{0},quit{0},editor{0};
+    // Worker increments heartbeat after its dispatch/audio loop. Transport
+    // values are individually atomic and may be sampled at packet boundaries.
+    std::atomic<std::uint32_t> heartbeat{0},tempoMilli{120000},playing{0};
     std::array<Slot,slots> audio{};
 };
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 static_assert(sizeof(std::atomic<std::uint32_t>)==4 && alignof(std::atomic<std::uint32_t>)==4);
-static_assert(std::is_standard_layout<Shared>::value && offsetof(Shared,audio)==32);
-static_assert(sizeof(Slot)==8200 && sizeof(Shared)==32832);
+static_assert(std::is_standard_layout<Shared>::value && offsetof(Shared,audio)==44);
+static_assert(sizeof(Slot)==8200 && sizeof(Shared)==32844);
+// Wrap-safe elapsed time; the caller runs on the message thread.
+class WorkerWatchdog {
+    std::uint32_t lastBeat=0,lastTime=0;
+    bool seen=false;
+public:
+    bool stalled(std::uint32_t beat,std::uint32_t now,std::uint32_t timeout=3000) noexcept {
+        if(!seen||beat!=lastBeat){seen=true;lastBeat=beat;lastTime=now;return false;}
+        return std::uint32_t(now-lastTime)>=timeout;
+    }
+};
+inline std::uint32_t tempoMilliBpm(double bpm) noexcept {
+    return std::isfinite(bpm)&&bpm>=10.&&bpm<=999.?static_cast<std::uint32_t>(std::round(bpm*1000.)):120000u;
+}
 // Only the worker touches input/output while its slot is working. The
 // producer can reclaim completed stale packets, never submitted/busy ones.
 inline bool older(std::uint32_t a,std::uint32_t b) noexcept {

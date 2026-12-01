@@ -33,5 +33,9 @@ int main(){
         for(unsigned i=0;i<quantum;++i)if(l[i]!=(b>=2?.25f:0.f)||r[i]!=(b>=2?-.25f:0.f))return 5;
         while(auto* w=nextWork(*poisoned)){w->output.fill(std::numeric_limits<float>::quiet_NaN());finishWork(*w);}
     }
+    WorkerWatchdog watchdog;
+    if(watchdog.stalled(10,0xfffffff0u)||watchdog.stalled(10,0xfffffff0u+2999u)||!watchdog.stalled(10,0xfffffff0u+3000u))return 6;
+    if(watchdog.stalled(11,4000u)||watchdog.stalled(11,6999u)||!watchdog.stalled(11,7000u))return 7;
+    if(tempoMilliBpm(123.456)!=123456||tempoMilliBpm(-1.)!=120000||tempoMilliBpm(std::numeric_limits<double>::quiet_NaN())!=120000)return 8;
     std::cout<<"PASS isolated stereo packets, arbitrary blocks, exact PDC, worker stall, nonfinite output and sequence wrap\n";
 }

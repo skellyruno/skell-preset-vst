@@ -378,3 +378,7 @@ if(UNIX AND NOT APPLE)
     add_test(NAME SkellIsolatedAudioProcessTest COMMAND SkellIsolatedAudioProcessTest)
     set_tests_properties(SkellIsolatedAudioProcessTest PROPERTIES TIMEOUT 20)
 endif()
+
+add_executable(SkellNativeEffectCatalogTest test_native_effect_catalog.cpp)
+target_compile_features(SkellNativeEffectCatalogTest PRIVATE cxx_std_17)
+add_test(NAME SkellNativeEffectCatalogTest COMMAND SkellNativeEffectCatalogTest)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Built as a separate binary in the pinned Skell Studio os-native-probe package.
 // Uses the existing public-SDK host (ItsAlphaNeon / Lemon Studio); no vendor DLL
-// or data is distributed. This worker only accepts the owner's Fruity Limiter.
+// or data is distributed. Load only a selected installed x64 effect.
 #![cfg(windows)]
 use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}, time::Duration};
 use os_native::Plugin;
@@ -14,42 +14,63 @@ use windows_sys::Win32::{
 };
 const Q:usize=512;const SLOTS:usize=4;
 #[repr(C)] struct Slot{state:AtomicU32,sequence:u32,input:[f32;Q*2],output:[f32;Q*2]}
-#[repr(C)] struct Shared{magic:u32,version:u32,rate:u32,parent:u32,status:AtomicU32,latency:AtomicU32,quit:AtomicU32,editor:AtomicU32,slots:[Slot;SLOTS]}
-const _:()=assert!(std::mem::size_of::<Slot>()==8200&&std::mem::size_of::<Shared>()==32832);
+#[repr(C)] struct Shared{magic:u32,version:u32,rate:u32,parent:u32,status:AtomicU32,latency:AtomicU32,quit:AtomicU32,editor:AtomicU32,heartbeat:AtomicU32,tempo_milli:AtomicU32,playing:AtomicU32,slots:[Slot;SLOTS]}
+const _:()=assert!(std::mem::size_of::<Slot>()==8200&&std::mem::size_of::<Shared>()==32844);
 fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
 unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{
     unsafe{if m==WM_CLOSE{ShowWindow(h,SW_HIDE);return 0}DefWindowProcW(h,m,w,l)}
 }
-unsafe fn editor_window()->HWND{unsafe{
-    let class=wide("SkellOriginalLimiterTrial");let inst=GetModuleHandleW(ptr::null());
+unsafe fn editor_window(title:&str)->HWND{unsafe{
+    let class=wide("SkellOriginalEffectTrial");let inst=GetModuleHandleW(ptr::null());
     let wc=WNDCLASSW{lpfnWndProc:Some(proc),hInstance:inst,lpszClassName:class.as_ptr(),..std::mem::zeroed()};
     RegisterClassW(&wc);
-    CreateWindowExW(0,class.as_ptr(),wide("Original Fruity Limiter - Skell trial").as_ptr(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,500,ptr::null_mut(),ptr::null_mut(),inst,ptr::null())
+    CreateWindowExW(0,class.as_ptr(),wide(title).as_ptr(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,500,ptr::null_mut(),ptr::null_mut(),inst,ptr::null())
 }}
-unsafe fn run(s:*mut Shared,root:PathBuf)->bool{unsafe{
-    if (*s).magic!=0x534b464c||(*s).version!=1||!(8000..=192000).contains(&(*s).rate){return false}
+unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
+    if (*s).magic!=0x534b464c||(*s).version!=2||!(8000..=192000).contains(&(*s).rate){return false}
     let parent=OpenProcess(0x00100000,0,(*s).parent);
     if parent.is_null(){return false}
     struct Handle(windows_sys::Win32::Foundation::HANDLE);
     impl Drop for Handle{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
     let _parent=Handle(parent);
-    let Ok(root)=root.canonicalize() else{return false};
-    let Ok(dll)=root.join("Plugins/Fruity/Effects/Fruity Limiter/Fruity Limiter_x64.dll").canonicalize() else{return false};
-    if !dll.starts_with(&root){return false}
-    let Ok(mut plugin)=Plugin::load(&dll,&root,(*s).rate,Q) else{return false};
+    // Revalidate the selected path in the child; never accept a preset or
+    // an arbitrary DLL. Match the Studio native catalog layout exactly.
+    let Ok(dll)=selected.canonicalize() else{return false};
+    let Some(folder)=dll.parent() else{return false};
+    let Some(name)=folder.file_name() else{return false};
+    let mut filename=name.to_os_string();filename.push("_x64.dll");
+    if dll.file_name()!=Some(filename.as_os_str())||selected.file_name()!=dll.file_name()||
+       selected.parent().and_then(|p|p.file_name())!=Some(name)||!dll.is_file(){return false}
+    let Some(effects)=folder.parent() else{return false};
+    let Some(fruity)=effects.parent() else{return false};
+    let Some(plugins)=fruity.parent() else{return false};
+    let Some(root)=plugins.parent() else{return false};
+    if effects.file_name().and_then(|s|s.to_str())!=Some("Effects")||
+       fruity.file_name().and_then(|s|s.to_str())!=Some("Fruity")||
+       plugins.file_name().and_then(|s|s.to_str())!=Some("Plugins"){return false}
+    // A canonical path is already resolved; reject redirected path shapes.
+    let Ok(expected)=root.join("Plugins/Fruity/Effects").canonicalize() else{return false};
+    if expected!=effects{return false}
+    let title=format!("Original {} - Skell trial",name.to_string_lossy());
+    let Ok(mut plugin)=Plugin::load(&dll,root,(*s).rate,Q) else{return false};
     if plugin.info.is_generator()||plugin.info.no_process(){return false}
-    plugin.set_tempo(120.,96);plugin.set_enabled(true);plugin.set_playing(true);
+    let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)!=0;
+    plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);plugin.set_enabled(true);plugin.set_playing(playing);
     let latency=plugin.latency();if latency>64512||plugin.stopped().is_some(){return false}
     (*s).latency.store(latency,Release);(*s).status.store(1,Release);
     let slots=ptr::addr_of_mut!((*s).slots).cast::<Slot>();
     let mut window:HWND=ptr::null_mut();let mut inter=[0.0f32;Q*2];
     while (*s).quit.load(Acquire)==0{
         if WaitForSingleObject(parent,0)!=WAIT_TIMEOUT{std::process::exit(0)}
+        let next_tempo=(*s).tempo_milli.load(Relaxed);let next_playing=(*s).playing.load(Relaxed)!=0;
+        if next_tempo!=tempo{tempo=next_tempo;plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);}
+        if next_playing!=playing{playing=next_playing;plugin.set_playing(playing);}
         if (*s).editor.swap(0,AcqRel)!=0{
             if window.is_null(){
-                window=editor_window();if window.is_null(){return false}
+                window=editor_window(&title);if window.is_null(){return false}
                 plugin.dispatch(0,0,window as isize);
                 let ed=plugin.editor_handle() as HWND;
+                if ed.is_null(){DestroyWindow(window);window=ptr::null_mut();continue}
                 if !ed.is_null(){let mut rect=std::mem::zeroed();if GetWindowRect(ed,&mut rect)!=0{
                     SetWindowPos(window,ptr::null_mut(),0,0,(rect.right-rect.left+32).clamp(100,4096),(rect.bottom-rect.top+64).clamp(100,4096),SWP_NOMOVE|SWP_NOZORDER);
                 }}
@@ -72,6 +93,7 @@ unsafe fn run(s:*mut Shared,root:PathBuf)->bool{unsafe{
         let mut msg:MSG=std::mem::zeroed();
         while PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&msg);DispatchMessageW(&msg);}
         plugin.idle();if plugin.stopped().is_some()||plugin.latency()!=latency{return false}
+        (*s).heartbeat.fetch_add(1,Release);
         std::thread::sleep(Duration::from_millis(1));
     }
     if !window.is_null(){plugin.dispatch(0,0,0);DestroyWindow(window);}

@@ -51,6 +51,7 @@ int run(const juce::String& key,const juce::File& file){
             finishWork(*job);
         }
         juce::MessageManager::getInstance()->runDispatchLoopUntil(1);
+        s.heartbeat.fetch_add(1,std::memory_order_release);
     }
     window.reset();plugin->releaseResources();plugin.reset();s.status.store(stopped);return 0;
 }
