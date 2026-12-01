@@ -591,7 +591,7 @@ void SkellPresetAudioProcessor::updateHostLatency() {
     for(int pos=0;pos<count;++pos){
         const int id=(int)((order>>(4*pos))&0x0fU);
         if(id<0||id>=slotCount||slotType(id)==Empty)continue;
-        const int lane=auxLane(id);if(lane>0)lastPosition[(size_t)(lane-1)]=pos;
+        const int lane=auxLane(id);if(lane>0&&lane<=auxRackCount)lastPosition[(size_t)(lane-1)]=pos;
     }
     for(int position=0;position<count;++position) {
         const int id=(int)((order >> (4*position)) & 0x0fU);
@@ -599,6 +599,7 @@ void SkellPresetAudioProcessor::updateHostLatency() {
         const int type=slotType(id);
         if(type==Empty)continue;
         const auto lane=(size_t)auxLane(id);
+        if(lane>auxRackCount)continue;
         timing.addStage(lane,skellpreset::realtime::stageLatency(
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,latency,
             type==ExternalVST3?hosted.getLatency(id):0,
@@ -1242,7 +1243,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         const auto& raw=rawSlots[(size_t)s];
         const int previousType=c.type;
         c.type=slotType(s);
-        c.lane=auxLane(s);
+        const int assignedLane=auxLane(s);
+        c.lane=assignedLane>=0&&assignedLane<=auxRackCount?assignedLane:0;
         if(c.type!=Empty&&c.lane>0)hasLane[(size_t)(c.lane-1)]=true;
         c.on=raw.on->load()>.5f;
         c.wet=juce::jlimit(0.f,1.f,raw.wet->load());
@@ -1477,7 +1479,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         const int id=sequence[(size_t)position];
         if(id<0||id>=slotCount||controlCache[(size_t)id].type==Empty)continue;
         const int lane=controlCache[(size_t)id].lane;
-        if(lane>0)lastPosition[(size_t)(lane-1)]=position;
+        if(lane>0&&lane<=auxRackCount)lastPosition[(size_t)(lane-1)]=position;
     }
     for(int position=0;position<chainCount;++position) {
         const int id=sequence[(size_t)position];
@@ -1485,6 +1487,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         const auto type=controlCache[(size_t)id].type;
         if(type==Empty)continue;
         const auto lane=(size_t)controlCache[(size_t)id].lane;
+        if(lane>auxRackCount)continue;
         precedingLatency[(size_t)id]=timing.addStage(lane,skellpreset::realtime::stageLatency(
             (type==StudioLimiterFX?Limiter:type),Limiter,ExternalVST3,StudioPitchFormantFX,lookahead,
             type==ExternalVST3?hostedBlock.getLatency(id):0,
