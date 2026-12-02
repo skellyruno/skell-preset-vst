@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../PluginProcessor.h"
+#include "VoicePresetCapture.h"
 #include <array>
 #include <functional>
 #include <memory>
@@ -10,6 +11,7 @@ public:
     explicit PresetBrowser(SkellPresetAudioProcessor&);
     void paint(juce::Graphics&) override;
     void resized() override;
+    void visibilityChanged() override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseMove(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
@@ -29,6 +31,12 @@ private:
     SkellPresetAudioProcessor& processor;
     juce::TextEditor search;
     juce::TextButton importButton{"IMPORT"},exportButton{"SAVE PRESET"},artworkButton{"SET COVER"};
+    juce::TextButton voiceButton{"VOICE COMMAND"};
+    skellpreset::voice::Capture voiceCapture;
+    bool voiceMode=false;
+    void toggleVoiceMode();
+    void stopVoiceMode();
+    void executeVoiceCommand();
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool chooserActive=false;
     void setChooserActive(bool active);

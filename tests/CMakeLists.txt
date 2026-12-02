@@ -160,3 +160,8 @@ add_test(NAME SkellPresetStudioChorusDSPTest COMMAND SkellPresetStudioChorusDSPT
 add_executable(SkellPresetStudioNativeDSPTest test_studio_native_dsp.cpp)
 target_compile_features(SkellPresetStudioNativeDSPTest PRIVATE cxx_std_17)
 add_test(NAME SkellPresetStudioNativeDSPTest COMMAND SkellPresetStudioNativeDSPTest)
+
+# Portable exact-name command resolver; no speech service or JUCE needed.
+add_executable(SkellPresetVoiceCommandTest test_voice_preset_command.cpp)
+target_compile_features(SkellPresetVoiceCommandTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceCommandTest COMMAND SkellPresetVoiceCommandTest)

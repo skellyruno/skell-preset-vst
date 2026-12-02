@@ -1,4 +1,5 @@
 #include "PresetBrowser.h"
+#include "VoicePresetCommand.h"
 #include "Theme.h"
 #include "../chain/AlchemistNativePreset.h"
 #include "../chain/NativeSoundMatchTrials.h"
@@ -71,13 +72,16 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     search.onEscapeKey=[this]{setVisible(false);if(onClose)onClose();};
     // Enter auditions the first filtered result without dismissing the browser.
     search.onReturnKey=[this]{
+        if(voiceMode){voiceCapture.cancel();executeVoiceCommand();return;}
         const auto entries=filtered();
         if(!entries.empty())auditionEntry(entries[(size_t)std::min(scroll,(int)entries.size()-1)]);
     };
     addAndMakeVisible(search);
-    for (auto* button : {&importButton,&exportButton,&artworkButton}) {
+    for (auto* button : {&importButton,&exportButton,&artworkButton,&voiceButton}) {
         addAndMakeVisible(*button);
     }
+    voiceButton.setTooltip("Optional one-shot voice preset command. Click to listen; type a command if speech is unavailable. No always-on microphone.");
+    voiceButton.onClick=[this]{toggleVoiceMode();};
     importButton.setTooltip("Open a validated native .skellpreset ZIP archive");
     exportButton.setTooltip("Save the active chain, slot order, macros and global controls");
     artworkButton.setTooltip("Choose a cover for Alchemist or any selected saved preset");
@@ -96,8 +100,8 @@ void PresetBrowser::applyTheme() {
     search.setColour(juce::TextEditor::backgroundColourId,Theme::plot);
     search.setColour(juce::TextEditor::textColourId,Theme::white);
     search.setColour(juce::TextEditor::outlineColourId,Theme::stroke);
-    search.setTextToShowWhenEmpty("Search presets or banks",Theme::muted);
-    for(auto* button:{&importButton,&exportButton,&artworkButton}) {
+    search.setTextToShowWhenEmpty(voiceMode?"Type: make me sound like Yeat":"Search presets or banks",Theme::muted);
+    for(auto* button:{&importButton,&exportButton,&artworkButton,&voiceButton}) {
         button->setColour(juce::TextButton::buttonColourId,Theme::panel);
         button->setColour(juce::TextButton::textColourOffId,Theme::white);
     }
@@ -189,15 +193,73 @@ void PresetBrowser::copyToLibrary(const juce::File& source) {
     refreshArtwork();
 }
 void PresetBrowser::open(){scanLibrary();loadFavorites();refreshArtwork();bank=0;scroll=0;hoveredCard=-1;search.setText({},juce::dontSendNotification);setVisible(true);toFront(true);search.grabKeyboardFocus();repaint();}
+void PresetBrowser::visibilityChanged(){
+    if(!isShowing())stopVoiceMode();
+}
+void PresetBrowser::toggleVoiceMode(){
+    if(chooserActive || !isShowing())return;
+    if(voiceMode){stopVoiceMode();return;}
+    voiceMode=true;
+    voiceButton.setButtonText("EXIT VOICE");
+    search.clear();
+    search.grabKeyboardFocus();
+    search.setTextToShowWhenEmpty("Listening... say make me sound like Yeat",Theme::muted);
+    juce::Component::SafePointer<PresetBrowser> safe(this);
+    const bool started=voiceCapture.start([safe](juce::String transcript,double confidence){
+        if(!safe || !safe->isShowing() || !safe->voiceMode)return;
+        safe->search.setTextToShowWhenEmpty("Type: make me sound like Yeat",Theme::muted);
+        if(transcript.isEmpty())return;
+        safe->search.setText(transcript,juce::dontSendNotification);
+        // A high-confidence one-shot command may load a unique existing
+        // preset. Low-confidence speech stays editable until Enter.
+        if(confidence>=.85)safe->executeVoiceCommand();
+    });
+    if(!started)search.setTextToShowWhenEmpty("Type: make me sound like Yeat",Theme::muted);
+    repaint();
+}
+void PresetBrowser::stopVoiceMode(){
+    voiceCapture.cancel();
+    if(!voiceMode)return;
+    voiceMode=false;
+    voiceButton.setButtonText("VOICE COMMAND");
+    search.setText({},juce::dontSendNotification);
+    search.setTextToShowWhenEmpty("Search presets or banks",Theme::muted);
+    scroll=0;hoveredCard=-1;repaint();
+}
+void PresetBrowser::executeVoiceCommand(){
+    if(!voiceMode || chooserActive || !isShowing())return;
+    using namespace skellpreset::voice;
+    std::vector<Entry> entries{{alchemistIndex,"Alchemist"},{deuceIndex,"Deuce"}};
+    for(int i=0;i<(int)userPresets.size();++i)
+        if(userPresets[(size_t)i].existsAsFile())
+            entries.push_back({-i-1,userPresets[(size_t)i].getFileNameWithoutExtension().toStdString()});
+    const auto result=resolve(search.getText().toStdString(),entries);
+    if(result.status==Status::matched){
+        // Only the existing browser audition path can mutate the rack.
+        // It preserves Simple/bypass and validates user preset packages.
+        auditionEntry(result.browserId);
+        return;
+    }
+    const juce::String message=result.status==Status::ambiguous
+        ?"More than one saved preset matches. Say its full unique name."
+        :result.status==Status::missing
+            ?"No installed preset matches. Import that artist's preset first."
+            :"Try: make me sound like Yeat, or load Deuce.";
+    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,
+        "Voice command",message);
+}
 void PresetBrowser::resized(){
     search.setBounds(19,17,getWidth()-38,42);
     // Smaller, compact actions with breathing room below the bank list.
+    voiceButton.setBounds(18,242,150,26);
     importButton.setBounds(18,427,128,26);
     exportButton.setBounds(18,462,128,26);
     artworkButton.setBounds(18,497,128,26);
 }
 void PresetBrowser::setChooserActive(bool active) {
+    if(active)stopVoiceMode();
     chooserActive=active;
+    voiceButton.setEnabled(!active);
     importButton.setEnabled(!active);
     exportButton.setEnabled(!active);
     artworkButton.setEnabled(!active && canEditCover());
@@ -340,7 +402,7 @@ bool PresetBrowser::testMainVocalsPresetFilterForTest() {
 }
 std::vector<int> PresetBrowser::filtered() const {
     std::vector<int> list;
-    const auto q=search.getText().toLowerCase().trim();
+    const auto q=voiceMode?juce::String{}:search.getText().toLowerCase().trim();
 
     if(bank==0) { // Main Vocals: only the two requested factory presets.
         for(const int i:{alchemistIndex,deuceIndex}) {
@@ -626,6 +688,7 @@ void PresetBrowser::loadUserFromBrowser(int index) {
     repaint();
 }
 void PresetBrowser::auditionEntry(int entry) {
+    stopVoiceMode();
     if(entry>=0)loadFactoryFromBrowser(entry);
     else loadUserFromBrowser(-entry-1);
 }
