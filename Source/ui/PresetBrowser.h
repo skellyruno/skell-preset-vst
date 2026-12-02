@@ -2,7 +2,7 @@
 #include <JuceHeader.h>
 #include "../PluginProcessor.h"
 #include "VoicePresetCapture.h"
-#include "VoiceBatchCommand.h"
+#include "VoiceConversation.h"
 #include <cstdint>
 #include <array>
 #include <functional>
@@ -38,7 +38,12 @@ private:
     bool voiceMode=false;
     std::uint64_t voiceGeneration=0;
     void previewVoiceMix(const std::vector<skellpreset::voice::BatchIntent>& actions);
-    std::function<void(bool)> voiceHistory;
+    skellpreset::voice::Conversation conversation;
+    std::function<bool()> voiceHistoryGuard;
+    std::vector<skellpreset::voice::Entry> voiceCatalog() const;
+    void clearVoiceHistory();
+    void updateVoiceHistoryGuard();
+    void navigateVoiceHistory(bool redo);
     unsigned voiceScopeStart=0;
     void toggleVoiceMode();
     void stopVoiceMode();
