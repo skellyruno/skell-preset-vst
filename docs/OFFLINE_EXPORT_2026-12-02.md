@@ -31,6 +31,10 @@ Protocol 4 adds named request/completion signals and an explicit offline mode
 bit. Install the matching main VST3 and worker together; old previews retain
 their previous restrictions.
 
+The VST3 build refreshes the staged helper even when only the worker changes and
+the main DLL is already current. Preview packaging also copies and verifies the
+matching helper explicitly.
+
 ## Measured local validation
 
 Windows x64 Release, JUCE 8.0.12, FL Studio 2025 installed effects, AMD Ryzen 5

@@ -95,9 +95,14 @@ juce_add_plugin(SkellPreset
 juce_generate_juce_header(SkellPreset)
 set(SKELL_NATIVE_WORKER_FILE "" CACHE FILEPATH "Matching pinned original-FL worker executable for the Windows bundle")
 if(WIN32 AND EXISTS "${SKELL_NATIVE_WORKER_FILE}")
-    add_custom_command(TARGET SkellPreset_VST3 POST_BUILD
+    # A worker-only rebuild must refresh the complete bundle even when the
+    # plugin DLL itself does not need relinking in the persistent workspace.
+    add_custom_target(SkellPresetStageNativeWorker
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SKELL_NATIVE_WORKER_FILE}" "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers/skell-preset-native-worker.exe")
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SKELL_NATIVE_WORKER_FILE}" "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers/skell-preset-native-worker.exe"
+        DEPENDS "${SKELL_NATIVE_WORKER_FILE}"
+        VERBATIM)
+    add_dependencies(SkellPreset_VST3 SkellPresetStageNativeWorker)
 endif()
 # Public: EngineSlot layout is shared with the native renderer/test executables.
 target_compile_definitions(SkellPreset PUBLIC SKELL_IR_REVERB_RESEARCH=$<BOOL:${SKELL_IR_REVERB_RESEARCH}>)
