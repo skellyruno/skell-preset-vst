@@ -78,7 +78,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     thumbnailView.onClick=[this]{setListView(!listMode);};
     listView.onClick=[this]{setListView(listMode);};
     search.setMultiLine(false);search.setJustification(juce::Justification::centredLeft);
-    search.setTextToShowWhenEmpty("Search sounds / artist:name / genre:name",Theme::muted);
+    search.setTextToShowWhenEmpty(voiceMode?"Type an assistant command, then Enter":"Search sounds / artist:name / genre:name",Theme::muted);
     artistEditor.setMultiLine(false);
     artistEditor.setTextToShowWhenEmpty("Artist name",Theme::muted);
     for(auto* field:{&artistEditor,&categoryEditor,&pairEditor}){field->setFont(Theme::font(13.f));field->applyFontToAllText(Theme::font(13.f));}
@@ -136,17 +136,25 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
         chooseBank(embeddedArtistMetadata.count(favoriteKey(-index-1))?2:1);showDetails(false);search.setText("pair:"+pair);
     };
     applyTheme();
+    voiceTimer.tick=[this]{pollVoiceTail();};
+    voiceButton.setTooltip("Optional local voice or typed assistant. Mixing changes require confirmation.");
+    voiceButton.onClick=[this]{toggleVoiceMode();};
+    addAndMakeVisible(voiceButton);
     search.onTextChange=[this]{
+        ++voiceGeneration;
+        if(voiceMode&&voiceCapture.listening())voiceCapture.cancel();
         scroll=0;hoveredCard=-1;hoveredStar=-1;keyboardCard=-1;browserWheelCarry=0.f;showcaseOffset=0;showcasePending=0;showcaseDragging=false;stopTimer();
         clearSearchButton.setEnabled(search.getText().isNotEmpty());
         resized();repaint();
     };
     search.onEscapeKey=[this]{
+        if(voiceMode){stopVoiceMode();return;}
         if(detailsOpen)showDetails(false);
         else if(!goBackDirectory()){setVisible(false);if(onClose)onClose();}
     };
     // Enter auditions the first filtered result without dismissing the browser.
     search.onReturnKey=[this]{
+        if(voiceMode){voiceCapture.cancel();executeVoiceCommand();return;}
         if(detailsOpen || chooserActive)return; // never audition while editing metadata
         if(directoryMode()!=DirectoryMode::none){
             activateDirectoryRow(auditionTargetForTest(keyboardCard,scroll,resultCount()));return;
@@ -200,7 +208,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     refreshGenreChoices();
     loadGenres();loadOrganization();refreshArtistChoices();
     refreshArtwork();
-    detailsButton.onClick=[this]{showDetails(!detailsOpen);};
+    detailsButton.onClick=[this]{if(voiceMode)stopVoiceMode();else showDetails(!detailsOpen);};
     importButton.onClick=[this] {chooseImport();};
     flImportButton.setTooltip("Import FL Studio Preset (.fst) - load supported effects immediately");
     flImportButton.onClick=[this]{
@@ -274,7 +282,7 @@ void PresetBrowser::applyTheme() {
     search.setColour(juce::TextEditor::backgroundColourId,Theme::plot);
     search.setColour(juce::TextEditor::textColourId,Theme::white);
     search.setColour(juce::TextEditor::outlineColourId,Theme::stroke);
-    search.setTextToShowWhenEmpty("Search sounds / artist:name / genre:name",Theme::muted);
+    search.setTextToShowWhenEmpty(voiceMode?"Type an assistant command, then Enter":"Search sounds / artist:name / genre:name",Theme::muted);
     artistEditor.setColour(juce::TextEditor::backgroundColourId,Theme::plot);
     artistEditor.setColour(juce::TextEditor::textColourId,Theme::white);
     artistEditor.setColour(juce::TextEditor::outlineColourId,Theme::stroke);
@@ -309,7 +317,7 @@ void PresetBrowser::applyTheme() {
     categoryEditor.setColour(juce::TextEditor::outlineColourId,Theme::stroke);
     for(auto* button:{&flImportButton,&importButton,&exportButton,&saveAsButton,&artworkButton,
                        &artistButton,&genreButton,&detailsButton,&addCategoryButton,
-                       &clearSearchButton}) {
+                       &clearSearchButton,&voiceButton}) {
         button->setColour(juce::TextButton::buttonColourId,Theme::panel);
         button->setColour(juce::TextButton::textColourOffId,Theme::white);
     }
@@ -648,6 +656,7 @@ void PresetBrowser::resized(){
     search.setColour(juce::TextEditor::backgroundColourId,juce::Colours::transparentBlack);
     search.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
     search.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colours::transparentBlack);
+    voiceButton.setVisible(detailsOpen);voiceButton.setBounds(18,310,166,34);
     search.setFont(juce::Font(juce::FontOptions(15.f)));
     search.setEnabled(!detailsOpen && !chooserActive);search.setVisible(!detailsOpen);clearSearchButton.setVisible(!detailsOpen);
     clearSearchButton.setEnabled(!detailsOpen && !chooserActive && search.getText().isNotEmpty());
@@ -1063,6 +1072,7 @@ void PresetBrowser::setSaveStatus(const juce::String& text) {
 }
 void PresetBrowser::refreshSaveControls() {
     const bool idle=!chooserActive && !saveInFlight && !loadInFlight && !coverWriteInFlight;
+    voiceButton.setEnabled(idle);
     importButton.setEnabled(idle);flImportButton.setEnabled(idle);
     exportButton.setEnabled(idle);
     saveAsButton.setEnabled(idle);
@@ -2072,7 +2082,7 @@ bool PresetBrowser::testMainVocalsPresetFilterForTest() {
 }
 std::vector<int> PresetBrowser::filtered() const {
     std::vector<int> list;
-    const auto q=search.getText().toLowerCase().trim();
+    const auto q=voiceMode?juce::String{}:search.getText().toLowerCase().trim();
     const bool favoritesOnly=bank==3 || q.startsWith("fav:");
     const bool genreActive=genreFilter.getSelectedId()>1;
     const auto selectedGenre=genreFilter.getText();

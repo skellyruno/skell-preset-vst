@@ -389,3 +389,26 @@ endif()
 add_executable(SkellNativeEffectCatalogTest test_native_effect_catalog.cpp)
 target_compile_features(SkellNativeEffectCatalogTest PRIVATE cxx_std_17)
 add_test(NAME SkellNativeEffectCatalogTest COMMAND SkellNativeEffectCatalogTest)
+
+# Portable exact-name command resolver; no speech service or JUCE needed.
+add_executable(SkellPresetVoiceCommandTest test_voice_preset_command.cpp)
+target_compile_features(SkellPresetVoiceCommandTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceCommandTest COMMAND SkellPresetVoiceCommandTest)
+
+add_executable(SkellPresetVoiceMixCommandTest test_voice_mix_command.cpp)
+target_compile_features(SkellPresetVoiceMixCommandTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceMixCommandTest COMMAND SkellPresetVoiceMixCommandTest)
+
+add_executable(SkellPresetVoiceBatchCommandTest test_voice_batch_command.cpp)
+target_compile_features(SkellPresetVoiceBatchCommandTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceBatchCommandTest COMMAND SkellPresetVoiceBatchCommandTest)
+
+add_executable(SkellPresetVoiceConversationTest test_voice_conversation.cpp)
+target_compile_features(SkellPresetVoiceConversationTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceConversationTest COMMAND SkellPresetVoiceConversationTest)
+
+# Compile the Windows speech literal on every platform, even when capture is disabled.
+add_executable(SkellPresetVoiceSpeechScriptTest test_voice_speech_script.cpp)
+target_include_directories(SkellPresetVoiceSpeechScriptTest PRIVATE "../Source/ui")
+target_compile_features(SkellPresetVoiceSpeechScriptTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceSpeechScriptTest COMMAND SkellPresetVoiceSpeechScriptTest)

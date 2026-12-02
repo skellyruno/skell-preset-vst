@@ -28,6 +28,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pinned offline-analysis test dependencies
+        run: python -m pip install -r tools/requirements-intelligence.txt
+      - name: Test recovered Intelligence analysis and parameter mappings
+        run: |
+          python tools/build_fit_primitives.py "$RUNNER_TEMP/fit_primitives.so"
+          SKELL_FIT_RENDERER="$RUNNER_TEMP/fit_primitives.so" python -m unittest discover -s tools -p 'test_intelligence_*.py'
+          python -m unittest discover -s tests -p test_intelligence_export.py
+          node tools/intelligence_test.mjs
       - name: Configure portable DSP/MATCH tests
         run: cmake -S . -B build-test -DSKELL_PRESET_PORTABLE_ONLY=ON -DSKELL_PRESET_TEST_SHARED_SKELLAY=ON
       - name: Compile portable tests
@@ -38,6 +49,9 @@ jobs:
         run: ctest --test-dir build-test --verbose -R SkellPresetStudioDelayTest
       - name: Test offline reference WAV diagnostics
         run: python3 -m unittest discover -s tests -p test_reference_wav_inspect.py -v
+
+      - name: Validate Intelligence native-smoke harness
+        run: python3 tools/intelligence_native_smoke.py --self-test
 
   artwork-cache:
     # Only public, owner-requested artwork. Never upload the private preset bank.
@@ -210,6 +224,16 @@ jobs:
           & python tools/materialize_artist_bank.py catalog/artist-bank.json "$env:RUNNER_TEMP/artist-bank-build.json" --artwork artist-artwork/artwork.json
           if ($LASTEXITCODE -ne 0) { throw 'Artist artwork bank validation failed' }
           "SKELL_ARTIST_BANK_FILE=$env:RUNNER_TEMP/artist-bank-build.json" >> $env:GITHUB_ENV
+      - name: Parse fixed speech script without starting microphone
+        shell: pwsh
+        run: |
+          $source = Get-Content -Raw Source/ui/VoiceSpeechScript.h
+          $m = [regex]::Match($source, '(?s)R"SKELLPS\((.*?)\)SKELLPS"')
+          if (-not $m.Success) { throw 'Missing speech literal' }
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseInput($m.Groups[1].Value, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
       - name: Configure JUCE 8 and SkellCore
         run: cmake -S . -B build -A x64 -DSKELL_PRESET_ALCHEMIST_RENDERER=ON -DSKELL_PRESET_BUILD_UI_RENDERER=ON -DSKELL_PRESET_TEST_SHARED_SKELLAY=ON -DSKELL_PRESET_TEST_NATIVE_FL_FOUR=ON
       # Build the user-testable VST3 before unrelated heavy JUCE renderer,
@@ -319,6 +343,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native factory recall/audio/PDC/state regression failed: $LASTEXITCODE" }
           & $renderer.FullName --lowend-override-smoke
           if ($LASTEXITCODE -ne 0) { throw "Factory 54 low-end override regression failed: $LASTEXITCODE" }
+      - name: Render generated Intelligence packages and measure gain and stereo response
+        shell: pwsh
+        run: |
+          $renderer = Get-ChildItem build -Recurse -File -Filter 'SkellPresetAlchemistRender.exe' | Select-Object -First 1
+          if (-not $renderer) { throw 'Native Intelligence renderer missing' }
+          & python tools/intelligence_native_smoke.py --renderer $renderer.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Native Intelligence import and audio gate failed' }
       - name: Package native Quick4 executable for local capture only
         shell: pwsh
         run: |

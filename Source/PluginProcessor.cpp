@@ -665,6 +665,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     rate=(std::isfinite(sampleRate)&&sampleRate>=8000.)?sampleRate:48000.;
     displayedRate.store(rate,std::memory_order_release);
     slotVisual.prepare(rate);
+    voiceInput.prepare(rate);voiceTail.prepare(rate);
     hostChunkCapacity=juce::jlimit(64,8192,juce::jmax(512,samplesPerBlock));
     rackWork.setSize(2,hostChunkCapacity,false,true);
     sidechainWork.setSize(2,hostChunkCapacity,false,true);
@@ -750,7 +751,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     }
 
 }
-void SkellPresetAudioProcessor::releaseResources() { hosted.release();originalFL.detachAll();nativeDelays.invalidateAll();nativeDelays.reclaim();nativeFlEffects.invalidateAll();nativeFlEffects.reclaim();nativeMatchEffects.invalidateAll();nativeMatchEffects.reclaim(); }
+void SkellPresetAudioProcessor::releaseResources() { stopVoiceAnalysis(); hosted.release();originalFL.detachAll();nativeDelays.invalidateAll();nativeDelays.reclaim();nativeFlEffects.invalidateAll();nativeFlEffects.reclaim();nativeMatchEffects.invalidateAll();nativeMatchEffects.reclaim(); }
 bool SkellPresetAudioProcessor::isBusesLayoutSupported(const BusesLayout& layout) const {
     const auto in=layout.getMainInputChannelSet(),out=layout.getMainOutputChannelSet();
     if(layout.inputBuses.size()>1) {
@@ -1742,6 +1743,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         dryWork.setSize(2,frames,false,false,true);
         auto* inL=buffer.getWritePointer(0)+offset;
         auto* inR=channels==2?buffer.getWritePointer(1)+offset:nullptr;
+        voiceInput.push(inL,monoSource?nullptr:inR,frames);
         const auto runFrontEnd=[&](auto useMic){
             for(int n=0;n<frames;++n) {
                 const float l=std::isfinite(inL[n])?inL[n]:0.f;
@@ -2431,6 +2433,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         if(parallelHistoryUsed)mixRack(std::true_type{});else mixRack(std::false_type{});
         stereoSeparation.process(rackWork.getWritePointer(0),
                                  rackWork.getWritePointer(1),frames);
+        voiceTail.push(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
         const bool routeRamp=routingTransition.active();
         for(int n=0;n<frames;++n) {
             const float dryL=dryWork.getSample(0,n);

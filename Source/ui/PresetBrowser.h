@@ -4,6 +4,9 @@
 #include "../chain/ArtistBank.h"
 #include "ArtistArtwork.h"
 #include "Theme.h"
+#include "VoicePresetCapture.h"
+#include "VoiceBatchCommand.h"
+#include "VoiceConversation.h"
 #include <array>
 #include <functional>
 #include <map>
@@ -12,9 +15,10 @@
 class PresetBrowser final:public juce::Component,public juce::SettableTooltipClient,private juce::Timer {
 public:
     explicit PresetBrowser(SkellPresetAudioProcessor&);
+    ~PresetBrowser() override;
     void paint(juce::Graphics&) override;
     void resized() override;
-    void visibilityChanged() override {if(onVisibilityChanged)onVisibilityChanged();}
+    void visibilityChanged() override {if(!isShowing())stopVoiceMode();if(onVisibilityChanged)onVisibilityChanged();}
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -134,6 +138,27 @@ private:
     void saveUIPreferences() const;
     void paintPresetGrid(juce::Graphics&,const std::vector<int>&);
     SkellPresetAudioProcessor& processor;
+    juce::TextButton voiceButton{"VOICE COMMAND"};
+    skellpreset::voice::Capture voiceCapture;
+    bool voiceMode=false;
+    std::uint64_t voiceGeneration=0;
+    void previewVoiceMix(const std::vector<skellpreset::voice::BatchIntent>& actions);
+    skellpreset::voice::Conversation conversation;
+    std::function<bool()> voiceHistoryGuard;
+    std::vector<skellpreset::voice::Entry> voiceCatalog() const;
+    void clearVoiceHistory();
+    void updateVoiceHistoryGuard();
+    void navigateVoiceHistory(bool redo);
+    unsigned voiceScopeStart=0;
+    std::uint32_t observedTailSequence=0;
+    double tailObservedAt=0.0;
+    void pollVoiceTail();
+    bool freshVoiceTail(const skellcore::intelligence::VocalMetrics&) const noexcept;
+    void showVoiceAnalysis();
+    void toggleVoiceMode();
+    void stopVoiceMode();
+    void executeVoiceCommand();
+    struct VoiceTimer final:juce::Timer {std::function<void()> tick;void timerCallback() override {if(tick)tick();}} voiceTimer;
     juce::TextEditor search,artistEditor,categoryEditor;
     juce::ComboBox genrePicker,genreFilter,sortPicker,artistTierFilter,artistFilter,typeFilter,tierEditor,typeEditor;
     juce::TextEditor pairEditor;

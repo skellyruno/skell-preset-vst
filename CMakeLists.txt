@@ -189,7 +189,7 @@ target_sources(SkellPreset PRIVATE
     Source/host/HostedVST3.h
     Source/ui/Theme.h Source/ui/ModulePicker.h Source/ui/SkullThemeButton.h Source/ui/ChainPanel.h Source/ui/ChainPanel.cpp
     Source/ui/SlotEditor.h Source/ui/SlotEditor.cpp Source/ui/HardwareFace.cpp Source/ui/HardwareLayout.h
-    Source/ui/VocalFeelStyles.h Source/ui/PresetBrowser.h Source/ui/PresetBrowser.cpp Source/ui/BrowserViews.cpp
+    Source/ui/VocalFeelStyles.h Source/ui/PresetBrowser.h Source/ui/PresetBrowser.cpp Source/ui/PresetBrowserVoice.cpp Source/ui/BrowserViews.cpp
     Source/match/MatchCore.h)
 target_compile_definitions(SkellPreset PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
@@ -264,6 +264,11 @@ function(skell_link_processor_harness target)
     target_compile_definitions(${target} PRIVATE
         "$<TARGET_PROPERTY:SkellPreset,COMPILE_DEFINITIONS>")
 endfunction()
+
+add_executable(SkellPresetVoiceAnalysisTests tests/test_async_voice_analysis.cpp)
+skell_link_processor_harness(SkellPresetVoiceAnalysisTests)
+add_test(NAME SkellPresetVoiceAnalysisTests COMMAND SkellPresetVoiceAnalysisTests)
+set_tests_properties(SkellPresetVoiceAnalysisTests PROPERTIES TIMEOUT 30)
 
 # Real file-based clip recorder smoke test. It uses the same writer worker as
 # the shipping plugin, but only writes to a unique temporary WAV.

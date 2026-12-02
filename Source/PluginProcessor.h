@@ -10,6 +10,7 @@
 #include "chain/BasicDSP.h"
 #include "chain/AuxLaneTiming.h"
 #include "chain/LiveAudioScope.h"
+#include "analysis/AsyncVocalAnalysis.h"
 #include "chain/LiveSpectrum.h"
 #include "chain/SlotVisualCapture.h"
 #include "../SkellCore/include/SkellCore/PresentationMode.h"
@@ -180,8 +181,8 @@ public:
     void openHostedVST3Editor(int slot);
     void closeHostedVST3Editors();
     juce::String hostedVST3Name(int slot) const {
-        const auto name=hosted.getName(slot);
-        return name.isNotEmpty()?name:state.state.getProperty("hostBundle"+juce::String(slot+1)).toString().dropLastCharacters(5);
+        const auto displayName=hosted.getName(slot);
+        return displayName.isNotEmpty()?displayName:state.state.getProperty("hostBundle"+juce::String(slot+1)).toString().dropLastCharacters(5);
     }
     bool hasHostedVST3(int slot) const noexcept {return hosted.get(slot)!=nullptr;}
     // Message-thread-only borrowed pointer for optional inline JUCE editor.
@@ -231,6 +232,11 @@ public:
     bool isCapturing() const noexcept {return capture.isRecording();}
     double capturedSeconds() const noexcept {return capture.secondsWritten();}
     std::uint64_t droppedCaptureSamples() const noexcept {return capture.droppedFrames();}
+    // Opt-in measurement only; no recording, audio modification or added PDC.
+    void requestVoiceAnalysis() noexcept {voiceInput.request();voiceTail.request();}
+    void stopVoiceAnalysis() noexcept {voiceInput.stop();voiceTail.stop();}
+    skellcore::intelligence::VocalMetrics voiceInputMetrics() const noexcept {return voiceInput.snapshot();}
+    skellcore::intelligence::VocalMetrics voiceTailMetrics() const noexcept {return voiceTail.snapshot();}
     float getInputPeak() const noexcept {return inputPeak.load();}
     float getOutputPeak() const noexcept {return outputPeak.load();}
     float getSlotPeak(int slot) const noexcept {return slotPeaks[(size_t)juce::jlimit(0,slotCount-1,slot)].load();}
@@ -455,6 +461,7 @@ private:
     skellpreset::visual::LiveSpectrumCapture liveSpectrumInput,liveSpectrumOutput;
     std::atomic<bool> liveSpectrumRequested{false};
     bool liveSpectrumActive=false; // audio-thread only (prepare when stopped)
+    skellpreset::analysis::AsyncVocalAnalysis voiceInput,voiceTail;
     skellpreset::capture::ClipRecorder capture;
     skellpreset::liveMatch::Capture liveMatchCapture;
     double rate=48000;
