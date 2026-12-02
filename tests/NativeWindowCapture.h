@@ -2,6 +2,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #if JUCE_WINDOWS
+#include "../Source/host/WindowDpiScope.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -35,7 +36,7 @@ inline bool pumpNativeAuditUntil(const std::function<bool()>& ready,int timeoutM
 inline juce::Image captureVisibleNativeClient(juce::Component& component){
    #if JUCE_WINDOWS
     const auto* peer=component.getPeer();if(!peer)return {};
-    const auto window=static_cast<HWND>(peer->getNativeHandle());RECT rect{};
+    const auto window=static_cast<HWND>(peer->getNativeHandle());skellpreset::host::WindowDpiScope dpi(window);RECT rect{};
     if(!GetClientRect(window,&rect)||rect.right<=0||rect.bottom<=0)return {};
     POINT origin{};ClientToScreen(window,&origin);
     BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=rect.right;

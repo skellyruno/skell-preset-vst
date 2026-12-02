@@ -71,6 +71,7 @@ int main(int argc,char** argv){
             wait.startTimer(50);juce::MessageManager::getInstance()->runDispatchLoop();
             if(!view->getProperties().getWithDefault("originalEditorAttached",false))return 14;
             DWORD owner=0;GetWindowThreadProcessId(GetParent(search.window),&owner);if(owner!=GetCurrentProcessId())return 15;
+            if(GetAncestor(search.window,GA_ROOT)!=view->getPeer()->getNativeHandle()||!IsWindowVisible(search.window))return 18;
             view->setSize(360,180);
             view.reset();
             if(GetParent(search.window)!=nullptr||IsWindowVisible(search.window))return 16;

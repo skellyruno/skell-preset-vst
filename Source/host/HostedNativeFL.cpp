@@ -1,6 +1,7 @@
 #include "HostedNativeFL.h"
 #if JUCE_WINDOWS
 #include "IsolatedProcess.h"
+#include "WindowDpiScope.h"
 #endif
 #include <mutex>
 #include <new>
@@ -257,7 +258,13 @@ class OriginalEditorView final:public juce::Component,private juce::Timer,privat
             (static_cast<WPARAM>(static_cast<std::uint16_t>(y))<<16),0);
     }
     void timerCallback()override{
-        if(!isShowing())return;
+        if(!isShowing()||!getPeer())return;
+        const auto root=static_cast<HWND>(getPeer()->getNativeHandle());WindowDpiScope dpi(root);
+        if(!pane.getHWND()){
+            pane.setHWND(CreateWindowExW(0,L"STATIC",L"",WS_POPUP|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
+                0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr));
+            if(!pane.getHWND())return;resized();
+        }
         auto window=static_cast<HWND>(host.editorWindowForUI(slot));
         if(window!=child){
             detach();child=window;if(!child)return;
@@ -267,20 +274,20 @@ class OriginalEditorView final:public juce::Component,private juce::Timer,privat
             lastX=lastY=1;PostMessageW(child,WM_APP+1,reinterpret_cast<WPARAM>(pane.getHWND()),0);resized();
         }
         const bool attached=child&&IsWindow(child)&&GetParent(child)==pane.getHWND();
-        getProperties().set("originalEditorAttached",attached);
         pane.setVisible(attached);horizontal.setVisible(attached);vertical.setVisible(attached);
+        getProperties().set("originalEditorAttached",attached&&IsChild(root,child)&&IsWindowVisible(child));
     }
 public:
     OriginalEditorView(HostedNativeFL& h,int s):host(h),slot(s){
-        // HWNDComponent owns this same-process pane, not the vendor HWND.
-        pane.setHWND(CreateWindowExW(0,L"STATIC",L"",WS_POPUP|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
-            0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr));
+        // Create the pane only after the JUCE peer exists, in its DPI context.
+        // HWNDComponent owns that local pane, never the vendor HWND.
         addChildComponent(pane);addChildComponent(horizontal);addChildComponent(vertical);
         horizontal.addListener(this);vertical.addListener(this);startTimerHz(20);
     }
     ~OriginalEditorView()override{stopTimer();detach();}
     void resized()override{
         auto area=getLocalBounds();horizontal.setBounds(area.removeFromBottom(14).withTrimmedRight(14));vertical.setBounds(area.removeFromRight(14));pane.setBounds(area);
+        if(!pane.getHWND())return;WindowDpiScope dpi(static_cast<HWND>(pane.getHWND()));
         RECT client{};GetClientRect(static_cast<HWND>(pane.getHWND()),&client);
         const int width=juce::jmax(1,static_cast<int>(client.right)),height=juce::jmax(1,static_cast<int>(client.bottom));
         horizontal.setRangeLimits(0.,static_cast<double>(juce::jmax(width,contentWidth)));
