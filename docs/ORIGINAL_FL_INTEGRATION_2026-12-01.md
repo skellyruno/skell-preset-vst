@@ -3,6 +3,12 @@
 This continues PR #99 from `1dda9272beafa369456d6831edb9f19f27da2e20`.
 It is development work, not a release certification.
 
+This milestone's pending editor/follow-up notes below are historical.
+[December 2 verification](DEVELOPMENT_UPDATE_2026-12-02.md) supersedes them:
+automatic FL and VST3 inline display, Love Philter, the restored performer and
+Match feedback are now implemented and locally tested. Physical DAW and
+remaining audio/hosting gates are still open.
+
 ## Implemented
 
 - Fixed the trial bridge's three invalid JUCE `toStdWString()` calls with supported UTF-16 conversions. JUCE remains 8.0.12.

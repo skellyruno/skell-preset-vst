@@ -3,6 +3,11 @@
 Windows x64, installed FL Studio 2025, pinned Studio SDK host
 `e215efa9845b8eb07c59801ce68472d20df443cf`, protocol 3, 48 kHz stereo.
 
+December 2 update: the final preview also passes automatic inline attachment,
+resize, detach/reopen and audio/state checks for Love Philter and Limiter.
+Actual main-editor screenshots cover three sizes. See
+[the exact-code validation report](DEVELOPMENT_UPDATE_2026-12-02.md).
+
 The owned native-host probe sent 46,080 frames per effect through a separate
 worker, counted returned wet packets and tested saved-state replacement while
 holding an old audio lease. These are short synthetic-signal probes, not DAW

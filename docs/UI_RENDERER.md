@@ -60,6 +60,14 @@ need Xvfb; it **does** need an available window station/GUI message manager.
 
 ## Scope and limitations
 
+Local opt-in additions keep the default four scenes unchanged:
+`--match-feedback-audit` runs actual live capture, optimization and application,
+then samples the particle stream/highlights on both rack docks at three sizes.
+It also checks that sound edits invalidate pending Match work while presentation
+changes do not. `--motion-audit` includes live/rest performer captures at those
+sizes. `--original-fl-audit` needs installed original FL effects and the matching
+worker; it checks real native child windows. Run these locally only.
+
 - "Headless" means **no human-visible desktop**. On Linux, Xvfb supplies the
   required native display server; JUCE GUI initialization is not truly display-free.
 - Layout assertions cover visible element bounds and top-bar intersections, and
