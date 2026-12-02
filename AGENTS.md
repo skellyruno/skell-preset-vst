@@ -41,3 +41,12 @@
 - Owner 2026-11-27 follow-up: Match opens centered, 25% larger in each dimension, remains draggable, uses the Skell Preset theme accent, and animates a breathing particle sphere during analysis. Preserve original Hub artwork for completed/attention states. No generated images or new DSP workload.
 
 - Owner follow-up: the preset browser is now a docked workspace page, not a draggable or resizable modal. Fill the stage workspace on either rack dock; preserve the header, meters, rack and audio state. Ignore legacy floating browser coordinates, retaining recents and list preferences. QA artist placeholders are renderer-only and must never be shipped as real presets.
+
+## Quick4 repository standard (staged adoption)
+
+Use the pinned Quick4 revision in `.quick4/project.json` and the [shared Quick4 standard](https://github.com/skellyruno/quick4/blob/da1ce7221fc81e6d1bd4658cb220a0a4a0ae81a5/docs/REPOSITORY_STANDARD.md). Run `python /local/quick4/quick4.py --quick4-tool repo_contract --project . --juce /local/verified/juce --build /local/offline-build`. Resolve all findings, reuse exact cached dependencies and run the appropriate native renderer, inspect/fix/recapture actual scenes, and retain DSP, preset, timing and Windows/FL Studio evidence. Preserve existing project-specific instructions, approved UIs, automation IDs, states and production workflows. A staged contract is not a passed build or release; never merge unverified changes.
+
+
+The verified rollout renderer uses `--preset-protocol legacy-extras` in `tools.project_audit`. Use the exact switches in the repository contract; do not substitute a newer renderer's protocol. Exact rollout source compilation and real captures passed; physical FL Studio verification remains outstanding.
+
+**Consolidation note:** `.quick4/project.json` records the historical audited main revision 339bbd9, not the current release candidate. Reinspect the candidate with the matching JUCE and pinned dependencies and update evidence only after exact-revision capture. The historical legacy-extras protocol must be checked against the current renderer before invocation.
