@@ -1823,10 +1823,131 @@ int lowEndOverrideSmoke() {
     return 0;
 }
 
+
+// Render a user-selected native package through the same compiled processor,
+// in a new isolated instance. Compensate the reported constant PDC by
+// discarding the initial latency and feeding exactly that many zero samples.
+int renderIntelligencePackage(const juce::File& package,
+                              const juce::File& source,
+                              const juce::File& destination) {
+    if(!source.existsAsFile() || !source.hasFileExtension(".wav")
+       || !destination.hasFileExtension(".wav") || destination.exists()
+       || source==destination || package==destination)return 60;
+    skellpreset::package::Document doc;
+    if(skellpreset::package::read(package,doc).failed()
+       || doc.bank!="Intelligence Experiments" || doc.mode!=1)return 61;
+    for(const auto& slot:doc.slots)
+        if(slot.type==SkellPresetAudioProcessor::ExternalVST3)return 62;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
+    if(!reader || reader->numChannels<1 || reader->numChannels>2
+       || !std::isfinite(reader->sampleRate) || reader->sampleRate<8000.
+       || reader->sampleRate>192000. || reader->lengthInSamples<=0
+       || reader->lengthInSamples>reader->sampleRate*180.)return 63;
+    auto plugin=std::make_unique<SkellPresetAudioProcessor>();
+    if(plugin->importPreset(package).failed())return 64;
+    plugin->prepareToPlay(reader->sampleRate,blockSize);
+    const int latency=plugin->getLatencySamples();
+    if(latency<0 || latency>65536){plugin->releaseResources();return 65;}
+    // Temporary output avoids leaving a partial destination on a render error.
+    juce::TemporaryFile temp(destination);
+    std::unique_ptr<juce::OutputStream> stream(temp.getFile().createOutputStream());
+    if(!stream){plugin->releaseResources();return 66;}
+    juce::WavAudioFormat wav;
+    const auto options=juce::AudioFormatWriter::Options{}
+        .withSampleRate(reader->sampleRate).withNumChannels(2).withBitsPerSample(32)
+        .withSampleFormat(juce::AudioFormatWriter::Options::SampleFormat::floatingPoint);
+    auto writer=wav.createWriterFor(stream,options);
+    if(!writer){plugin->releaseResources();return 67;}
+    juce::AudioBuffer<float> audio(2,blockSize);
+    juce::MidiBuffer midi;
+    const juce::int64 length=reader->lengthInSamples;
+    juce::int64 written=0;
+    double peak=0.,energy=0.;
+    std::int64_t samples=0;
+    bool ok=true;
+    for(juce::int64 pos=0;pos<length+latency;pos+=blockSize) {
+        const int count=(int)std::min<juce::int64>(blockSize,length+latency-pos);
+        audio.setSize(2,count,false,false,true);
+        audio.clear();
+        const int real=(int)std::max<juce::int64>(0,std::min<juce::int64>(count,length-pos));
+        if(real>0) {
+            if(!reader->read(&audio,0,real,pos,true,reader->numChannels==2)){ok=false;break;}
+            if(reader->numChannels==1)audio.copyFrom(1,0,audio,0,0,real);
+        }
+        if(process(audio,*plugin,peak,energy,samples)!=0
+           || plugin->getLatencySamples()!=latency){ok=false;break;}
+        const int skip=(int)std::max<juce::int64>(0,std::min<juce::int64>(count,latency-pos));
+        const int take=(int)std::min<juce::int64>(count-skip,length-written);
+        if(take>0) {
+            if(!writer->writeFromAudioSampleBuffer(audio,skip,take)){ok=false;break;}
+            written+=take;
+        }
+    }
+    plugin->releaseResources();
+    writer.reset();
+    if(!ok || written!=length || destination.exists())return 68;
+    if(!temp.overwriteTargetFileWithTemporary())return 69;
+    std::printf("INTELLIGENCE_RENDER frames=%lld rate=%.0f pdc=%d sample_peak=%.9g\\n",
+                (long long)written,reader->sampleRate,latency,peak);
+    return 0;
+}
+
+// Inspect real host-reported descriptors only after an explicit user-selected
+// VST3 has successfully instantiated. Never set parameters or apply a chain.
+int describeHostedEffect(const juce::File& path) {
+    auto plugin=std::make_unique<SkellPresetAudioProcessor>();
+    plugin->prepareToPlay(48000.,512);
+    const auto result=plugin->loadHostedVST3(0,path);
+    if(result.failed()) {
+        std::fprintf(stderr,"%s\\n",result.getErrorMessage().toRawUTF8());
+        plugin->releaseResources();
+        return 70;
+    }
+    auto* instance=plugin->hostedVST3InstanceForUI(0);
+    if(!instance){plugin->releaseResources();return 71;}
+    auto root=std::make_unique<juce::DynamicObject>();
+    root->setProperty("schema","skell.host.descriptors.v1");
+    root->setProperty("name",instance->getName());
+    root->setProperty("latencySamples",instance->getLatencySamples());
+    juce::Array<juce::var> parameters;
+    for(auto* parameter:instance->getParameters()) {
+        if(parameters.size()>=1024){plugin->releaseResources();return 72;}
+        auto item=std::make_unique<juce::DynamicObject>();
+        const auto* identified=dynamic_cast<const juce::AudioProcessorParameterWithID*>(parameter);
+        item->setProperty("id",identified?identified->paramID:juce::String{});
+        item->setProperty("index",parameter->getParameterIndex());
+        item->setProperty("name",parameter->getName(128));
+        item->setProperty("displayUnit",parameter->getLabel());
+        item->setProperty("unit","normalized");
+        item->setProperty("min",0.0);
+        item->setProperty("max",1.0);
+        item->setProperty("default",(double)parameter->getDefaultValue());
+        item->setProperty("current",(double)parameter->getValue());
+        item->setProperty("steps",parameter->getNumSteps());
+        item->setProperty("automatable",parameter->isAutomatable());
+        parameters.add(juce::var(item.release()));
+    }
+    root->setProperty("parameters",juce::var(parameters));
+    // Not an attestation of binary identity, crash isolation or DSP parity.
+    root->setProperty("requiresIdentityVerification",true);
+    const auto json=juce::JSON::toString(juce::var(root.release()),true);
+    std::puts(json.toRawUTF8());
+    plugin->releaseResources();
+    return 0;
+}
+
 } // namespace
 
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI initialiser;
+    if(argc==5 && juce::String(argv[1])=="--intelligence-package")
+        return renderIntelligencePackage(juce::File(juce::String::fromUTF8(argv[2])),
+                                         juce::File(juce::String::fromUTF8(argv[3])),
+                                         juce::File(juce::String::fromUTF8(argv[4])));
+    if(argc==3 && juce::String(argv[1])=="--describe-vst3")
+        return describeHostedEffect(juce::File(juce::String::fromUTF8(argv[2])));
     if(argc==2 && juce::String(argv[1])=="--smoke")return smoke();
     if(argc==2 && juce::String(argv[1])=="--smoke-blank")return blankSmoke();
     if(argc==2 && juce::String(argv[1])=="--smoke-slot-order")return strictSlotOrderSmoke();
