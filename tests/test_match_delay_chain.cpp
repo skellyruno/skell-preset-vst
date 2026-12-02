@@ -14,7 +14,10 @@ static std::vector<float> render(int sr,int block,bool chain){
     for(int i=0;i<sr;i+=block){const int n=std::min(block,sr-i);if(chain)c.processBlock(l.data()+i,r.data()+i,n);d.process(l.data()+i,r.data()+i,n);}
     for(int i=0;i<sr;++i)require(std::isfinite(l[i])&&std::isfinite(r[i])&&std::abs(l[i]-2*r[i])<1.3e-7f);
     const int expected=static_cast<int>(std::nearbyint(sr*60./144.));
+    const auto first=std::find_if(l.begin(),l.end(),[](float v){return v!=0.f;});
+    if(!std::all_of(l.begin(),l.begin()+expected,[](float v){return v==0.f;})||l[expected]<=.001f)
+        std::cerr<<"Delay onset rate="<<sr<<" block="<<block<<" compressor="<<chain<<" expected="<<expected<<" first="<<std::distance(l.begin(),first)<<" at_expected="<<l[expected]<<"\n";
     require(std::all_of(l.begin(),l.begin()+expected,[](float v){return v==0.f;}));require(l[expected]>.001f);
     return l;
 }
-int main(){for(int sr:{32000,44100,48000,96000,192000})for(bool chain:{false,true}){auto a=render(sr,64,chain);for(int block:{37,128,512})require(a==render(sr,block,chain));}std::cout<<"PASS 5 rates, 4 block sizes, Delay 2 beat timing and optional causal compressor cascade\n";}
+int main(){for(int sr:{32000,44100,48000,88200,96000,192000})for(bool chain:{false,true}){auto a=render(sr,64,chain);for(int block:{37,128,512})require(a==render(sr,block,chain));}std::cout<<"PASS 6 rates, 4 block sizes, Delay 2 beat timing and optional causal compressor cascade\n";}
