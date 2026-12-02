@@ -37,6 +37,9 @@ jobs:
       - name: Test offline reference WAV diagnostics
         run: python3 -m unittest discover -s tests -p test_reference_wav_inspect.py -v
 
+      - name: Validate Intelligence native-smoke harness
+        run: python3 tools/intelligence_native_smoke.py --self-test
+
   windows-vst3:
     runs-on: windows-latest
     needs: portable-tests
@@ -97,6 +100,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native factory recall/audio/PDC/state regression failed: $LASTEXITCODE" }
           & $renderer.FullName --lowend-override-smoke
           if ($LASTEXITCODE -ne 0) { throw "Factory 54 low-end override regression failed: $LASTEXITCODE" }
+      - name: Render generated Intelligence packages and measure gain and stereo response
+        shell: pwsh
+        run: |
+          $renderer = Get-ChildItem build -Recurse -File -Filter 'SkellPresetAlchemistRender.exe' | Select-Object -First 1
+          if (-not $renderer) { throw 'Native Intelligence renderer missing' }
+          & python tools/intelligence_native_smoke.py --renderer $renderer.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Native Intelligence import and audio gate failed' }
       - name: Bundle VST3
         shell: pwsh
         run: |
