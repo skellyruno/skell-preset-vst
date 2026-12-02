@@ -84,12 +84,14 @@ int main(int argc,char** argv){
     for(const auto& e:catalog)if(nativecatalog::displayPath(e.name)==wanted)effect=&e;
     if(!effect)return 2;
     host::OriginalFLState saved;Render live,offline;int latency=0;
-    {host::HostedNativeFL rack;if(rack.load(0,*effect,48000.).failed()||!waitOnline(rack))return 3;saved=rack.saved(0);latency=rack.latency(0);live=render(rack,false);
+    {host::HostedNativeFL rack;if(rack.load(0,*effect,48000.).failed()||!waitOnline(rack))return 3;saved=rack.saved(0);latency=rack.latency(0);
+        if(argc>2&&juce::String(argv[2])=="--canonical-reference")if(rack.restore(0,saved,48000.).failed()||!waitOnline(rack))return 3;
+        live=render(rack,false);
         std::printf("LIVE parity reference energy=%.9g wet=%u missed=%u\n",live.energy,rack.receivedForTest(0),rack.missedForTest(0));
         if(live.energy<=0||rack.missedForTest(0)!=0)return 4;}
     {host::HostedNativeFL rack;if(rack.restore(0,saved,48000.).failed()||!waitOnline(rack))return 5;offline=render(rack,true);rack.poll();
         if(offline.energy<=0||rack.missedForTest(0)!=0||rack.latency(0)!=latency||rack.status(0).containsIgnoreCase("failed"))return 6;
-        std::printf("OFFLINE name=%s audio=%.3f s wall=%.4f s speed=%.2fx wet=%u missed=%u PDC=%d\n",wanted.toRawUTF8(),(48000.*4+4096)/48000.,offline.seconds,(48000.*4+4096)/48000./offline.seconds,rack.receivedForTest(0),rack.missedForTest(0),latency);
+        std::printf("OFFLINE name=%s audio=%.3f s wall=%.4f s speed=%.2fx wet=%u missed=%u PDC=%d energy=%.9g\n",wanted.toRawUTF8(),(48000.*4+4096)/48000.,offline.seconds,(48000.*4+4096)/48000./offline.seconds,rack.receivedForTest(0),rack.missedForTest(0),latency,offline.energy);
         // A real child death must be bounded and latch an explicit error.
         const DWORD pid=workerPid();const auto process=OpenProcess(PROCESS_TERMINATE|SYNCHRONIZE,FALSE,pid);if(!process)return 7;
         TerminateProcess(process,3);WaitForSingleObject(process,1000);CloseHandle(process);
@@ -101,7 +103,7 @@ int main(int argc,char** argv){
     if(live.samples.size()!=offline.samples.size())return 10;
     double maxError=0,rms=0;for(size_t i=0;i<live.samples.size();++i){const double d=live.samples[i]-offline.samples[i];maxError=std::max(maxError,std::abs(d));rms+=d*d;}
     std::printf("PARITY offline vs paced-live: max=%.9g RMS=%.9g\n",maxError,std::sqrt(rms/live.samples.size()));
-    if(maxError>1.e-5)return 11;
+    if(maxError>1.e-5){for(size_t begin=0;begin<live.samples.size();begin+=48000){double difference=0,liveEnergy=0,offlineEnergy=0;const auto end=std::min(begin+48000,live.samples.size());for(size_t i=begin;i<end;++i){const double d=live.samples[i]-offline.samples[i];difference+=d*d;liveEnergy+=live.samples[i]*live.samples[i];offlineEnergy+=offline.samples[i]*offline.samples[i];}std::printf("PARITY segment %.1f s RMS=%.9g live_energy=%.9g offline_energy=%.9g\n",begin/96000.,std::sqrt(difference/(end-begin)),liveEnergy,offlineEnergy);}return 11;}
     if(!processorExport(*effect))return 12;
     std::puts("PASS original offline export, live audio parity, fixed PDC, arbitrary blocks, cold project restore, sample-rate transition and worker failure");return 0;
 }
