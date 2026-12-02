@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "VoicePresetCommand.h"
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -90,20 +91,18 @@ private:
             if(done)done({},0.0);
             return;
         }
-        const auto output=process->readAllProcessOutput().trim();
+        // Child has exited: bounded read; never collect unbounded output.
+        char buffer[1025]{};
+        const int bytes=process->readProcessOutput(buffer,(int)sizeof(buffer));
         const auto exitCode=process->getExitCode();
         auto done=std::move(completion);
         cancel();
         if(!done)return;
-        if(exitCode!=0 || output.length()>1024 || !output.startsWith("OK|")){done({},0.0);return;}
-        const auto value=output.fromFirstOccurrenceOf("|",false,false);
-        const auto scoreText=value.upToFirstOccurrenceOf("|",false,false);
-        const auto text=value.fromFirstOccurrenceOf("|",false,false);
-        const double score=scoreText.getDoubleValue();
-        if(scoreText.isEmpty() || scoreText.containsOnly("0123456789.")==false
-           || !std::isfinite(score) || score<0.0 || score>1.0 || text.isEmpty()
-           || text.length()>256 || text.containsAnyOf("\r\n|")){done({},0.0);return;}
-        done(text,score);
+        if(exitCode!=0 || bytes<=0 || bytes>1024){done({},0.0);return;}
+        const auto text=juce::String::fromUTF8(buffer,bytes).trim();
+        const auto result=parseRecognition(text.toStdString());
+        if(!result.valid){done({},0.0);return;}
+        done(juce::String::fromUTF8(result.transcript.c_str()),result.confidence);
     }
     inline static std::atomic<bool> micBusy{false};
     bool ownsMic=false;

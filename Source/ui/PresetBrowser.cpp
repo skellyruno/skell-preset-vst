@@ -68,7 +68,14 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     search.setMultiLine(false);
     search.setTextToShowWhenEmpty("Search presets or banks",Theme::muted);
     applyTheme();
-    search.onTextChange=[this]{scroll=0;hoveredCard=-1;repaint();};
+    search.onTextChange=[this]{
+        // Typing is an explicit override; never replace it with a late transcript.
+        if(voiceMode && voiceCapture.listening()){
+            voiceCapture.cancel();
+            search.setTextToShowWhenEmpty("Type a command, then press Enter",Theme::muted);
+        }
+        scroll=0;hoveredCard=-1;repaint();
+    };
     search.onEscapeKey=[this]{setVisible(false);if(onClose)onClose();};
     // Enter auditions the first filtered result without dismissing the browser.
     search.onReturnKey=[this]{
@@ -201,18 +208,22 @@ void PresetBrowser::toggleVoiceMode(){
     if(voiceMode){stopVoiceMode();return;}
     voiceMode=true;
     voiceButton.setButtonText("EXIT VOICE");
-    search.clear();
+    search.setText({},juce::dontSendNotification);
     search.grabKeyboardFocus();
     search.setTextToShowWhenEmpty("Listening... say make me sound like Yeat",Theme::muted);
     juce::Component::SafePointer<PresetBrowser> safe(this);
     const bool started=voiceCapture.start([safe](juce::String transcript,double confidence){
         if(!safe || !safe->isShowing() || !safe->voiceMode)return;
         safe->search.setTextToShowWhenEmpty("Type: make me sound like Yeat",Theme::muted);
-        if(transcript.isEmpty())return;
+        if(transcript.isEmpty()){
+            safe->search.setTextToShowWhenEmpty("No speech recognized. Type a command + Enter",Theme::muted);
+            return;
+        }
         safe->search.setText(transcript,juce::dontSendNotification);
+        safe->search.setTooltip("Review or edit the recognized command, then press Enter to load.");
         // A high-confidence one-shot command may load a unique existing
         // preset. Low-confidence speech stays editable until Enter.
-        if(confidence>=.85)safe->executeVoiceCommand();
+        if(skellpreset::voice::canAutoLoad({transcript.toStdString(),confidence,true}))safe->executeVoiceCommand();
     });
     if(!started)search.setTextToShowWhenEmpty("Type: make me sound like Yeat",Theme::muted);
     repaint();
@@ -224,6 +235,7 @@ void PresetBrowser::stopVoiceMode(){
     voiceButton.setButtonText("VOICE COMMAND");
     search.setText({},juce::dontSendNotification);
     search.setTextToShowWhenEmpty("Search presets or banks",Theme::muted);
+    search.setTooltip({});
     scroll=0;hoveredCard=-1;repaint();
 }
 void PresetBrowser::executeVoiceCommand(){

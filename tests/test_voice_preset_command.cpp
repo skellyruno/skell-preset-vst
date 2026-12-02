@@ -38,5 +38,17 @@ int main() {
     test("load Deuce",Status::ambiguous,0,&duplicate);
     duplicate=entries;duplicate.push_back({-1,"Yeat Main"});
     test("load Yeat",Status::matched,-1,&duplicate);
+    auto verify=[&](bool condition){if(!condition)std::exit(2);++checks;};
+    verify(canAutoLoad(parseRecognition("OK|0.95|make me sound like Yeat")));
+    verify(parseRecognition("OK|0.4|load Deuce").valid&&!canAutoLoad(parseRecognition("OK|0.4|load Deuce")));
+    verify(canAutoLoad(parseRecognition("OK|0.85|load Deuce")));
+    verify(!parseRecognition("OK|1.1|load Deuce").valid);
+    verify(!parseRecognition("OK|0.9.5|load Deuce").valid);
+    verify(!parseRecognition("OK|.|load Deuce").valid);
+    verify(!parseRecognition("OK|0.9|load Deuce\nload Yeat").valid);
+    verify(!parseRecognition("OK|0.9|load Deuce|load Yeat").valid);
+    verify(!parseRecognition("UNAVAILABLE").valid);
+    verify(!parseRecognition("OK|0.9|").valid);
+    verify(!parseRecognition("OK|0.9|"+std::string(257,'a')).valid);
     std::cout<<checks<<" voice command assertions passed\n";
 }

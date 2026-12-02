@@ -9,6 +9,31 @@ struct Entry { int browserId; std::string name; };
 enum class Status { invalid, missing, ambiguous, matched };
 struct Match { Status status=Status::invalid; int browserId=0; };
 
+struct Recognized { std::string transcript; double confidence=0.0; bool valid=false; };
+inline Recognized parseRecognition(std::string_view output) {
+    if(output.size()>1024||output.rfind("OK|",0)!=0)return {};
+    output.remove_prefix(3);
+    const auto split=output.find('|');
+    if(split==std::string_view::npos||split==0||split>24)return {};
+    const auto score=output.substr(0,split);
+    output.remove_prefix(split+1);
+    if(output.empty()||output.size()>256||output.find('|')!=std::string_view::npos)return {};
+    for(unsigned char c:output)if(c<32||c==127)return {};
+    double value=0.,scale=1.;bool dot=false,digit=false;
+    for(char c:score){
+        if(c=='.'&&!dot){dot=true;continue;}
+        if(c<'0'||c>'9')return {};
+        digit=true;
+        if(dot){scale*=.1;value+=(c-'0')*scale;}
+        else value=value*10.+(c-'0');
+    }
+    if(!digit||value<0.||value>1.)return {};
+    return {std::string(output),value,true};
+}
+inline bool canAutoLoad(const Recognized& result) noexcept {
+    return result.valid&&result.confidence>=.85&&result.confidence<=1.;
+}
+
 inline std::string normalize(std::string_view text) {
     if(text.size()>256)return {};
     std::string out;
