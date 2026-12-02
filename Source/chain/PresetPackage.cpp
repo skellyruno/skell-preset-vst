@@ -6,6 +6,7 @@
 #include "../host/HostedNativeFL.h"
 #include "FlMixerArchive.h"
 #include "PresetStateResources.h"
+#include "HostedPresetSerialization.h"
 #include <cmath>
 #include <memory>
 #include <juce_cryptography/juce_cryptography.h>
@@ -88,6 +89,11 @@ juce::Result validate(const Document& d) {
         if(slot.type==59){
             if(!nativeMatch::decode(slot.type,slot.nativeMatchState))return juce::Result::fail("Invalid shared vocal chain state");
         }else if(slot.nativeMatchState.isNotEmpty())return juce::Result::fail("Shared vocal state on wrong effect");
+        const bool hasHosted=slot.hostBundle.isNotEmpty()||slot.hostClass.isNotEmpty()||slot.hostState.isNotEmpty();
+        // Old archives could contain a blank external placeholder. Preserve
+        // that identity but never let it inherit a previous live insert.
+        if(hasHosted&&(slot.type!=12||!hostedPreset::valid(slot.hostBundle,slot.hostClass,slot.hostState)))
+            return juce::Result::fail("Invalid hosted VST3 identity or preset state");
         if(slot.type==58){
             if(!host::HostedNativeFL::valid({slot.originalFLId,slot.originalFLInstall,slot.originalFLState})||slot.originalFLState.isEmpty())return juce::Result::fail("Invalid original FL identity or state");
         }else if(slot.originalFLId.isNotEmpty()||slot.originalFLInstall.isNotEmpty()||slot.originalFLState.isNotEmpty())return juce::Result::fail("Original FL state on wrong effect");
@@ -129,7 +135,8 @@ juce::Result validate(const Document& d) {
 
 juce::var toJson(const Document& d) {
     auto* root = new juce::DynamicObject;
-    root->setProperty("schemaVersion", schemaVersion);
+    const bool hosted=std::any_of(d.slots.begin(),d.slots.end(),[](const Slot& s){return s.hostState.isNotEmpty();});
+    root->setProperty("schemaVersion", hosted?resourceSchemaVersion:schemaVersion);
     root->setProperty("activeSlotCount", d.activeSlotCount);
     root->setProperty("name", d.name);
     root->setProperty("author", d.author);
@@ -181,6 +188,7 @@ juce::var toJson(const Document& d) {
         if(slot.nativeFlState.isNotEmpty())item->setProperty("nativeFlState",slot.nativeFlState);
         if(slot.nativeMatchState.isNotEmpty())item->setProperty("nativeMatchState",slot.nativeMatchState);
         if(slot.nativeDelayState.isNotEmpty())item->setProperty("nativeDelayState",slot.nativeDelayState);
+        if(slot.hostState.isNotEmpty()){item->setProperty("hostBundle",slot.hostBundle);item->setProperty("hostClass",slot.hostClass);item->setProperty("hostState",slot.hostState);}
         juce::Array<juce::var> eqQ;
         for(float value:slot.eqQ)eqQ.add(value);
         item->setProperty("eqQ",juce::var(eqQ));
@@ -359,6 +367,8 @@ juce::Result fromJson(const juce::var& root, Document& out) {
             || ! decodeFloat(item.getProperty("wet", {}),0,1,slot.wet))
             return juce::Result::fail("Invalid chain metadata");
         slot.enabled=(bool)enabled;
+        for(const auto* key:{"hostBundle","hostClass","hostState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid hosted VST3 metadata encoding");
+        slot.hostBundle=item.getProperty("hostBundle",{}).toString();slot.hostClass=item.getProperty("hostClass",{}).toString();slot.hostState=item.getProperty("hostState",{}).toString();
         for(const auto* key:{"originalFLId","originalFLInstall","originalFLState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid original FL metadata encoding");
         slot.originalFLId=item.getProperty("originalFLId",{}).toString();slot.originalFLInstall=item.getProperty("originalFLInstall",{}).toString();slot.originalFLState=item.getProperty("originalFLState",{}).toString();
         if(hasJsonProperty(item,"nativeMatchState")){

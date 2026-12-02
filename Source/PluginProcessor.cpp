@@ -11,6 +11,7 @@
 #include "chain/AlchemistNativePreset.h"
 #include "chain/NativeSoundMatchTrials.h"
 #include "chain/RackRealtimePolicy.h"
+#include "host/InstalledVST3Index.h"
 #include <charconv>
 #include <cmath>
 #include <string>
@@ -891,6 +892,11 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
     if(slot<0 || slot>=slotCount)return;
     const auto id=slotPrefix(slot);
     const int chosen=juce::jlimit(0,NumberOfModules-1,type);
+    if(chosen!=ExternalVST3){
+        hostedEditorWindows[(size_t)slot].reset();hosted.detach(slot);
+        const auto key=juce::String(slot+1);
+        for(const auto* field:{"hostPath","hostClass","hostState","hostBundle","hostPortableClass","hostPreset"})state.state.removeProperty(juce::String(field)+key,nullptr);
+    }
     if(chosen!=slotType(slot)) {
         setReal(id+"rightFirst",0.f);
         setReal(id+"dubDuckOn",0.f);
@@ -1164,10 +1170,16 @@ juce::StringArray SkellPresetAudioProcessor::macroTargets(int macroIndex) const 
 juce::Result SkellPresetAudioProcessor::loadHostedVST3(int slot,const juce::File& path,const juce::String& identifier,
                                                      const juce::PluginDescription* scanned) {
     if(slot<0 || slot>=slotCount)return juce::Result::fail("Invalid host slot");
-    const auto result=hosted.load(slot,path,rate,hostChunkCapacity,identifier,scanned,nullptr,nullptr,hostingLatencyBudget());
+    const auto key=juce::String(slot+1);
+    const auto savedBundle=state.state.getProperty("hostBundle"+key).toString();
+    const bool relink=!hosted.get(slot)&&savedBundle.isNotEmpty()&&path.getFileName().equalsIgnoreCase(savedBundle);
+    const auto preset=relink?hostedPreset::decode(state.state.getProperty("hostPreset"+key).toString()):std::optional<juce::MemoryBlock>{};
+    if(relink&&!preset)return juce::Result::fail("Saved VST3 preset is invalid. Existing state was retained.");
+    const auto wanted=relink?state.state.getProperty("hostPortableClass"+key).toString():identifier;
+    const auto result=hosted.load(slot,path,rate,hostChunkCapacity,wanted,relink?nullptr:scanned,preset?&*preset:nullptr,nullptr,hostingLatencyBudget());
     if(result.failed())return result;
     hostedEditorWindows[(size_t)slot].reset(); // close only after successful replacement
-    const auto key=juce::String(slot+1);
+    for(const auto* field:{"hostBundle","hostPortableClass","hostPreset"})state.state.removeProperty(juce::String(field)+key,nullptr);
     state.state.setProperty("hostPath"+key,path.getFullPathName(),nullptr);
     state.state.setProperty("hostClass"+key,hosted.getIdentifier(slot),nullptr);
     state.state.removeProperty("hostState"+key,nullptr);
@@ -1303,6 +1315,21 @@ void SkellPresetAudioProcessor::handleAsyncUpdate() {
     // callback. The AsyncUpdater dispatches this on JUCE's message thread.
     for(int s=0;s<slotCount;++s) {
         const auto key=juce::String(s+1);
+        const auto bundle=state.state.getProperty("hostBundle"+key).toString();
+        if(slotType(s)==ExternalVST3&&bundle.isNotEmpty()){
+            hostedEditorWindows[(size_t)s].reset();hosted.detach(s);
+            const auto preset=hostedPreset::decode(state.state.getProperty("hostPreset"+key).toString());
+            const auto installed=host::InstalledVST3Index::resolveInstalledBundle(bundle);
+            if(!preset||installed==juce::File{})continue; // serialized settings remain available for relink
+            const auto identity=state.state.getProperty("hostPortableClass"+key).toString();
+            const auto result=hosted.load(s,installed,rate,hostChunkCapacity,identity,nullptr,&*preset,nullptr,hostingLatencyBudget());
+            if(result.failed())continue;
+            state.state.setProperty("hostPath"+key,installed.getFullPathName(),nullptr);
+            state.state.setProperty("hostClass"+key,hosted.getIdentifier(s),nullptr);
+            state.state.removeProperty("hostState"+key,nullptr);
+            for(const auto* field:{"hostBundle","hostPortableClass","hostPreset"})state.state.removeProperty(juce::String(field)+key,nullptr);
+            continue;
+        }
         const auto path=state.state.getProperty("hostPath"+key).toString();
         const auto* type=rawSlots[(size_t)s].type;
         const auto identifier=state.state.getProperty("hostClass"+key).toString();
@@ -2836,8 +2863,21 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
             dst.originalFLState=state.state.getProperty(prefix+"originalFLState").toString();
             if(!skellpreset::host::HostedNativeFL::valid({dst.originalFLId,dst.originalFLInstall,dst.originalFLState})||dst.originalFLState.isEmpty())return juce::Result::fail("Original FL state has not been captured yet. Wait for worker state capture and retry.");
         }
-        if(dst.type==ExternalVST3)
-            return juce::Result::fail("External VST3 preset export is not yet portable. Use FL Studio project save until .skellpreset v3.");
+        if(dst.type==ExternalVST3){
+            const auto key=juce::String(dst.slotId+1);
+            if(hosted.get(dst.slotId)){
+                const auto bytes=hosted.getPreset(dst.slotId);
+                dst.hostBundle=hosted.getFile(dst.slotId).getFileName();
+                dst.hostClass=hosted.getPortableIdentifier(dst.slotId);
+                if(!hostedPreset::validBytes(bytes))return juce::Result::fail("Hosted VST3 did not return a supported bounded preset. Existing preset was preserved.");
+                dst.hostState=bytes.toBase64Encoding();
+            }else{
+                dst.hostBundle=state.state.getProperty("hostBundle"+key).toString();
+                dst.hostClass=state.state.getProperty("hostPortableClass"+key).toString();
+                dst.hostState=state.state.getProperty("hostPreset"+key).toString();
+            }
+            if(!hostedPreset::valid(dst.hostBundle,dst.hostClass,dst.hostState))return juce::Result::fail("Hosted VST3 settings are unavailable. Relink the saved effect before exporting.");
+        }
         dst.enabled=value(prefix+"on")>.5f;
         dst.wet=value(prefix+"wet");
         dst.duckOn=value(prefix+"duckOn")>.5f;
@@ -3069,6 +3109,7 @@ juce::Result SkellPresetAudioProcessor::loadVocalStarter(int profile,int variant
 juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     const skellpreset::package::Document& doc) {
     // Prepare imported engines before mutating any rack state.
+    for(const auto& slot:doc.slots)if(slot.hostState.isNotEmpty()&&(slot.type!=ExternalVST3||!hostedPreset::valid(slot.hostBundle,slot.hostClass,slot.hostState)))return juce::Result::fail("Invalid hosted VST3 preset.");
     if(doc.originalFlMixer.isNotEmpty()&&!skellpreset::flimport::decodeMixerArchive(doc.originalFlMixer))return juce::Result::fail("Invalid original FL mixer archive.");
     namespace D=skellpreset::nativeDelay;
     D::Rack::States wanted{};
@@ -3093,11 +3134,21 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     if(!nativeDelays.replaceAll(wanted,juce::roundToInt(rate)))return juce::Result::fail("Native delay could not prepare within the supported sample rate or memory budget.");
     nativeFlEffects.publish(std::move(staged));nativeMatchEffects.publish(std::move(matchStaged));
     originalFL.detachAll();
+    closeHostedVST3Editors();
+    for(int s=0;s<slotCount;++s){hosted.detach(s);const auto key=juce::String(s+1);
+        for(const auto* field:{"hostPath","hostClass","hostState","hostBundle","hostPortableClass","hostPreset"})state.state.removeProperty(juce::String(field)+key,nullptr);
+    }
     // The entire document is validated before touching live parameters.
     for(const auto& slot:doc.slots){
         const auto prefix=slotPrefix(slot.slotId);
         setSlotOn(slot.slotId,false);
         setSlotType(slot.slotId,slot.type);
+        if(slot.type==ExternalVST3&&slot.hostState.isNotEmpty()){
+            const auto key=juce::String(slot.slotId+1);
+            state.state.setProperty("hostBundle"+key,slot.hostBundle,nullptr);
+            state.state.setProperty("hostPortableClass"+key,slot.hostClass,nullptr);
+            state.state.setProperty("hostPreset"+key,slot.hostState,nullptr);
+        }
         if(slot.type==OriginalFLFX){
             state.state.setProperty(prefix+"originalFLId",slot.originalFLId,nullptr);state.state.setProperty(prefix+"originalFLInstall",slot.originalFLInstall,nullptr);state.state.setProperty(prefix+"originalFLState",slot.originalFLState,nullptr);
         }
@@ -3248,11 +3299,15 @@ void SkellPresetAudioProcessor::getStateInformation(juce::MemoryBlock& dest) {
             snapshot.removeProperty("hostPath"+index,nullptr);
             snapshot.removeProperty("hostClass"+index,nullptr);
             snapshot.removeProperty("hostState"+index,nullptr);
+            for(const auto* field:{"hostBundle","hostPortableClass","hostPreset"})snapshot.removeProperty(juce::String(field)+index,nullptr);
             continue;
         }
         const auto file=hosted.getFile(s);
         // Keep saved metadata when the exact plugin is missing.
         if(file.getFullPathName().isEmpty())continue;
+        // A live instance supplies fresh project state below. Never let an
+        // older imported preset override those later edits on DAW recall.
+        for(const auto* field:{"hostBundle","hostPortableClass","hostPreset"})snapshot.removeProperty(juce::String(field)+index,nullptr);
         snapshot.setProperty("hostPath"+index,file.getFullPathName(),nullptr);
         snapshot.setProperty("hostClass"+index,hosted.getIdentifier(s),nullptr);
         snapshot.removeProperty("hostState"+index,nullptr);
@@ -3414,7 +3469,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
         // call this from threads that cannot safely load a plugin DLL.
         bool restore=false;
         for(int s=0;s<slotCount;++s)
-            if(loaded.hasProperty("hostPath"+juce::String(s+1))) {restore=true;break;}
+            if(loaded.hasProperty("hostPath"+juce::String(s+1))||loaded.hasProperty("hostBundle"+juce::String(s+1))) {restore=true;break;}
         for(int s=0;s<slotCount;++s)if(skellpreset::nativeDelay::isType(slotType(s))){pendingNativeDelayRestore.store(true);restore=true;break;}
         for(int s=0;s<slotCount;++s)if(slotType(s)==NativeMatchedVocalFX){pendingNativeMatchRestore.store(true);restore=true;break;}
         for(int s=0;s<slotCount;++s)if(skellpreset::nativeFl::isType(slotType(s))){pendingNativeFlRestore.store(true);restore=true;break;}

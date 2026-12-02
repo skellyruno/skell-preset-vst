@@ -179,7 +179,10 @@ public:
     juce::Result importHostedFlVst3(int slot,const skellpreset::flimport::Record& record);
     void openHostedVST3Editor(int slot);
     void closeHostedVST3Editors();
-    juce::String hostedVST3Name(int slot) const {return hosted.getName(slot);}
+    juce::String hostedVST3Name(int slot) const {
+        const auto name=hosted.getName(slot);
+        return name.isNotEmpty()?name:state.state.getProperty("hostBundle"+juce::String(slot+1)).toString().dropLastCharacters(5);
+    }
     bool hasHostedVST3(int slot) const noexcept {return hosted.get(slot)!=nullptr;}
     // Message-thread-only borrowed pointer for optional inline JUCE editor.
     // The message-thread host retires old instances only after editors close.
@@ -188,6 +191,8 @@ public:
     }
     int hostedVST3LatencySamples(int slot) const noexcept {return hosted.getLatency(slot);}
     juce::String hostedVST3AudioStatus(int slot) const {
+        if(!hosted.get(slot)&&state.state.getProperty("hostBundle"+juce::String(slot+1)).toString().isNotEmpty())
+            return "Saved VST3 is unavailable. Choose its installed bundle to restore the retained settings.";
         return hosted.latencySupported(slot)?juce::String{}:juce::String("Hosted latency exceeds the rack budget. Dry fallback; choose a lower-latency mode.");
     }
     juce::Result loadOriginalFL(int slot,const skellpreset::nativecatalog::Effect& effect);

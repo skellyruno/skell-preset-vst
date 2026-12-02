@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include "../chain/HostedPresetSerialization.h"
 
 // In-process VST3 hosting proof of integration, Windows only.
 // All scanning, creation, state IO, UI and destruction run off the audio thread.
@@ -108,6 +109,9 @@ public:
     static juce::String classKey(const juce::PluginDescription& description) {
         return description.createIdentifierString();
     }
+    static juce::String portableClassKey(const juce::PluginDescription& d){
+        return "vst3-class:"+juce::String::toHexString(d.uniqueId!=0?d.uniqueId:d.deprecatedUid)+":"+d.name;
+    }
     // Exact class matching, never a name-only guess. Empty key retains the
     // legacy path-only project behavior and single-effect API.
     static const juce::PluginDescription* chooseEffect(
@@ -117,7 +121,7 @@ public:
         for(auto* description:descriptions){
             if(description->isInstrument)continue;
             if(identifier.isEmpty())return description;
-            if(classKey(*description)==identifier){
+            if(classKey(*description)==identifier||portableClassKey(*description)==identifier){
                 if(match)return nullptr; // ambiguous class identity
                 match=description;
             }
@@ -177,6 +181,8 @@ public:
         if(!valid(slot)||latencyBudget<0||latencyBudget>maxTotalLatency)return juce::Result::fail("Invalid rack slot or latency budget");
         if((vstPreset&&projectState)||(projectState&&projectState->getSize()>=2*1024*1024))
             return juce::Result::fail("Invalid hosted state request");
+        if(identifier.startsWith("vst3-class:")&&(!vstPreset||!hostedPreset::validBytes(*vstPreset)))
+            return juce::Result::fail("Portable class recall requires a validated full-FUID VST3 preset");
         const auto safety=nestedHostSafety(path.getFileNameWithoutExtension());
         if(safety.failed())return safety;
         std::lock_guard<std::mutex> lock(lifecycle);
@@ -267,6 +273,7 @@ public:
                              path.getFileNameWithoutExtension());
         locations[(size_t)slot]=path;
         identifiers[(size_t)slot]=classKey(*chosen);
+        portableIdentifiers[(size_t)slot]=portableClassKey(*chosen);
         latencies[(size_t)slot].store(latency,std::memory_order_release);
         active[(size_t)slot].store(pointer,std::memory_order_seq_cst);
         reclaimRetiredLocked();
@@ -319,13 +326,23 @@ public:
     juce::String getIdentifier(int slot) const {
         return valid(slot)?identifiers[(size_t)slot]:juce::String{};
     }
+    juce::String getPortableIdentifier(int slot) const {return valid(slot)?portableIdentifiers[(size_t)slot]:juce::String{};}
+    juce::MemoryBlock getPreset(int slot) const {
+        std::lock_guard<std::mutex> lock(lifecycle);
+        struct Visitor final:juce::ExtensionsVisitor{
+            juce::MemoryBlock bytes;
+            void visitVST3Client(const VST3Client& client)override{bytes=client.getPreset();}
+        } visitor;
+        if(auto* plugin=get(slot))plugin->getExtensions(visitor);
+        return std::move(visitor.bytes);
+    }
     // Message thread only; reader/editor lifetime protection still applies.
     void detach(int slot) {
         if(!valid(slot))return;
         std::lock_guard<std::mutex> lock(lifecycle);
         active[(size_t)slot].store(nullptr,std::memory_order_seq_cst);
         latencies[(size_t)slot].store(0,std::memory_order_release);
-        names[(size_t)slot].clear();identifiers[(size_t)slot].clear();locations[(size_t)slot]=juce::File{};
+        names[(size_t)slot].clear();identifiers[(size_t)slot].clear();portableIdentifiers[(size_t)slot].clear();locations[(size_t)slot]=juce::File{};
         reclaimRetiredLocked();
     }
     juce::File getFile(int slot) const {
@@ -378,7 +395,7 @@ private:
     std::array<std::atomic<int>,slotCount> latencies{};
     HostedTransport transport; // outlives all owned plug-ins at destruction
     std::array<std::vector<std::unique_ptr<Entry>>,slotCount> owned;
-    std::array<juce::String,slotCount> names,identifiers;
+    std::array<juce::String,slotCount> names,identifiers,portableIdentifiers;
     std::array<juce::File,slotCount> locations;
 };
 } // namespace skellpreset::host

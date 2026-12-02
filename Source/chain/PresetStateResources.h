@@ -8,7 +8,7 @@
 namespace skellpreset::package::resources {
 constexpr int maxMemberBytes=3*1024*1024;
 constexpr juce::int64 maxTotalBytes=48ll*1024*1024;
-constexpr int maxEntries=slotCount*4+2;
+constexpr int maxEntries=slotCount*5+2;
 struct Member{juce::String file,text;};
 inline juce::String name(int slot,const char* field){return "states/"+(slot<0?juce::String("source"):juce::String(slot))+"."+field+".utf8";}
 
@@ -20,7 +20,7 @@ template<class Operation>juce::Result visit(juce::var& root,Operation&& operatio
     for(auto& item:*slots){auto* slot=item.getDynamicObject();if(!slot)return juce::Result::fail("Invalid state resource slot");
         const auto id=slot->getProperty("slotId");if(!id.isInt()&&!id.isInt64()&&!id.isDouble())return juce::Result::fail("Invalid state resource slot ID");
         const auto physical=static_cast<double>(id);if(!std::isfinite(physical)||physical<0||physical>=slotCount||physical!=std::floor(physical))return juce::Result::fail("Invalid state resource slot ID");
-        for(const auto* field:{"originalFLState","nativeFlState","nativeMatchState","nativeDelayState"})
+        for(const auto* field:{"originalFLState","nativeFlState","nativeMatchState","nativeDelayState","hostState"})
             if(auto status=operation(*slot,static_cast<int>(physical),field);status.failed())return status;
     }
     return juce::Result::ok();

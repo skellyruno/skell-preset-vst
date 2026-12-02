@@ -111,6 +111,7 @@ int main(int argc,char** argv) {
        Host::chooseEffect(catalog,Host::classKey(*catalog[2]))!=catalog[2] ||
        Host::chooseEffect(catalog,Host::classKey(*catalog[0]))!=nullptr ||
        Host::chooseEffect(catalog,"unavailable")!=nullptr)return 18;
+    if(Host::chooseEffect(catalog,Host::portableClassKey(*catalog[2]))!=catalog[2])return 36;
     std::vector<Host::EffectChoice> choices;
     if(Host::inspectEffects(fixture,choices).failed() || choices.size()!=1)return 19;
     // An unusable cached description must not suppress exact-class discovery.
@@ -164,11 +165,13 @@ int main(int argc,char** argv) {
     } saved;
     plugin->getExtensions(saved);
     if(saved.preset.getSize()<48)return 23;
+    if(!skellpreset::hostedPreset::validBytes(saved.preset)||host.getPortableIdentifier(0)!=Host::portableClassKey(choices[0].description))return 37;
     auto mismatched=saved.preset;
     auto* id=static_cast<char*>(mismatched.getData())+8;
     *id=*id=='0'?'1':'0';
     if(host.load(0,fixture,48000.,512,choices[0].identifier,nullptr,&mismatched).wasOk() ||
        host.get(0)!=plugin)return 24;
+    if(host.load(0,fixture,48000.,512,host.getPortableIdentifier(0),nullptr,&mismatched).wasOk()||host.get(0)!=plugin)return 38;
     if(host.load(0,fixture,48000.,512,choices[0].identifier,nullptr,&saved.preset).failed() ||
        host.get(0)==plugin)return 25;
     plugin=host.get(0);
@@ -210,6 +213,33 @@ int main(int argc,char** argv) {
         if(budgeted.latencySupported(1)||budgeted.getLatency(1)!=0)return 34;
         budgeted.pollLatencies();
         if(!budgeted.latencySupported(1)||budgeted.latencyTotal()!=48000)return 35;
+    }
+    {
+        auto rack=std::make_unique<SkellPresetAudioProcessor>();rack->prepareToPlay(48000.,512);
+        auto gain=[](SkellPresetAudioProcessor& p,int slot)->juce::AudioProcessorParameter*{
+            if(auto* insert=p.hostedVST3InstanceForUI(slot))for(auto* parameter:insert->getParameters())if(parameter->getName(32)=="Gain")return parameter;
+            return nullptr;
+        };
+        if(rack->loadHostedVST3(0,fixture).failed()||rack->loadHostedVST3(1,fixture).failed())return 39;
+        auto* a=gain(*rack,0);auto* b=gain(*rack,1);if(!a||!b)return 40;
+        a->setValueNotifyingHost(.2f);b->setValueNotifyingHost(.8f);
+        const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("hosted-rack-"+juce::Uuid().toString()+".skellpreset");
+        if(rack->exportPreset(file).failed())return 41;
+        auto restored=std::make_unique<SkellPresetAudioProcessor>();restored->prepareToPlay(48000.,512);
+        const auto imported=restored->importPreset(file);file.deleteFile();
+        if(imported.failed()||restored->hasHostedVST3(0)||restored->hasHostedVST3(1))return 42;
+        // Fixture is deliberately outside installed roots: relink the local
+        // trusted bundle, retaining two independently captured vendor states.
+        if(restored->loadHostedVST3(0,fixture).failed()||restored->loadHostedVST3(1,fixture).failed())return 43;
+        a=gain(*restored,0);b=gain(*restored,1);
+        if(!a||!b||std::abs(a->getValue()-.2f)>1.e-6f||std::abs(b->getValue()-.8f)>1.e-6f)return 44;
+        skellpreset::package::Document blank;blank.slots[0].type=12;blank.slots[0].enabled=true;
+        const auto emptyFile=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("blank-hosted-"+juce::Uuid().toString()+".skellpreset");
+        if(skellpreset::package::write(emptyFile,blank).failed()||restored->importPreset(emptyFile).failed())return 45;
+        emptyFile.deleteFile();
+        if(restored->hasHostedVST3(0)||restored->hasHostedVST3(1))return 46;
+        restored->releaseResources();rack->releaseResources();
+        std::puts("PASS two distinct VST3 preset states, missing-plugin relink, and empty-placeholder isolation");
     }
     {
         // No editor and no editor-timer/manual refresh call. The processor

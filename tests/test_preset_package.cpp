@@ -26,11 +26,13 @@ void createArchive(const juce::File& output,const juce::String& name,const std::
 }
 // Shares only the reporting/file helpers above, and exercises public package IO.
 #include "PresetLargeStateCases.h"
+#include "PresetHostedStateCases.h"
 int main(){
     const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
                    .getNonexistentChildFile("skell-preset-tests","",false);
     if(dir.createDirectory().failed()){std::cerr<<"Unable to create test folder\n";return 1;}
     largeStateCases(dir);
+    hostedStateCases(dir);
     {
         namespace F=skellpreset::flimport;
         // Synthetic mixer: one opaque record and validated ten-slot metadata.

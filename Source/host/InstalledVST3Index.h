@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../chain/HostedPresetSerialization.h"
 #include <algorithm>
 #include <cstddef>
 #include <utility>
@@ -89,6 +90,17 @@ public:
     }
     bool truncated() const noexcept {return stoppedByLimit;}
     const std::vector<InstalledVST3Bundle>& entries() const noexcept {return bundles;}
+    static juce::File resolveInstalledBundle(const juce::String& basename){
+        if(!hostedPreset::validBundle(basename))return {};
+        InstalledVST3Index index;index.start(defaultRoots());
+        while(!index.finished())index.step(16);
+        juce::File match;
+        for(const auto& item:index.entries())if(item.file.getFileName().equalsIgnoreCase(basename)){
+            if(match!=juce::File{})return {}; // ambiguous installations require manual relink
+            match=item.file;
+        }
+        return match;
+    }
 
     std::vector<int> filter(juce::String query) const {
         query=query.trim();
