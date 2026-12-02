@@ -4,8 +4,16 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-const CORE_COMMIT='4655972059a93f5f359e837bf3f670ae6070679f';
+const CORE_COMMIT='24c93a408b3b7ff598fdcb2370fae8fef5d8867a';
 const here=dirname(fileURLToPath(import.meta.url));
+import {seedFor,parameterCandidates} from './intelligence_parameters.mjs';
+const sourceBlobs={
+  "Source/PluginProcessor.cpp": "48bcfc4a437ae2abc5739f315856bbd3866a6310",
+  "Source/PluginProcessor.h": "54e954c38eefe15bbd734ac104ae808670ebd287",
+  "Source/chain/EffectRegistry.h": "af317e7bf7138630e413468ed08e1c6a4f651304",
+  "Source/chain/PresetPackage.cpp": "76bb6690d78bcd91e27ae14441c61ef7cdd9ccc0",
+  "Source/chain/PresetPackage.h": "89bf7b0e3df1ab945da5e6f8b868654564faad97"
+};
 try {
  const [coreRoot,prompt]=process.argv.slice(2);
  if(!coreRoot||!prompt)throw Error('usage: node tools/intelligence_preview.mjs /path/to/pinned-core "prompt"');
@@ -18,5 +26,12 @@ try {
  const catalog=presetRegistryCatalog(readFileSync(resolve(here,'../Source/chain/EffectRegistry.h'),'utf8'));
  if(!catalog.length)throw Error('No supported stable effect IDs found');
  const draft=generatePlans({prompt,catalog,maxCandidates:3});
- console.log(JSON.stringify({schema:'skell.intelligence.preview',version:1,coreCommit:head,ready:false,catalog,...draft},null,2));
+ for(const [path,expected] of Object.entries(sourceBlobs)){
+ const actual=execFileSync('git',['-C',resolve(here,'..'),'hash-object','--path='+path,path],{encoding:'utf8',timeout:10000}).trim();
+ if(actual!==expected)throw Error('Re-audit parameter mapping after source change: '+path);
+ }
+ const mappedCatalog=catalog.filter(e=>seedFor(Number(e.id.split(':')[1]),prompt)!==null);
+ const mappedDraft=generatePlans({prompt,catalog:mappedCatalog,maxCandidates:3,maxStages:10});
+ const seeds=parameterCandidates(mappedDraft,prompt);
+ console.log(JSON.stringify({parameterCandidates:seeds,mappedMissing:mappedDraft.missing,sourceBlobs,schema:'skell.intelligence.preview',version:1,coreCommit:head,ready:false,catalog,...draft},null,2));
 }catch(e){console.error(e.message);process.exitCode=1;}
