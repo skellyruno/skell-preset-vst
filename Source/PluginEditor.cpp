@@ -218,7 +218,7 @@ public:
         undo.onClick=[this]{if(matchPanel.isVisible())closeMatch();restoreHistory(undoStates,redoStates);};
         redo.onClick=[this]{if(matchPanel.isVisible())closeMatch();restoreHistory(redoStates,undoStates);};
         updateHistoryButtons();
-        preset.setButtonText(p.presetName().toUpperCase()+"  â–¼");
+        preset.setButtonText(p.presetName().toUpperCase()+"  ▼");
         preset.onClick=[this]{
             if(matchPanel.isVisible())closeMatch();
             micPanel.setVisible(false);
@@ -380,9 +380,9 @@ public:
         for(auto* s:{&input,&mix,&output})s->onValueChange=[this]{syncMasterReadouts();};
         stereoSeparation.onValueChange=[this]{syncMasterReadouts();};
         syncMasterReadouts();
-        input.setTooltip("Input gain -24 to +24 dB Â· 0 dB is unity");
-        mix.setTooltip("Global dry / wet mix Â· 100% is fully processed");
-        output.setTooltip("Output gain -24 to +24 dB Â· 0 dB is unity");
+        input.setTooltip("Input gain -24 to +24 dB · 0 dB is unity");
+        mix.setTooltip("Global dry / wet mix · 100% is fully processed");
+        output.setTooltip("Output gain -24 to +24 dB · 0 dB is unity");
         sizeSelect.addItemList({"70%","85%","100%","125%"},1);
         const float restored=(float)processor.state.state.getProperty("uiScale",.70f);
         const float available[]{.70f,.85f,1.f,1.25f};
@@ -1055,7 +1055,7 @@ public:
             displayed=next;
         }
         if(displayed>=.1f)return false;
-        // Overload colour must update even if a 0.98â†’1.02 transition
+        // Overload colour must update even if a 0.98→1.02 transition
         // leaves all twelve dB-scaled segments illuminated.
         if(meterBars(.98f)!=12 || meterBars(1.02f)!=12 ||
            isMeterOverloaded(.98f) || !isMeterOverloaded(1.02f))
@@ -1557,7 +1557,7 @@ public:
             issues.add("Vocal Feel Suite 16 controls, styles popup, or return automation drag failed");
         if(!slot.testSuiteSpectrumUIForTest())
             issues.add("Vocal Feel Spectrum live input/output UI button or read-only mode failed");
-        // Real stereo audio â†’ APVTS slot 43 â†’ measured GR â†’ exact state
+        // Real stereo audio → APVTS slot 43 → measured GR → exact state
         // snapshot/restore. Never prove a new plugin using UI-only graphics.
         processor.loadFactoryPreset(skellpreset::factoryIndexForRecipe(25)); // zero-PDC tracking factory
         processor.setSlotType(0,SkellPresetAudioProcessor::VocalFeelOptoFX);
@@ -1849,7 +1849,7 @@ public:
     void syncPresetHeader(){
         const bool open=browser.isVisible();
         preset.setToggleState(open,juce::dontSendNotification);
-        const auto label=processor.presetName().toUpperCase()+(open?"  â–²":"  â–¼");
+        const auto label=processor.presetName().toUpperCase()+(open?"  ▲":"  ▼");
         if(preset.getButtonText()!=label)preset.setButtonText(label);
     }
     void refresh(){
@@ -2301,7 +2301,7 @@ private:
         const auto seconds=(juce::Time::getMillisecondCounterHiRes()-matchStarted)*.001;
         if(seconds>45.){processor.cancelLiveMatch();matchListening=false;matchPanel.update(SkellMatchPanel::Problem,receiving?"Not enough audible vocal. Raise mic gain or choose Dry File.":"No input from the host. Enable your mixer mic input and monitoring, or choose Dry File.",0.f,0.f,false);return;}
         const bool more=seconds>6.&&profile.active<4.f;
-        const auto guidance=!receiving?juce::String("Waiting for DAW input. Enable mic monitoring or play a clip."):profile.elapsed==0.f?juce::String("Mic armed â€” start singing or speaking."):juce::String(profile.active,1)+" / 4.0 s audible. "+(more?"Keep singing or speaking.":"Collecting your vocal.");
+        const auto guidance=!receiving?juce::String("Waiting for DAW input. Enable mic monitoring or play a clip."):profile.elapsed==0.f?juce::String("Mic armed — start singing or speaking."):juce::String(profile.active,1)+" / 4.0 s audible. "+(more?"Keep singing or speaking.":"Collecting your vocal.");
         matchPanel.update(more?SkellMatchPanel::More:SkellMatchPanel::Listening,guidance,
             std::min(profile.active/4.f,profile.elapsed/6.f),processor.getInputPeak(),false);
     }
