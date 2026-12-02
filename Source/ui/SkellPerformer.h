@@ -83,7 +83,20 @@ class Performer {
         // Mic-side elbow and gripping hand, static relative to the microphone.
         longBone(g,{215,94},{262,135},7.f,5.8f,2);knuckle(g,{262,135},6.f);
         longBone(g,{260,131},{237,84},6.3f,4.3f,1);longBone(g,{267,130},{243,84},2.8f,2.4f);
-        plate(g,poly({{229,73},{238,68},{246,72},{249,78},{247,83},{241,93},{232,90},{228,82}}));hole(g,{{231,76},{238,74},{244,77},{242,80},{234,80}});hole(g,{{233,84},{241,82},{242,86},{235,89}});hole(g,{{243,73},{246,74},{246,77},{243,76}});
+    }
+    void micGripArt(juce::Graphics& g)const{
+        // Carpal/palm mass sits on the paired forearm bones. Four curled
+        // fingers cross the handle, with an opposing two-segment thumb.
+        plate(g,poly({{231,72},{237,70},{242,74},{243,80},{239,89},{234,91},{229,85},{228,78}}));
+        hole(g,{{232,76},{236,74},{239,77},{236,81},{232,80}});
+        knuckle(g,{233,86},2.6f);knuckle(g,{238,87},2.4f);
+        for(int i=0;i<4;++i){const float y=74.f+4.5f*(float)i;
+            longBone(g,{237,y},{244,y-.8f},2.2f,1.9f);
+            longBone(g,{244,y-.8f},{249,y+1.f},1.9f,1.5f);
+            longBone(g,{249,y+1.f},{244,y+2.8f},1.5f,1.15f);
+        }
+        longBone(g,{233,78},{240,71},2.9f,2.2f);knuckle(g,{240,71},2.2f);
+        longBone(g,{240,71},{247,75},2.1f,1.6f);
     }
     void armArt(juce::Graphics& g)const{
         // Open palm silhouette, splayed curved fingers and a nearly level upper arm.
@@ -107,20 +120,26 @@ class Performer {
         for(int i=0;i<5;++i){const float x=209.f+i*4.f,y=48.f+(i%2)*.9f;plate(g,poly({{x,y},{x+3.5f,y+.8f},{x+3.f,y+5.7f},{x+.5f,y+5.1f}}));}
     }
     void jawArt(juce::Graphics& g)const{
-        Path jawContour;jawContour.startNewSubPath(190,43);jawContour.quadraticTo(195,43,197,48);jawContour.cubicTo(195,55,198,65,204,70);jawContour.quadraticTo(213,78,221,69);jawContour.lineTo(225,72);jawContour.cubicTo(224,79,216,82,210,80);jawContour.cubicTo(199,76,190,65,188,55);jawContour.quadraticTo(188,49,190,43);jawContour.closeSubPath();plate(g,jawContour);
-        Path ramus;ramus.startNewSubPath(191,50);ramus.quadraticTo(195,49,195,56);ramus.quadraticTo(194,61,199,66);ramus.quadraticTo(193,64,191,57);ramus.closeSubPath();fill(g,ramus,ink);
-        hole(g,{{204,71},{211,76},{219,73},{216,77},{210,78}});
-        for(int i=0;i<4;++i){const float x=207.f+i*3.5f,y=70.f-(i>1?1.2f:0.f);plate(g,poly({{x,y},{x+.6f,y-4.5f},{x+2.9f,y-4.1f},{x+3.f,y}}));}
+        Path jawContour;jawContour.startNewSubPath(190,43);jawContour.quadraticTo(195,43,197,48);jawContour.cubicTo(195,53,198,58,204,61);jawContour.quadraticTo(213,68,221,61);jawContour.lineTo(225,63);jawContour.cubicTo(224,70,216,72,210,70);jawContour.cubicTo(199,67,190,60,188,53);jawContour.quadraticTo(188,47,190,43);jawContour.closeSubPath();plate(g,jawContour);
+        Path ramus;ramus.startNewSubPath(191,48);ramus.quadraticTo(195,48,195,53);ramus.quadraticTo(194,56,199,60);ramus.quadraticTo(193,58,191,53);ramus.closeSubPath();fill(g,ramus,ink);
+        hole(g,{{211,65},{214,64},{215,66},{212,67}});
+        for(int i=0;i<4;++i){const float x=207.f+i*3.5f,y=62.f-(i>1?1.2f:0.f);plate(g,poly({{x,y},{x+.6f,y-4.5f},{x+2.9f,y-4.1f},{x+3.f,y}}));}
     }
-    void microphone(juce::Graphics& g,float activity)const{
-        // Diagonal mic pointing directly at the open mouth. Cable starts at its plug.
-        longBone(g,{232,51},{251,64},5.5f,3.8f);plate(g,poly({{226,44},{234,43},{240,49},{239,55},{233,59},{226,55},{223,49}}));
-        for(int i=0;i<3;++i){Path grille;grille.startNewSubPath(226.f+i*3.f,46);grille.lineTo(231.f+i*3.f,55);stroke(g,grille,.9f,ink);}
-        g.setColour(Theme::green.withAlpha(.45f+.45f*activity));g.fillEllipse(244,60,2.8f,2.8f);
+    void microphoneArt(juce::Graphics& g)const{
+        // A metal grille and handle, separate from the ivory bone material.
+        Path handle=poly({{239,65},{245,63},{250,92},{244,94}});
+        g.setGradientFill(juce::ColourGradient(C(0xff75848c),239,65,C(0xff20282d),250,94,false));g.fillPath(handle);stroke(g,handle,.8f,ink);
+        Path capsule;capsule.startNewSubPath(236,49);capsule.cubicTo(233,50,231,54,232,58);capsule.cubicTo(233,62,237,67,241,67);capsule.quadraticTo(246,67,248,63);capsule.cubicTo(250,60,246,54,242,51);capsule.quadraticTo(239,48,236,49);capsule.closeSubPath();
+        g.setGradientFill(juce::ColourGradient(C(0xffd0d8dc),235,50,C(0xff48535b),249,66,false));g.fillPath(capsule);stroke(g,capsule,.9f,ink);
+        {juce::Graphics::ScopedSaveState mesh(g);g.reduceClipRegion(capsule);
+            for(int i=0;i<7;++i){const float k=(float)i;g.setColour(C(0xff35424a).withAlpha(.76f));g.drawLine(230,48+k*2.8f,253,57+k*2.8f,.65f);g.setColour(C(0xffedf0ef).withAlpha(.45f));g.drawLine(233+k*2.7f,47,224+k*2.7f,70,.55f);}
+        }
+        g.setColour(C(0xffa4afb4));g.drawLine(241,67,245.5f,89,.75f);
+        g.setColour(ink);g.fillEllipse(244,91,7,5);
     }
     void cableAndStand(juce::Graphics& g,float activity,float phase)const{
-        const float sway=4.f*activity*std::sin(phase*.6f);Path cable;cable.startNewSubPath(254,66);cable.cubicTo(307,90,323+sway,154,294+sway,200);cable.cubicTo(275,228,245,247,220,261);cable.cubicTo(194,277,194,311,202,332);stroke(g,cable,3.2f,ink);stroke(g,cable,1.6f,edge);
-        Path mount;mount.startNewSubPath(242,60);mount.lineTo(236,75);stroke(g,mount,4.f,ink);stroke(g,mount,2.f,edge);Path stand;stand.startNewSubPath(235,89);stand.lineTo(201,337);stroke(g,stand,4.f,ink);stroke(g,stand,2.2f,edge);g.setColour(ink);g.fillEllipse(177,336,49,12);g.setColour(edge);g.drawEllipse(177,336,49,12,1.4f);
+        const float sway=4.f*activity*std::sin(phase*.6f);Path cable;cable.startNewSubPath(248,96);cable.cubicTo(307,112,323+sway,164,294+sway,208);cable.cubicTo(275,228,245,247,220,261);cable.cubicTo(194,277,194,311,202,332);stroke(g,cable,3.2f,ink);stroke(g,cable,1.6f,edge);
+        Path mount;mount.startNewSubPath(245,90);mount.lineTo(237,103);mount.lineTo(235,103);stroke(g,mount,4.f,ink);stroke(g,mount,2.f,edge);Path stand;stand.startNewSubPath(235,103);stand.lineTo(201,337);stroke(g,stand,4.f,ink);stroke(g,stand,2.2f,edge);g.setColour(ink);g.fillEllipse(177,336,49,12);g.setColour(edge);g.drawEllipse(177,336,49,12,1.4f);
     }
     static void cache(juce::Image& image,juce::Rectangle<int> area,const std::function<void(juce::Graphics&)>& paint){
         if(image.isValid())return;
@@ -133,18 +152,26 @@ class Performer {
     static void blit(juce::Graphics& g,const juce::Image& image,float x,float y){g.setOpacity(1.f);g.drawImageTransformed(image,juce::AffineTransform::scale(.5f).translated(x,y));}
 public:
     static juce::AffineTransform bodyLean(float activity,float phase) noexcept {const float lean=(.012f*std::sin(phase*.41f)+.028f*std::sin(phase*.71f))*juce::jlimit(0.f,1.f,activity);return juce::AffineTransform::rotation(lean,151.f,365.f);}
-    static juce::Rectangle<int> microphoneHitBounds(float x,float y,float scale,float activity,float phase) noexcept {return juce::Rectangle<float>(223,43,33,25).transformedBy(bodyLean(activity,phase).followedBy(juce::AffineTransform::scale(scale).translated(x,y))).expanded(5.f).toNearestInt();}
+    static juce::Rectangle<int> microphoneHitBounds(float x,float y,float scale,float activity,float phase) noexcept {return juce::Rectangle<float>(230,47,26,51).transformedBy(bodyLean(activity,phase).followedBy(juce::AffineTransform::scale(scale).translated(x,y))).expanded(5.f).toNearestInt();}
     void draw(juce::Graphics& g,float x,float y,float scale,float activity,float phase,float vocal=-1.f)const{
         const float react=juce::jlimit(0.f,1.f,activity),voice=juce::jlimit(0.f,1.f,vocal<0.f?react:vocal);juce::Graphics::ScopedSaveState state(g);g.addTransform(juce::AffineTransform::scale(scale).translated(x,y));
         g.setGradientFill(juce::ColourGradient(ink.withAlpha(.85f),151,365,ink.withAlpha(0.f),151,377,false));g.fillEllipse(128,359,146,15);
+        g.setGradientFill(juce::ColourGradient(ink.withAlpha(.70f),246,342,ink.withAlpha(0.f),246,351,false));g.fillEllipse(224,338,46,10);
         const auto& layers=sharedLayers();const auto& body=layers.body;const auto& arm=layers.arm;const auto& head=layers.head;const auto& jaw=layers.jaw;
         g.addTransform(bodyLean(react,phase));cableAndStand(g,react,phase);blit(g,body,112,43);
         {juce::Graphics::ScopedSaveState armPose(g);g.addTransform(juce::AffineTransform::rotation(.06f*react*std::sin(phase*.68f),145,68));blit(g,arm,10,5);}
-        {juce::Graphics::ScopedSaveState skullPose(g);g.addTransform(juce::AffineTransform::rotation(-.02f+.04f*react*std::sin(phase*.73f),193,53));blit(g,head,162,0);g.addTransform(juce::AffineTransform::rotation(.17f+.27f*std::sqrt(voice),193,46));blit(g,jaw,184,40);}
-        microphone(g,react);
+        {juce::Graphics::ScopedSaveState skullPose(g);g.addTransform(juce::AffineTransform::rotation(-.02f+.04f*react*std::sin(phase*.73f),193,53));blit(g,head,162,0);
+            const auto opening=juce::AffineTransform::rotation(.015f+.25f*std::sqrt(voice),193,46);
+            const auto lowerLeft=P{207,59}.transformedBy(opening),lowerRight=P{221,58}.transformedBy(opening);
+            fill(g,poly({{209,54},{229,55},lowerRight,lowerLeft}),ink);
+            g.addTransform(opening);blit(g,jaw,184,40);
+        }
+        blit(g,layers.mic,230,46);
+        g.setColour(Theme::green.withAlpha(.45f+.45f*react));g.fillEllipse(248.f,93.f,1.8f,1.8f);
+        blit(g,layers.grip,223,66); // Finger bones occlude the handle, not vice versa.
     }
 private:
-    struct Layers {juce::Image body,arm,head,jaw;};
+    struct Layers {juce::Image body,arm,head,jaw,mic,grip;};
     static const Layers& sharedLayers(){
         static const Layers layers=[] {
             const Performer artist;Layers a;
@@ -152,6 +179,8 @@ private:
             cache(a.arm,{10,5,147,87},[&](auto& g){artist.armArt(g);});
             cache(a.head,{162,0,78,62},[&](auto& g){artist.skullArt(g);});
             cache(a.jaw,{184,40,48,42},[&](auto& g){artist.jawArt(g);});
+            cache(a.mic,{230,46,26,52},[&](auto& g){artist.microphoneArt(g);});
+            cache(a.grip,{223,66,34,31},[&](auto& g){artist.micGripArt(g);});
             return a;
         }();
         return layers;
