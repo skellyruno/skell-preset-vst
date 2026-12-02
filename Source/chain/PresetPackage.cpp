@@ -1,4 +1,5 @@
 #include "PresetPackage.h"
+#include "NativeMatchedVocalSerialization.h"
 #include "EffectRegistry.h"
 #include "NativeDelaySerialization.h"
 #include "NativeFlSerialization.h"
@@ -70,6 +71,9 @@ juce::Result validate(const Document& d) {
             || slot.type < 0 || slot.type >= skellpreset::registry::count()
             || ! finiteRange(slot.wet, 0, 1))
             return juce::Result::fail("Invalid chain slot");
+        if(slot.type==59){
+            if(!nativeMatch::decode(slot.type,slot.nativeMatchState))return juce::Result::fail("Invalid shared vocal chain state");
+        }else if(slot.nativeMatchState.isNotEmpty())return juce::Result::fail("Shared vocal state on wrong effect");
         if(slot.type==58){
             if(!host::HostedNativeFL::valid({slot.originalFLId,slot.originalFLInstall,slot.originalFLState})||slot.originalFLState.isEmpty())return juce::Result::fail("Invalid original FL identity or state");
         }else if(slot.originalFLId.isNotEmpty()||slot.originalFLInstall.isNotEmpty()||slot.originalFLState.isNotEmpty())return juce::Result::fail("Original FL state on wrong effect");
@@ -161,6 +165,7 @@ juce::var toJson(const Document& d) {
         if(slot.flangusPrecise)item->setProperty("flangusPrecise",true);
         if(slot.type==58){item->setProperty("originalFLId",slot.originalFLId);item->setProperty("originalFLInstall",slot.originalFLInstall);item->setProperty("originalFLState",slot.originalFLState);}
         if(slot.nativeFlState.isNotEmpty())item->setProperty("nativeFlState",slot.nativeFlState);
+        if(slot.nativeMatchState.isNotEmpty())item->setProperty("nativeMatchState",slot.nativeMatchState);
         if(slot.nativeDelayState.isNotEmpty())item->setProperty("nativeDelayState",slot.nativeDelayState);
         juce::Array<juce::var> eqQ;
         for(float value:slot.eqQ)eqQ.add(value);
@@ -342,6 +347,11 @@ juce::Result fromJson(const juce::var& root, Document& out) {
         slot.enabled=(bool)enabled;
         for(const auto* key:{"originalFLId","originalFLInstall","originalFLState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid original FL metadata encoding");
         slot.originalFLId=item.getProperty("originalFLId",{}).toString();slot.originalFLInstall=item.getProperty("originalFLInstall",{}).toString();slot.originalFLState=item.getProperty("originalFLState",{}).toString();
+        if(hasJsonProperty(item,"nativeMatchState")){
+            const auto text=item.getProperty("nativeMatchState",{});
+            if(!text.isString())return juce::Result::fail("Invalid shared vocal chain encoding");
+            slot.nativeMatchState=text.toString();
+        }
         if(hasJsonProperty(item,"nativeFlState")){
             const auto rawState=item.getProperty("nativeFlState",{});
             if(!rawState.isString())return juce::Result::fail("Invalid native FL state encoding");

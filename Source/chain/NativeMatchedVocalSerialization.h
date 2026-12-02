@@ -1,0 +1,43 @@
+#pragma once
+#include <JuceHeader.h>
+#include "NativeMatchedVocalDSP.h"
+#include <optional>
+#include <type_traits>
+namespace skellpreset::nativeMatch {
+namespace jsonDetail {
+inline bool bounded(const juce::String& text){
+    if(text.isEmpty()||text.getNumBytesAsUTF8()>24000)return false;
+    int depth=0;bool quote=false,escape=false;
+    for(auto c:text){if(quote){if(escape)escape=false;else if(c=='\\')escape=true;else if(c=='"')quote=false;}else if(c=='"')quote=true;else if(c=='{'||c=='['){if(++depth>16)return false;}else if(c=='}'||c==']'){if(--depth<0)return false;}}
+    return depth==0&&!quote;
+}
+inline bool number(const juce::var& v,double& out){if(!v.isInt()&&!v.isInt64()&&!v.isDouble())return false;out=double(v);return std::isfinite(out);}
+inline bool field(const juce::var& v,const char* key,double& out){return number(v.getProperty(key,{}),out);}
+inline bool optional(const juce::var& v,const char* key,double& out){return !v.hasProperty(key)||field(v,key,out);}
+template<class T,std::size_t N>bool array(const juce::var& value,std::array<T,N>& out){const auto* a=value.getArray();if(!a||a->size()!=int(N))return false;for(std::size_t k=0;k<N;++k){double x;if(!number(a->getReference(int(k)),x))return false;if constexpr(std::is_integral_v<T>){if(x!=std::floor(x)||x<-100000||x>100000)return false;}out[k]=T(x);}return true;}
+inline bool bells(const juce::var& value,std::array<skellcore::matched::Bell,8>& out,int& count){const auto* a=value.getArray();if(!a||a->size()>8)return false;count=a->size();for(int k=0;k<count;++k){std::array<double,3> row{};if(!array(a->getReference(k),row))return false;out[k]={row[0],row[1],row[2]};}return true;}
+}
+inline std::optional<State> decode(int type,const juce::String& text){
+    using namespace jsonDetail;if(type!=59||!bounded(text))return {};
+    const auto root=juce::JSON::parse(text);if(!root.isObject()||root.getProperty("schema",{}).toString()!="skell.native-vocal-style.v1")return {};
+    const auto r=root.getProperty("recipe",{}),d=r.getProperty("direct",{});if(!r.isObject()||!d.isObject())return {};
+    State state;state.json=text.toStdString();auto& s=state.settings;auto& ds=s.direct;
+    if(!optional(d,"highpass_hz",ds.highpassHz)||!field(d,"input_db",ds.inputDb)||!optional(d,"pre_comp_db",ds.preCompDb)||!field(d,"deess",ds.deess)||!field(d,"drive",ds.drive)||!bells(d.getProperty("bells",{}),ds.bells,ds.bellCount))return {};
+    if(d.hasProperty("post_bells")&&!bells(d.getProperty("post_bells",{}),ds.post,ds.postCount))return {};
+    const auto compValue=d.getProperty("compressor",{});const auto* comp=compValue.getArray();
+    if(!comp||(comp->size()!=4&&comp->size()!=8))return {};
+    std::array<double,8> cv{{2,80,-18,0,6,0,1,1}};for(int k=0;k<comp->size();++k)if(!number(comp->getReference(k),cv[k]))return {};
+    ds.compressor={cv[0],cv[1],cv[2],cv[3],cv[4],cv[5],cv[6],cv[7]};
+    if(!array(r.getProperty("flangus",{}),s.modulation)||!array(r.getProperty("room_controls",{}),s.room))return {};
+    const auto sosValue=r.getProperty("send_sos",{});const auto* sos=sosValue.getArray();if(!sos||sos->size()!=2)return {};for(int k=0;k<2;++k)if(!array(sos->getReference(k),s.sendSos[k]))return {};
+    if(!field(r,"delay_s",s.delaySeconds)||!field(r,"feedback",s.feedback)||!field(r,"offset_ms",s.offsetMs)||!field(r,"delay_mod",s.delayMod)||!field(r,"send_high_hz",s.sendHighHz)||!field(r,"duck_depth",s.duckDepth)||!field(r,"duck_release_ms",s.duckReleaseMs)||!field(r,"motion_mix",s.motionMix)||!field(r,"echo_mix",s.echoMix)||!field(r,"room_mix",s.roomMix)||!optional(r,"wet_width",s.wetWidth)||!field(r,"output_db",s.outputDb))return {};
+    if(r.hasProperty("direct_model")){
+        const auto m=r.getProperty("direct_model",{}),model=m.getProperty("recipe",{});auto& b=ds.band;b.enabled=true;
+        const auto edgesValue=model.getProperty("edges",{});const auto* edges=edgesValue.getArray();if(!edges||edges->size()<1||edges->size()>8)return {};b.edgeCount=edges->size();
+        for(int k=0;k<b.edgeCount;++k){double x;if(!number(edges->getReference(k),x)||x!=std::floor(x)||x<40||x>18000)return {};b.edges[k]=int(x);}
+        if(!field(model,"scale",b.scale)||!field(m,"strength",b.strength))return {};
+        const auto weightsValue=model.getProperty("weights",{});const auto* weights=weightsValue.getArray();if(!weights||weights->size()!=b.edgeCount+1)return {};for(int k=0;k<=b.edgeCount;++k)if(!array(weights->getReference(k),b.weights[k]))return {};
+    }
+    std::string error;if(!validate(state,error))return {};return state;
+}
+}

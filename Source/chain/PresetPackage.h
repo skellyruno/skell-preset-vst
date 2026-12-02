@@ -15,6 +15,7 @@ struct Slot {
     float wet = 1.0f;
     juce::String originalFLId,originalFLInstall,originalFLState;
     juce::String nativeFlState; // original state plus selected Soundgoodizer bank
+    juce::String nativeMatchState; // bounded data-only shared vocal chain recipe
     juce::String nativeDelayState; // bounded opaque native FL delay bytes; model is slot type
     bool flangusPrecise=false; // Optional v2; missing preserves legacy p automation.
     // A blank native package must agree with APVTS' 50% parameter defaults.

@@ -1053,6 +1053,21 @@ int PresetBrowser::visibleFactoryPresetsForTest() const {
     for(const int entry:filtered())if(entry>=0)++count;
     return count;
 }
+bool PresetBrowser::hasManagedAlchemist() const {
+    for(int i=0;i<(int)userPresets.size();++i){
+        const auto found=embeddedArtistMetadata.find(favoriteKey(-i-1));
+        if(found!=embeddedArtistMetadata.end() && (found->second.pair=="alchemist"||found->second.pair=="alchemist_factory") && found->second.type=="main")return true;
+    }
+    return false;
+}
+int PresetBrowser::visibleAlchemistPresetsForTest() const {
+    int count=0;
+    for(int entry:filtered()){
+        if(entry==alchemistIndex)++count;
+        else if(entry<0){const auto found=embeddedArtistMetadata.find(favoriteKey(entry));if(found!=embeddedArtistMetadata.end()&&(found->second.pair=="alchemist"||found->second.pair=="alchemist_factory")&&found->second.type=="main")++count;}
+    }
+    return count;
+}
 juce::File PresetBrowser::favoritesFile() const {
     // Kept outside the user's .skellpreset ZIP and VST3 APVTS; factory and
     // saved-preset identifiers remain intact across sessions and host reloads.
@@ -1841,8 +1856,9 @@ bool PresetBrowser::testMainVocalsPresetFilterForTest() {
 
     bank=0;
     const auto main=filtered();
-    const bool approvedOnly=main.size()>=2 && main[0]==alchemistIndex && main[1]==deuceIndex &&
-        std::all_of(main.begin()+2,main.end(),[this](int e){return e<0 && vocalType(-e-1)=="main";});
+    const bool approvedOnly=std::count(main.begin(),main.end(),deuceIndex)==1 &&
+        std::count(main.begin(),main.end(),alchemistIndex)==(hasManagedAlchemist()?0:1) &&
+        std::all_of(main.begin(),main.end(),[this](int e){return e==alchemistIndex||e==deuceIndex||(e<0&&vocalType(-e-1)=="main");});
     mainAdlibs=true;
     const auto adlibs=filtered();
     const bool factorySubmenu=!adlibs.empty() && visibleBoneAdlib(adlibs[0]) &&
@@ -2043,6 +2059,7 @@ std::vector<int> PresetBrowser::filtered() const {
     if(((bank==0 && !mainAdlibs) || bank==3) && (!genreActive || bank==0)) {
         // Only Alchemist and Deuce appear in the Main lead-vocal list.
         for(const int i:{alchemistIndex,deuceIndex}) {
+            if(i==alchemistIndex && hasManagedAlchemist())continue;
             if(i<0 || i>=(int)skellpreset::factoryPresets.size())continue;
             const auto& item=skellpreset::factoryPresets[(size_t)i];
             const juce::String name(item.name),b(item.bank),desc(item.description);
@@ -2317,9 +2334,10 @@ void PresetBrowser::chooseArtwork() {
         });
 }
 void PresetBrowser::refreshCategoryCounts(){
-    int artists=0,favorites=0,mainCount=2,genres=0;
+    const bool managedAlchemist=hasManagedAlchemist();
+    int artists=0,favorites=0,mainCount=managedAlchemist?1:2,genres=0;
     adlibsCount=0;
-    if(isFavorite(alchemistIndex))++favorites;
+    if(!managedAlchemist && isFavorite(alchemistIndex))++favorites;
     if(isFavorite(deuceIndex))++favorites;
     for(int i=0;i<alchemistIndex;++i){
         if(!visibleBoneAdlib(i))continue;

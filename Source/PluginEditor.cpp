@@ -1110,9 +1110,10 @@ public:
         rackHidden=originalHidden;dockRack(originalDock);resized();
         if(!browser.defaultArtistCascadeForTest())issues.add("Preset browser did not default to Artists Cascade");
         browser.selectMainLibraryForTest();
-        if(browser.visibleFactoryPresetsForTest()!=2 ||
+        if(browser.visibleFactoryPresetsForTest()<1 || browser.visibleFactoryPresetsForTest()>2 ||
+           browser.visibleAlchemistPresetsForTest()!=1 ||
            !browser.canSetCoverForTest())
-            issues.add("Main Vocals must show exactly Alchemist and Deuce");
+            issues.add("Main Vocals must retain Deuce and show one canonical Alchemist");
         if(!browser.testMainVocalsPresetFilterForTest())
             issues.add("Main Vocals, My Presets, Artists, Favorites or manual genre filter regressed");
         if(!browser.testLibrarySnapshotForTest())

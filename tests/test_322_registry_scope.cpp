@@ -18,7 +18,7 @@
 using skellpreset::registry::effects;
 using skellpreset::visual::LiveAudioScope;
 int main(){
-    static_assert(skellpreset::registry::count()==59);
+    static_assert(skellpreset::registry::count()==60);
     SKELL_REQUIRE(std::string_view(skellpreset::registry::at(58).name)=="Original FL Studio Effect");
     SKELL_REQUIRE(std::string_view(skellpreset::registry::at(53).name)=="Native FL Compressor Trial");
     SKELL_REQUIRE(std::string_view(skellpreset::registry::at(54).name)=="Fruity Limiter / Imported");

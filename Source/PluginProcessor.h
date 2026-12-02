@@ -1,4 +1,5 @@
 #pragma once
+#include "chain/NativeMatchedVocalRack.h"
 #include <JuceHeader.h>
 #include <SkellCore/Core.h>
 #if SKELL_IR_REVERB_RESEARCH
@@ -49,7 +50,7 @@
 
 class SkellPresetAudioProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener {
 public:
-    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NativeCompressorFX, NativeLimiterFX, NativeMaximusFX, NativeSoundgoodizerFX, NativeReeverb2FX, OriginalFLFX, NumberOfModules };
+    enum ModuleType { Empty, EQ, Compressor, Limiter, Gate, Saturator, Reverb, Delay, Exciter, AdlibThrow, AdlibDoubler, DeEsser, ExternalVST3, Radio, RetroCrush, Tremolo, StereoWidth, ThreeBandDynamics, VoxRackRoom, VoxRackSmoothComp, VocalChorusFX, VocalFlangerFX, RingModFX, VocalRiderFX, DuckingPingPongFX, VocalVibratoFX, EightBandToneFX, SerialDynamicsFX, DynamicHarshnessFX, AdaptiveNoiseFX, StudioPitchFormantFX, AlchemistMatchFinishFX, MicModelFX, SkelldizerFX, StudioEQFX, StudioLimiterFX, StudioCompressorFX, StudioFastDistFX, StudioDelayFX, AdlibChop, AdlibMotion, AdlibFilter, AdlibSaturate, VocalFeelOptoFX, VocalFeelSuiteFX, PhaseRotationFX, MatchPolishFX, NativeFlangusFX, LevelerFX, NativeChorusFX, NativeDelay2FX, NativeDelay3FX, NativeDelayBankFX, NativeCompressorFX, NativeLimiterFX, NativeMaximusFX, NativeSoundgoodizerFX, NativeReeverb2FX, OriginalFLFX, NativeMatchedVocalFX, NumberOfModules };
     static constexpr int slotCount=16;
     juce::String moduleDisplayName(int type) const;
     static bool supportsWetSidechain(int type) noexcept {
@@ -58,7 +59,7 @@ public:
                type==DuckingPingPongFX || type==AdlibDoubler;
     }
     static bool supportsEffectSidechain(int type) noexcept {
-        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && type!=OriginalFLFX && type!=NativeCompressorFX && !skellpreset::nativeDelay::isType(type) && !skellpreset::nativeFl::isType(type);
+        return type>Empty && type<NumberOfModules && type!=ExternalVST3 && type!=OriginalFLFX && type!=NativeMatchedVocalFX && type!=NativeCompressorFX && !skellpreset::nativeDelay::isType(type) && !skellpreset::nativeFl::isType(type);
     }
     static const char* sidechainEnableSuffix(int type) noexcept {
         return type==AdlibDoubler?"dubDuckOn":supportsWetSidechain(type)?"duckOn":"duckEffect";
@@ -325,6 +326,9 @@ private:
     std::array<EngineSlot,slotCount> engines;
     skellpreset::nativeDelay::Rack nativeDelays;
     skellpreset::nativeFl::Rack nativeFlEffects;
+    skellpreset::nativeMatch::Rack nativeMatchEffects;
+    std::atomic<bool> pendingNativeMatchRestore{false};
+    bool restoreNativeMatch();
     std::atomic<bool> pendingNativeFlRestore{false};
     bool restoreNativeFl();
     std::atomic<bool> pendingNativeDelayRestore{false};
@@ -368,7 +372,7 @@ private:
     std::atomic<int> activeSlots{defaultSlotCount};
     struct RawSlot {
         std::atomic<float>* type=nullptr;std::atomic<float>* extension=nullptr;
-        std::atomic<float>* nativeDelayType=nullptr,*nativeComp=nullptr,*nativeFlEffect=nullptr,*originalFl=nullptr;
+        std::atomic<float>* nativeDelayType=nullptr,*nativeComp=nullptr,*nativeFlEffect=nullptr,*originalFl=nullptr,*matchedVocal=nullptr;
         std::array<std::atomic<float>*,6> nativeCompRaw{};
         std::atomic<float>* extension2=nullptr;
         std::atomic<float>* extension3=nullptr;

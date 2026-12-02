@@ -40,6 +40,7 @@ constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 int main(int argc, char** argv) {
     bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,originalAudit=false,auxRackAudit=false,matchFeedbackAudit=false;
     juce::String argument="ui-screenshots",flFixtures;
+    juce::String matchedPreset;
     for(int i=1;i<argc;++i) {
         if(juce::String(argv[i])=="--output"){
             if(i+1>=argc || juce::String(argv[i+1]).startsWith("--")){
@@ -48,6 +49,9 @@ int main(int argc, char** argv) {
             argument=juce::String::fromUTF8(argv[++i]);continue;
         }
         if(juce::String(argv[i])=="--full")quick4=false;
+        if(juce::String(argv[i])=="--sound-match-preset"){
+            if(i+1>=argc)return 2;matchedPreset=juce::String::fromUTF8(argv[++i]);continue;
+        }
         if(juce::String(argv[i])=="--motion-audit")motionAudit=true;
         if(juce::String(argv[i])=="--match-feedback-audit")matchFeedbackAudit=true;
         if(juce::String(argv[i])=="--release-audit"){releaseAudit=true;quick4=false;}
@@ -358,7 +362,7 @@ int main(int argc, char** argv) {
         options.scenes.push_back({"obsidian-factory-noise-70",818,482,0,1,false});
         // Dedicated verified captures for every native effect visualization.
         // No mock UI: each scene switches the actual rack module/editor.
-        const std::array<std::pair<const char*,int>,48> effectScenes {{
+        const std::array<std::pair<const char*,int>,49> effectScenes {{
             {"empty",SkellPresetAudioProcessor::Empty},
             {"eq",SkellPresetAudioProcessor::EQ},
             {"studio-eq",SkellPresetAudioProcessor::StudioEQFX},
@@ -405,6 +409,7 @@ int main(int argc, char** argv) {
             {"phase-rotation",SkellPresetAudioProcessor::PhaseRotationFX},
             {"match-polish",SkellPresetAudioProcessor::MatchPolishFX},
             {"native-flangus",SkellPresetAudioProcessor::NativeFlangusFX},
+            {"sound-match-vocal",SkellPresetAudioProcessor::NativeMatchedVocalFX},
             {"recording-leveler",SkellPresetAudioProcessor::LevelerFX},
             {"native-chorus",SkellPresetAudioProcessor::NativeChorusFX}
         }};
@@ -1273,6 +1278,14 @@ int main(int argc, char** argv) {
             }else ++failures;
             processor.clearRackToEmpty();processor.applyMatchPolish(settings);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
             if(!shot("polish-effect-100.png",1168,688)||!shot("polish-effect-70.png",818,482))++failures;
+        }
+        if(quick4 && matchedPreset.isNotEmpty()) {
+            if(processor.importPreset(juce::File(matchedPreset)).failed()||processor.slotType(0)!=SkellPresetAudioProcessor::NativeMatchedVocalFX)++failures;
+            else {
+                editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
+                const auto frame=skellcore::ui::headless::capture(editor,1168,688);
+                if(!frame.image.isValid()||!skellcore::ui::headless::writePng(frame.image,folder.getChildFile("sound-match-vocal-100.png")))++failures;
+            }
         }
         if(quick4 && extras) {
             // Actual browser layouts from the production component, not a mockup.

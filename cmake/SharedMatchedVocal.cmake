@@ -1,0 +1,40 @@
+# Frozen shared Sound Match stages, without configuring another plugin or UI.
+include(FetchContent)
+set(SKELL_MATCH_CORE_SOURCE_DIR "" CACHE PATH "Local SkellCore matched vocal source checkout")
+if(NOT SKELL_MATCH_CORE_SOURCE_DIR)
+    FetchContent_Declare(SkellMatchedVocalCore
+        GIT_REPOSITORY https://github.com/skellyruno/skellcore-vst-template.git
+        GIT_TAG ea87e7896b7189289bd363798310f3364f48ff3f
+        SOURCE_SUBDIR _matched_vocal_headers_only)
+    FetchContent_MakeAvailable(SkellMatchedVocalCore)
+    set(SKELL_MATCH_CORE_SOURCE_DIR "${skellmatchedvocalcore_SOURCE_DIR}")
+endif()
+set(SKELL_MATCH_GRIDLINE_SOURCE_DIR "" CACHE PATH "Local pinned Gridline native room research source")
+if(NOT SKELL_MATCH_GRIDLINE_SOURCE_DIR)
+    FetchContent_Declare(SkellMatchedRoom
+        GIT_REPOSITORY https://github.com/skellyruno/skell-studio.git
+        GIT_TAG bc857c1808378410420cdd40d8585b0be6fbfbb4
+        SOURCE_SUBDIR _matched_room_source_only)
+    FetchContent_MakeAvailable(SkellMatchedRoom)
+    set(SKELL_MATCH_GRIDLINE_SOURCE_DIR "${skellmatchedroom_SOURCE_DIR}/plugins/ml-plasma/vendor/gridline")
+endif()
+file(READ "${SKELL_MATCH_GRIDLINE_SOURCE_DIR}/src/engine/FullReverbRef.h" _matched_room_text)
+string(REPLACE "\r\n" "\n" _matched_room_text "${_matched_room_text}")
+string(SHA256 _matched_room_sha "${_matched_room_text}")
+if(NOT _matched_room_sha STREQUAL "31445add1155aac3f2ffb88486873ac8a12c5dc084e7ae203aabd592dade8e1b")
+    message(FATAL_ERROR "Matched native room source identity differs")
+endif()
+if(NOT EXISTS "${SKELL_MATCH_CORE_SOURCE_DIR}/SkellCore/include/SkellCore/backends/vocal/NativeVocalStyleChain.h")
+    message(FATAL_ERROR "Shared matched vocal headers are missing")
+endif()
+add_library(SkellMatchedVocalNative STATIC "${CMAKE_CURRENT_LIST_DIR}/../Source/chain/NativeMatchedVocalDSP.cpp")
+target_include_directories(SkellMatchedVocalNative PUBLIC "${SKELL_MATCH_CORE_SOURCE_DIR}/SkellCore/include")
+target_include_directories(SkellMatchedVocalNative PRIVATE "${SKELL_MATCH_GRIDLINE_SOURCE_DIR}/src/engine")
+target_link_libraries(SkellMatchedVocalNative PUBLIC SkellNativeFlangus)
+target_compile_features(SkellMatchedVocalNative PUBLIC cxx_std_17)
+set_target_properties(SkellMatchedVocalNative PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(SkellMatchedVocalNative PRIVATE /W4 /WX /fp:strict /utf-8)
+else()
+    target_compile_options(SkellMatchedVocalNative PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
+endif()

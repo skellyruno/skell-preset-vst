@@ -123,6 +123,7 @@ std::array<juce::String,4> titles(int type) {
         case 48:return {"Drive","Ceiling","Release",""};
         case 49:return {"Delay","Depth","Stereo","LFO 1 Freq"};
         case 47:return {"Order","Depth","Speed","Delay"};
+        case 59:return {"Input","Motion","Delay","Room"};
         default:return {"Level","Tone","Time","Blend"};
     }
 }
@@ -591,6 +592,7 @@ void SlotEditor::applyKnobReadouts() {
                 return juce::String(juce::roundToInt(20.+250.*v))+"Hz";
             }
             const int module=selectedType;
+            if(module==SkellPresetAudioProcessor::NativeMatchedVocalFX)return i==0?juce::String(36*v-18,1)+" dB":juce::String(200*v,0)+"%";
             if(module==SkellPresetAudioProcessor::LevelerFX){using F=skellpreset::dsp::RecordingLeveler;return i==0?juce::String(F::driveDb(float(v)),1)+" dB":i==1?juce::String(F::ceilingDb(float(v)),1)+" dBFS":juce::String(F::releaseMs(float(v)),0)+" ms";}
             if(module==SkellPresetAudioProcessor::NativeChorusFX){const auto k=static_cast<std::size_t>(juce::jlimit(0,2,suitePage)*4+i);return juce::String(juce::roundToInt(v*skellpreset::studio::Chorus::maxima[k]));}
             if(module==SkellPresetAudioProcessor::NativeFlangusFX)return juce::String(skellpreset::dsp::NativeFlangus::raw(juce::jlimit(0,1,suitePage)*4+i,float(v)));
@@ -814,6 +816,7 @@ void SlotEditor::applyKnobReadouts() {
                 return juce::jlimit(0.,1.,(value-20.)/250.);
             }
             const int module=selectedType;
+            if(module==SkellPresetAudioProcessor::NativeMatchedVocalFX)return juce::jlimit(0.,1.,i==0?(value+18.)/36.:value/200.);
             if(module==SkellPresetAudioProcessor::LevelerFX)return juce::jlimit(0.,1.,i==0?(value+12.)/36.:i==1?(value+12.)/12.:(value-20.)/230.);
             if(module==SkellPresetAudioProcessor::NativeChorusFX){const auto k=static_cast<std::size_t>(juce::jlimit(0,2,suitePage)*4+i);return juce::jlimit(0.,1.,double(juce::roundToInt(juce::jlimit(0.,double(skellpreset::studio::Chorus::maxima[k]),value)))/skellpreset::studio::Chorus::maxima[k]);}
             if(module==SkellPresetAudioProcessor::NativeFlangusFX){using F=skellpreset::dsp::NativeFlangus;const int k=juce::jlimit(0,1,suitePage)*4+i;return F::normalized(k,juce::roundToInt(juce::jlimit(double(F::minimum[k]),double(F::maximum[k]),value)));}

@@ -10,6 +10,7 @@
 *.tlog
 *.lastbuildstate
 /dependencies/
+__pycache__/
 /evidence/
 /*.log
 

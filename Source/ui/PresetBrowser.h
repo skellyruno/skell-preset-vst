@@ -33,6 +33,7 @@ public:
     bool defaultArtistCascadeForTest() const noexcept {return showcaseMode&&bank==2;}
     void selectMainLibraryForTest() {setListView(true,false);chooseBank(0);}
     int visibleFactoryPresetsForTest() const;
+    int visibleAlchemistPresetsForTest() const;
     bool canSetCoverForTest() const {return canEditCover();}
     bool testMainVocalsPresetFilterForTest(); // primary whitelist and independent artists/favorites
     bool testLibrarySnapshotForTest(); // isolated temporary library, no user data
@@ -307,6 +308,7 @@ private:
                              LibrarySnapshot snapshot,BackdropSnapshot backdrop);
     CoverCache coverCache;
     skellpreset::artistbank::MetadataMap embeddedArtistMetadata;
+    bool hasManagedAlchemist() const;
     juce::File backdropSource;
     juce::int64 backdropModified=-1;
     bool backdropLoaded=false;
