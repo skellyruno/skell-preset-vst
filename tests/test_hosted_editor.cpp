@@ -21,7 +21,15 @@ int main(int argc,char** argv){
         editor->addToDesktop(juce::ComponentPeer::windowIsTemporary);editor->setAlwaysOnTop(true);editor->setVisible(true);
         for(int width:{818,1168,1460}){
             editor->setSize(width,width==818?482:width==1168?688:860);
-            const bool automatic=pumpNativeAuditUntil([&]{auto* view=plugin->getActiveEditor();return view&&view->isShowing()&&editor->isParentOf(view);});
+            const bool automatic=pumpNativeAuditUntil([&]{auto* view=plugin->getActiveEditor();if(!view||!view->isShowing())return false;
+               #if JUCE_WINDOWS
+                if(!view->getPeer()||!editor->getPeer())return false;
+                const auto root=static_cast<HWND>(editor->getPeer()->getNativeHandle()),child=static_cast<HWND>(view->getPeer()->getNativeHandle());
+                return IsChild(root,child)&&IsWindowVisible(child);
+               #else
+                return editor->isParentOf(view);
+               #endif
+            });
             if(!automatic){auto* view=plugin->getActiveEditor();std::fprintf(stderr,"INLINE FAILED cycle=%d width=%d editor=%p size=%dx%d visible=%d\n",cycle,width,static_cast<void*>(view),view?view->getWidth():0,view?view->getHeight():0,view?view->isShowing():0);return 6;}
            #if JUCE_WINDOWS
             const auto window=static_cast<HWND>(editor->getPeer()->getNativeHandle());

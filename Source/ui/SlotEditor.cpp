@@ -1,4 +1,5 @@
 #include "SlotEditor.h"
+#include "../host/NativeHostedEditorView.h"
 #include "Theme.h"
 #include "HardwareLayout.h"
 #include "PhysicalReadouts.h"
@@ -1010,6 +1011,7 @@ void SlotEditor::applyKnobReadouts() {
 }
 void SlotEditor::releaseEmbeddedEditor(){
     originalEditor.reset();
+    hostedViewport.reset(); // Detach the child peer before destroying its editor.
     if(!embeddedEditor)return;
     removeChildComponent(embeddedEditor.get());
     // Destroy before the hosted processor, on the JUCE GUI/message thread.
@@ -1030,6 +1032,7 @@ void SlotEditor::layoutEmbeddedEditor(){
     auto& view=*embeddedEditor;
     const auto area=getLocalBounds().withTrimmedTop(85).reduced(18,6);
     if(area.isEmpty())return;
+    if(hostedViewport){hostedViewport->setBounds(area);hostedViewport->setVisible(true);embeddedFitRejected=false;return;}
     // Native HWND editors do not reliably follow a JUCE affine transform.
     // Negotiate size with their wrapper instead of scaling the child window.
     if(!embeddedFitRequested && (view.getWidth()>area.getWidth() ||
@@ -1081,7 +1084,8 @@ void SlotEditor::syncEmbeddedEditor(){
     embeddedHost=instance;
     embeddedEditor.reset(view);
     view->setVisible(false);
-    addChildComponent(*view);
+    hostedViewport=skellpreset::host::createNativeHostedEditorView(*view);
+    if(hostedViewport)addChildComponent(*hostedViewport);else addChildComponent(*view);
     layoutEmbeddedEditor();
 }
 void SlotEditor::loadVST3FromFile(const juce::File& path) {

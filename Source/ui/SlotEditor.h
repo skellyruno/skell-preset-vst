@@ -296,11 +296,12 @@ private:
     // plugin may expose a JUCE wrapper editor; unsupported editors use
     // the original separate-window path without affecting DSP processing.
     std::unique_ptr<juce::AudioProcessorEditor> embeddedEditor;
+    std::unique_ptr<juce::Component> hostedViewport;
     std::unique_ptr<juce::Component> originalEditor;
     bool originalEditorDetached=false;
     juce::AudioPluginInstance* embeddedHost=nullptr;
     bool hostedPresentation=false,hostedClassMenuOpen=false;
-    void hideEmbeddedEditor(){if(embeddedEditor)embeddedEditor->setVisible(false);if(originalEditor)originalEditor->setVisible(false);}
+    void hideEmbeddedEditor(){if(embeddedEditor)embeddedEditor->setVisible(false);if(hostedViewport)hostedViewport->setVisible(false);if(originalEditor)originalEditor->setVisible(false);}
     bool embeddedFitRequested=false;
     bool embeddedFitRejected=false;
     void releaseEmbeddedEditor();
