@@ -200,7 +200,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     artworkButton.onClick=[this] {chooseArtwork();};
     setWantsKeyboardFocus(true);
 }
-PresetBrowser::~PresetBrowser(){voiceCapture.cancel();processor.stopVoiceAnalysis();}
+PresetBrowser::~PresetBrowser(){stopTimer();voiceCapture.cancel();processor.stopVoiceAnalysis();}
 void PresetBrowser::applyTheme() {
     Theme::selectFor(processor.state);
     search.setColour(juce::TextEditor::backgroundColourId,Theme::plot);
@@ -308,6 +308,8 @@ void PresetBrowser::toggleVoiceMode(){
     voiceMode=true;
     voiceScopeStart=processor.liveScopeSampleCount();
     processor.requestVoiceAnalysis();
+    observedTailSequence=0;tailObservedAt=0.0;
+    startTimer(100);
     voiceButton.setButtonText("EXIT VOICE");
     search.setText({},juce::dontSendNotification);
     search.grabKeyboardFocus();
@@ -331,6 +333,7 @@ void PresetBrowser::toggleVoiceMode(){
     repaint();
 }
 void PresetBrowser::stopVoiceMode(){
+    stopTimer();observedTailSequence=0;tailObservedAt=0.0;
     processor.stopVoiceAnalysis();
     ++voiceGeneration;
     voiceCapture.cancel();
@@ -428,10 +431,24 @@ void PresetBrowser::executeVoiceCommand(){
     juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,
         "Voice command",message);
 }
+void PresetBrowser::timerCallback(){
+    if(!voiceMode||!isShowing()){stopVoiceMode();return;}
+    const auto m=processor.voiceTailMetrics();
+    if(!m.valid){observedTailSequence=0;tailObservedAt=0.0;return;}
+    if(m.sequence!=observedTailSequence){
+        observedTailSequence=m.sequence;
+        tailObservedAt=juce::Time::getMillisecondCounterHiRes();
+    }
+}
+bool PresetBrowser::freshVoiceTail(const skellcore::intelligence::VocalMetrics& m) const noexcept {
+    const double elapsed=juce::Time::getMillisecondCounterHiRes()-tailObservedAt;
+    return m.valid&&tailObservedAt>0.0&&elapsed>=0.0&&elapsed<=1000.0
+        &&(m.sequence==observedTailSequence||m.sequence==observedTailSequence+2u);
+}
 void PresetBrowser::showVoiceAnalysis(){
     const auto input=processor.voiceInputMetrics();
     const auto tail=processor.voiceTailMetrics();
-    if(!input.valid||!tail.valid||processor.liveScopeSampleCount()<=voiceScopeStart){
+    if(!input.valid||!freshVoiceTail(tail)||input.endFrame!=tail.endFrame||processor.liveScopeSampleCount()<=voiceScopeStart){
         juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Vocal analysis",
             "Play or record a vocal for at least half a second while voice mode is active, then repeat the command.");
         return;
@@ -440,7 +457,7 @@ void PresetBrowser::showVoiceAnalysis(){
         +"Input sample peak: "+juce::String(input.peakDb,1)+" dBFS\n"
         +"Rack tail active RMS: "+juce::String(tail.rmsDb,1)+" dBFS\n"
         +"Rack tail sample peak: "+juce::String(tail.peakDb,1)+" dBFS\n"
-        +"Active frame range: "+juce::String(tail.dynamicDb,1)+" dB\n"
+        +"Active 10th–95th percentile range: "+juce::String(tail.dynamicDb,1)+" dB\n"
         +"Stereo correlation: "+juce::String(tail.correlation,2)+"\n"
         +"High-band energy proxy: "+juce::String(tail.sibilanceDb,1)+" dB\n";
     if(input.peakDb>=-1.f)message+="\nCheck input headroom.";
@@ -472,8 +489,9 @@ void PresetBrowser::previewVoiceMix(const std::vector<skellpreset::voice::BatchI
     // A new trailing effect receives the rack tail, not the original mic level.
     // Only one insertion per measured plan, so prior edits cannot invalidate its input.
     const auto tail=processor.voiceTailMetrics();
-    const bool eligible=measured&&tail.valid&&actions.size()==1&&batch.changes.size()==1
-        &&batch.changes.front().before.type==0;
+    const bool eligible=measured&&freshVoiceTail(tail)&&actions.size()==1&&batch.changes.size()==1
+        &&batch.changes.front().before.type==0
+        &&(batch.changes.front().after.type==2||batch.changes.front().after.type==5);
     auto calibrate=[eligible,tail](MixBatch candidate){
         if(!eligible||candidate.changes.empty())return candidate;
         auto& slot=candidate.changes.front().after;
@@ -505,7 +523,7 @@ void PresetBrowser::previewVoiceMix(const std::vector<skellpreset::voice::BatchI
     message+="\nApply all proposed controls? No automatic gain matching.";
     juce::Component::SafePointer<PresetBrowser> safe(this);
     juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"Preview mix adjustments",message,
-        "APPLY","CANCEL",this,juce::ModalCallbackFunction::create([safe,original,batch,actions,token,phrase,scopeAtPreview,calibrate](int answer){
+        "APPLY","CANCEL",this,juce::ModalCallbackFunction::create([safe,original,batch,actions,token,phrase,scopeAtPreview,calibrate,eligible,tail](int answer){
             if(answer!=1||!safe||!safe->isShowing()||!safe->voiceMode||safe->chooserActive
                 ||safe->voiceGeneration!=token||safe->search.getText()!=phrase)return;
             ++safe->voiceGeneration;
@@ -513,11 +531,15 @@ void PresetBrowser::previewVoiceMix(const std::vector<skellpreset::voice::BatchI
             const auto fresh=calibrate(planBatch(actions,current.slots));
             const float peakNow=safe->processor.getOutputPeak();
             const bool newPeak=safe->processor.liveScopeSampleCount()>scopeAtPreview;
-            if(!sameVoiceRack(original,current)||!sameBatch(batch,fresh)
+            const auto currentTail=safe->processor.voiceTailMetrics();
+            const bool staleCalibration=eligible&&(!safe->freshVoiceTail(currentTail)
+                ||currentTail.request!=tail.request||std::abs(currentTail.rmsDb-tail.rmsDb)>3.f
+                ||std::abs(currentTail.peakDb-tail.peakDb)>3.f);
+            if(staleCalibration||!sameVoiceRack(original,current)||!sameBatch(batch,fresh)
                ||(newPeak&&(!std::isfinite(peakNow)||peakNow>=.89f))
                ||!applyVoiceChanges(safe->processor,batch,false)){
                 juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Mix adjustment cancelled",
-                    "Rack or output level changed during preview. Repeat the command.");
+                    "Rack, measurement freshness or level changed during preview. Repeat the command.");
                 return;
             }
             safe->conversation.record(batch,actions);

@@ -8,7 +8,7 @@
 #include <functional>
 #include <memory>
 #include <vector>
-class PresetBrowser final:public juce::Component {
+class PresetBrowser final:public juce::Component, private juce::Timer {
 public:
     explicit PresetBrowser(SkellPresetAudioProcessor&);
     ~PresetBrowser() override;
@@ -46,6 +46,10 @@ private:
     void updateVoiceHistoryGuard();
     void navigateVoiceHistory(bool redo);
     unsigned voiceScopeStart=0;
+    std::uint32_t observedTailSequence=0;
+    double tailObservedAt=0.0;
+    void timerCallback() override;
+    bool freshVoiceTail(const skellcore::intelligence::VocalMetrics&) const noexcept;
     void showVoiceAnalysis();
     void toggleVoiceMode();
     void stopVoiceMode();
