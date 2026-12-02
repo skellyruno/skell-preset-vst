@@ -36,7 +36,9 @@ inline bool pumpNativeAuditUntil(const std::function<bool()>& ready,int timeoutM
 inline juce::Image captureVisibleNativeClient(juce::Component& component){
    #if JUCE_WINDOWS
     const auto* peer=component.getPeer();if(!peer)return {};
-    const auto window=static_cast<HWND>(peer->getNativeHandle());skellpreset::host::WindowDpiScope dpi(window);RECT rect{};
+    const auto window=static_cast<HWND>(peer->getNativeHandle());skellpreset::host::WindowDpiScope dpi(nullptr);RECT rect{};
+    RECT rootRect{};GetWindowRect(window,&rootRect);std::fprintf(stderr,"NATIVE root dpi=%u rect=%ld,%ld,%ld,%ld\n",GetDpiForWindow(window),rootRect.left,rootRect.top,rootRect.right,rootRect.bottom);
+    EnumChildWindows(window,[](HWND child,LPARAM)->BOOL{RECT r{};GetWindowRect(child,&r);wchar_t name[96]{};GetClassNameW(child,name,96);std::fprintf(stderr,"NATIVE child class=%ls visible=%d dpi=%u rect=%ld,%ld,%ld,%ld\n",name,IsWindowVisible(child),GetDpiForWindow(child),r.left,r.top,r.right,r.bottom);return TRUE;},0);
     if(!GetClientRect(window,&rect)||rect.right<=0||rect.bottom<=0)return {};
     POINT origin{};ClientToScreen(window,&origin);
     BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=rect.right;

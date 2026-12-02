@@ -26,7 +26,7 @@ public:
         const auto user=GetModuleHandleW(L"user32.dll");
         setter=reinterpret_cast<Setter>(GetProcAddress(user,"SetThreadDpiAwarenessContext"));
         const auto getter=reinterpret_cast<Getter>(GetProcAddress(user,"GetWindowDpiAwarenessContext"));
-        if(setter&&getter&&reference)previous=setter(getter(reference));
+        if(setter){const auto context=reference&&getter?getter(reference):reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(-4));previous=setter(context);}
     }
     ~WindowDpiScope(){if(setter&&previous)setter(previous);}
     WindowDpiScope(const WindowDpiScope&)=delete;
