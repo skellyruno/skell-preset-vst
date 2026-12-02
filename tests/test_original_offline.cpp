@@ -26,7 +26,10 @@ static Render render(host::HostedNativeFL& rack,bool offline){
         {host::HostedNativeFL::ReadScope audio(rack);if(!audio.process(0,l.data(),r.data(),static_cast<int>(count),120.,true,offline))return {};}
         for(unsigned i=0;i<count;++i){if(!std::isfinite(l[i])||!std::isfinite(r[i]))return {};result.samples[(at+i)*2]=l[i];result.samples[(at+i)*2+1]=r[i];result.energy+=l[i]*l[i]+r[i]*r[i];}
         at+=count;
-        if(!offline){rack.poll();std::this_thread::sleep_until(start+std::chrono::nanoseconds(std::int64_t(at)*1000000000/48000));}
+        // This is an audio-parity reference, not an OS scheduling benchmark.
+        // Never burst catch-up callbacks after a normal-priority test thread
+        // is descheduled: give each live packet its actual worker turnaround.
+        if(!offline){rack.poll();std::this_thread::sleep_for(std::chrono::milliseconds(6));}
     }
     result.seconds=std::chrono::duration<double>(Clock::now()-start).count();return result;
 }
@@ -82,6 +85,7 @@ int main(int argc,char** argv){
     if(!effect)return 2;
     host::OriginalFLState saved;Render live,offline;int latency=0;
     {host::HostedNativeFL rack;if(rack.load(0,*effect,48000.).failed()||!waitOnline(rack))return 3;saved=rack.saved(0);latency=rack.latency(0);live=render(rack,false);
+        std::printf("LIVE parity reference energy=%.9g wet=%u missed=%u\n",live.energy,rack.receivedForTest(0),rack.missedForTest(0));
         if(live.energy<=0||rack.missedForTest(0)!=0)return 4;}
     {host::HostedNativeFL rack;if(rack.restore(0,saved,48000.).failed()||!waitOnline(rack))return 5;offline=render(rack,true);rack.poll();
         if(offline.energy<=0||rack.missedForTest(0)!=0||rack.latency(0)!=latency||rack.status(0).containsIgnoreCase("failed"))return 6;
