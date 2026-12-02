@@ -54,5 +54,10 @@ static void largeStateCases(const juce::File& dir){
     juce::MemoryBlock after;path.loadFileAsData(after);check(before==after,"Failed overwrite preserves existing archive byte-for-byte");
     source.stereoSeparation=0;juce::MemoryBlock tooBig(1024*1024+1,true);source.slots[0].originalFLState=tooBig.toBase64Encoding();
     check(P::write(path,source).failed(),"Reject native state beyond 1 MiB without truncation");
-    path.loadFileAsData(after);check(before==after,"Oversized-state failure preserves the working preset");
+    after.reset();path.loadFileAsData(after);check(before==after,"Oversized-state failure preserves the working preset");
+    P::Document match;match.activeSlotCount=16;
+    const auto recipe=nativeMatchedVocalFixture()+juce::String::repeatedString(" ",20000);
+    for(auto& slot:match.slots){slot.type=59;slot.enabled=true;slot.nativeMatchState=recipe;}
+    const auto matchFile=testFile(dir,"large-native-sound-match");P::Document recalled;
+    check(P::write(matchFile,match).wasOk()&&P::read(matchFile,recalled).wasOk()&&recalled.slots[15].nativeMatchState==recipe,"Large Native Sound Match states use lossless resource storage");
 }

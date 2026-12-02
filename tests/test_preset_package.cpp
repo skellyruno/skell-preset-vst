@@ -3,6 +3,7 @@
 #include "../Source/chain/NativeDelaySerialization.h"
 #include "../Source/chain/NativeFlSerialization.h"
 #include "fixtures/NativeFlStates.h"
+#include "fixtures/NativeMatchedVocalState.h"
 #include "../Source/chain/FlMixerArchive.h"
 #include <iostream>
 #include <string>
@@ -308,6 +309,8 @@ int main(){
             namespace D=skellpreset::nativeDelay;
             newest.slots[0].nativeDelayState={};
             newest.slots[0].nativeFlState={};
+            newest.slots[0].nativeMatchState={};
+            if(studio==59)newest.slots[0].nativeMatchState=nativeMatchedVocalFixture();
             newest.slots[0].originalFLId={};newest.slots[0].originalFLInstall={};newest.slots[0].originalFLState={};
             if(studio==58){
                 newest.slots[0].originalFLId="Fruity Limiter";newest.slots[0].originalFLInstall="FL Studio 2025";
