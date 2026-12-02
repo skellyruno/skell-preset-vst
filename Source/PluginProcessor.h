@@ -131,6 +131,9 @@ public:
     // writer can compress the result later on a background thread without
     // ever touching APVTS or host parameter state off the message thread.
     juce::Result makePresetDocument(skellpreset::package::Document&) const;
+    using PresetCaptureTicket=skellpreset::host::HostedNativeFL::CaptureTicket;
+    juce::Result beginPresetStateCapture(const skellpreset::package::Document&,PresetCaptureTicket&);
+    juce::Result pollPresetStateCapture(const PresetCaptureTicket&,skellpreset::package::Document&,bool& ready);
     juce::Result importPreset(const juce::File& file);
     // Message-thread only: replace one effect or create a new standalone rack.
     juce::Result importFlEffect(int physicalSlot,const skellpreset::flimport::Settings&);

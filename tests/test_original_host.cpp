@@ -51,6 +51,14 @@ int main(int argc,char** argv){
     const auto saved=rack.saved(0);
     std::printf("ORIGINAL name=%s frames=%d energy=%.9g latency=%d state_chars=%d wet_packets=%u missed=%u status=%s\n",wanted.toRawUTF8(),finite,energy,rack.latency(0),saved.payload.length(),rack.receivedForTest(0),rack.missedForTest(0),rack.status(0).toRawUTF8());
     if(energy<=0.||saved.payload.isEmpty()||rack.receivedForTest(0)<10)return 6;
+    std::array<host::OriginalFLState,16> wantedState{},fresh{};wantedState[0]=saved;
+    host::HostedNativeFL::CaptureTicket ticket;
+    if(rack.beginStateCapture(wantedState,ticket).failed()||!ticket.generation[0]||!ticket.revision[0])return 19;
+    bool ready=true;
+    if(rack.pollStateCapture(ticket,fresh,ready).failed()||ready)return 20; // cached response is never fresh
+    for(int i=0;i<500&&!ready;++i){rack.poll();if(rack.pollStateCapture(ticket,fresh,ready).failed())return 21;juce::Thread::sleep(10);}
+    if(!ready||!host::HostedNativeFL::valid(fresh[0])||fresh[0].payload.isEmpty()||fresh[0].identity!=saved.identity)return 22;
+    std::puts("FRESH_STATE post_request_capture=PASS cached_response_rejected=PASS");
     if(argc>2&&(juce::String(argv[2])=="--editor"||juce::String(argv[2])=="--embed")){
        #if JUCE_WINDOWS
         EditorSearch search{ownedWorkerPid(),nullptr};if(search.pid==0)return 8;
@@ -84,11 +92,17 @@ int main(int argc,char** argv){
     // Transactional state replacement; a held lease remains valid while the
     // replacement starts and the original saved blob is restored unpublished.
     {
+        if(rack.beginStateCapture(wantedState,ticket).failed())return 23;
         host::HostedNativeFL::ReadScope held(rack);
         if(rack.load(0,*selected,48000.,saved.payload).failed()||!waitOnline(rack))return 7;
+        if(rack.pollStateCapture(ticket,fresh,ready).wasOk())return 24;
         std::array<float,32> l{},r{};held.process(0,l.data(),r.data(),32,120.,false,false);
     }
     rack.poll();
+    if(rack.beginStateCapture(wantedState,ticket).failed())return 25;
+    rack.detach(0);
+    if(rack.pollStateCapture(ticket,fresh,ready).wasOk())return 26;
+    std::puts("FRESH_STATE replaced_or_removed_worker_rejected=PASS");
     std::puts("PASS original installed DSP render, bounded state capture/restore and deferred replacement");
     return 0;
 }

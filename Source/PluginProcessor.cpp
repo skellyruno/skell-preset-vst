@@ -2872,6 +2872,17 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
     }
     return juce::Result::ok();
 }
+juce::Result SkellPresetAudioProcessor::beginPresetStateCapture(const skellpreset::package::Document& doc,PresetCaptureTicket& ticket){
+    std::array<skellpreset::host::OriginalFLState,slotCount> wanted{};
+    for(const auto& s:doc.slots)if(s.type==OriginalFLFX){if(s.slotId<0||s.slotId>=slotCount)return juce::Result::fail("Invalid original FL slot.");wanted[(size_t)s.slotId]={s.originalFLId,s.originalFLInstall,s.originalFLState};}
+    return originalFL.beginStateCapture(wanted,ticket);
+}
+juce::Result SkellPresetAudioProcessor::pollPresetStateCapture(const PresetCaptureTicket& ticket,skellpreset::package::Document& doc,bool& ready){
+    std::array<skellpreset::host::OriginalFLState,slotCount> captured{};
+    const auto result=originalFL.pollStateCapture(ticket,captured,ready);
+    if(result.wasOk()&&ready)for(auto& s:doc.slots)if(s.type==OriginalFLFX){if(s.slotId<0||s.slotId>=slotCount)return juce::Result::fail("Invalid original FL slot.");if(ticket.generation[(size_t)s.slotId])s.originalFLState=captured[(size_t)s.slotId].payload;}
+    return result;
+}
 juce::Result SkellPresetAudioProcessor::exportPreset(const juce::File& file) const {
     skellpreset::package::Document doc;
     if(const auto status=makePresetDocument(doc);status.failed())return status;

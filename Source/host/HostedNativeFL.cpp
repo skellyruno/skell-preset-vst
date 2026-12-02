@@ -10,6 +10,8 @@ struct HostedNativeFL::Impl {
     static constexpr const char* offlineError="Offline export failed: original worker stopped, stalled, or returned invalid audio. Output silenced; reload the effect.";
     struct Entry {
         OriginalFLState saved;
+        std::uint64_t generation=0,saveRevision=0,captureTarget=0;
+        bool captureFailed=false;
         std::atomic<int> latency{static_cast<int>(isolated::delayFrames)};
         std::atomic<bool> offline{false};
         std::atomic<bool> offlineFailed{false};
@@ -34,6 +36,7 @@ struct HostedNativeFL::Impl {
     std::array<juce::String,16> loadErrors{};
     std::atomic<unsigned> readers{0};
     std::mutex lifecycle;
+    std::uint64_t nextGeneration=0;
     static juce::String workerError(const isolated::Shared& s,const char* fallback){
         if(s.stateCommand.load(std::memory_order_acquire)==isolated::stateError&&s.stateSize>=4&&s.stateSize<=512&&std::memcmp(s.stateData.data(),"ERR!",4)==0)
             return "Original FL worker: "+juce::String::fromUTF8(reinterpret_cast<const char*>(s.stateData.data()+4),static_cast<int>(s.stateSize-4));
@@ -76,6 +79,7 @@ public:
         if(!next->process.start(exe,key,juce::File(nativecatalog::displayPath(effect.dll))))return juce::Result::fail("Could not launch isolated original FL worker.");
         next->launched=juce::Time::getMillisecondCounter();
         std::lock_guard<std::mutex> lock(lifecycle);reclaimLocked();
+        next->generation=++nextGeneration;
         const auto k=static_cast<std::size_t>(slot);pending[k]=std::move(next);loadEvents[k]=0;loadErrors[k].clear();
         return juce::Result::ok();
        #else
@@ -153,6 +157,46 @@ public:
        #endif
     }
     int consumeLoadEvent(int slot){std::lock_guard<std::mutex> lock(lifecycle);auto& event=loadEvents[static_cast<std::size_t>(slot)];const int result=event;event=0;return result;}
+    juce::Result beginStateCapture(const std::array<OriginalFLState,16>& wanted,CaptureTicket& ticket){
+        std::lock_guard<std::mutex> lock(lifecycle);ticket={};
+       #if JUCE_WINDOWS
+        for(std::size_t i=0;i<wanted.size();++i){
+            if(wanted[i].identity.isEmpty())continue;
+            if(pending[i])return juce::Result::fail("An original FL effect is still loading. Save again when it is ready.");
+            auto* e=active[i].load(std::memory_order_seq_cst);
+            // A missing installation remains an inert, lossless placeholder.
+            if(!e)continue;
+            if(e->saved.identity!=wanted[i].identity||e->saved.installation!=wanted[i].installation)
+                return juce::Result::fail("The original FL selection changed. Save again.");
+            auto& shared=*e->mapping.shared;
+            const auto command=shared.stateCommand.load(std::memory_order_acquire);
+            if(!e->process.isRunning()||shared.status.load(std::memory_order_acquire)!=isolated::online||command==isolated::stateError)
+                return juce::Result::fail("Original FL settings could not be captured. Existing preset was preserved.");
+            ticket.generation[i]=e->generation;
+            ticket.revision[i]=e->saveRevision+((command==isolated::stateSave||command==isolated::stateSaved)?2u:1u);
+            e->captureTarget=std::max(e->captureTarget,ticket.revision[i]);e->captureFailed=false;
+        }
+       #else
+        juce::ignoreUnused(wanted);
+       #endif
+        return juce::Result::ok();
+    }
+    juce::Result pollStateCapture(const CaptureTicket& ticket,std::array<OriginalFLState,16>& result,bool& ready){
+        std::lock_guard<std::mutex> lock(lifecycle);ready=true;
+        for(std::size_t i=0;i<ticket.generation.size();++i){
+            if(!ticket.generation[i])continue;
+            auto* e=active[i].load(std::memory_order_seq_cst);
+            if(!e||e->generation!=ticket.generation[i]||pending[i]||e->captureFailed)
+                return juce::Result::fail("Original FL effect changed during save. Existing preset was preserved.");
+           #if JUCE_WINDOWS
+            if(!e->process.isRunning()||e->mapping.shared->status.load(std::memory_order_acquire)!=isolated::online||e->mapping.shared->stateCommand.load(std::memory_order_acquire)==isolated::stateError)
+                return juce::Result::fail("Original FL worker could not save its settings. Existing preset was preserved.");
+           #endif
+            if(e->saveRevision<ticket.revision[i])ready=false;
+            else result[i]=e->saved;
+        }
+        return juce::Result::ok();
+    }
     int totalLatency(){ReadScope read(*this);int total=0;for(int s=0;s<16;++s)if(active[static_cast<std::size_t>(s)].load())total+=read.latency(s);return total;}
     void poll(int budget=65536){
         std::lock_guard<std::mutex> lock(lifecycle);reclaimLocked();
@@ -196,10 +240,11 @@ public:
             }
             const auto command=s.stateCommand.load(std::memory_order_acquire);
             if(command==isolated::stateSaved){
-                if(s.stateSize>0&&s.stateSize<=isolated::maxStateBytes)e->saved.payload=juce::MemoryBlock(s.stateData.data(),s.stateSize).toBase64Encoding();
+                if(s.stateSize>0&&s.stateSize<=isolated::maxStateBytes){e->saved.payload=juce::MemoryBlock(s.stateData.data(),s.stateSize).toBase64Encoding();++e->saveRevision;}
+                else e->captureFailed=true;
                 s.stateCommand.store(isolated::stateIdle,std::memory_order_release);
             }else if(command==isolated::stateRestored)s.stateCommand.store(isolated::stateIdle,std::memory_order_release);
-            if(s.stateCommand.load()==isolated::stateIdle&&now-e->lastSave>=250u){s.stateCommand.store(isolated::stateSave,std::memory_order_release);e->lastSave=now;}
+            if(s.stateCommand.load()==isolated::stateIdle&&(e->saveRevision<e->captureTarget||now-e->lastSave>=250u)){s.stateCommand.store(isolated::stateSave,std::memory_order_release);e->lastSave=now;e->signals.notify();}
             e->message=e->offline.load()?"Original FL effect online / offline export / "+juce::String(e->latency.load())+" samples":
                 command==isolated::stateError?"Original editor/audio online; plugin state capture failed.":"Original FL effect online / isolated worker / "+juce::String(e->latency.load())+" samples";
         }
@@ -300,6 +345,8 @@ juce::Result HostedNativeFL::restore(int s,const OriginalFLState& data,double r)
 void HostedNativeFL::detach(int s){impl->detach(s);}
 void HostedNativeFL::detachAll(){impl->detachAll();}
 bool HostedNativeFL::prepareOffline(const std::array<OriginalFLState,16>& wanted,double rate,int budget){return impl->prepareOffline(wanted,rate,budget);}
+juce::Result HostedNativeFL::beginStateCapture(const std::array<OriginalFLState,16>& wanted,CaptureTicket& ticket){return impl->beginStateCapture(wanted,ticket);}
+juce::Result HostedNativeFL::pollStateCapture(const CaptureTicket& ticket,std::array<OriginalFLState,16>& states,bool& ready){return impl->pollStateCapture(ticket,states,ready);}
 void HostedNativeFL::poll(int budget){impl->poll(budget);}
 int HostedNativeFL::consumeLoadEvent(int s){return impl->consumeLoadEvent(s);}
 int HostedNativeFL::totalLatency(){return impl->totalLatency();}

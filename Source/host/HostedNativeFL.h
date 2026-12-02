@@ -35,6 +35,13 @@ public:
     // Non-realtime preparation only: fresh native state, new-rate workers,
     // and bounded readiness before the first offline audio block.
     bool prepareOffline(const std::array<OriginalFLState,16>&,double,int);
+    struct CaptureTicket {
+        std::array<std::uint64_t,16> generation{},revision{};
+    };
+    // Message-thread control only. Never wait for a worker here. A response to
+    // a save already in flight when requested cannot satisfy this ticket.
+    juce::Result beginStateCapture(const std::array<OriginalFLState,16>&,CaptureTicket&);
+    juce::Result pollStateCapture(const CaptureTicket&,std::array<OriginalFLState,16>&,bool& ready);
     int consumeLoadEvent(int);int totalLatency();
     OriginalFLState saved(int);juce::String status(int);void openEditor(int);int latency(int);
     unsigned receivedForTest(int);unsigned missedForTest(int);

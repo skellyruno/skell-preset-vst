@@ -154,6 +154,8 @@ private:
     // chains open SAVE AS. A second click can never queue a duplicate write.
     void saveActivePreset(bool chooseName);
     void startPresetWrite(const juce::File& destination);
+    void capturePresetWrite(const juce::File&,skellpreset::package::Document,
+                            SkellPresetAudioProcessor::PresetCaptureTicket,double started);
     void setSaveStatus(const juce::String& text);
     void refreshSaveControls();
     bool saveInFlight=false;

@@ -944,6 +944,27 @@ void PresetBrowser::startPresetWrite(const juce::File& destination) {
     ++libraryRevision;
     setSaveStatus("SAVING...");
     refreshSaveControls();
+    SkellPresetAudioProcessor::PresetCaptureTicket ticket;
+    if(const auto result=processor.beginPresetStateCapture(doc,ticket);result.failed()){
+        completePresetWrite({},false,result.getErrorMessage(),{},{});return;
+    }
+    capturePresetWrite(target,std::move(doc),ticket,juce::Time::getMillisecondCounterHiRes());
+}
+void PresetBrowser::capturePresetWrite(const juce::File& target,skellpreset::package::Document doc,
+                                     SkellPresetAudioProcessor::PresetCaptureTicket ticket,double started){
+    bool ready=false;
+    const auto result=processor.pollPresetStateCapture(ticket,doc,ready);
+    if(result.failed()||juce::Time::getMillisecondCounterHiRes()-started>5000.){
+        completePresetWrite({},false,result.failed()?result.getErrorMessage():
+            "Original FL settings capture timed out. Existing preset was preserved.",{},{});return;
+    }
+    if(!ready){
+        juce::Component::SafePointer<PresetBrowser> safe(this);
+        juce::Timer::callAfterDelay(20,[safe,target,doc=std::move(doc),ticket,started]() mutable {
+            if(safe)safe->capturePresetWrite(target,std::move(doc),ticket,started);
+        });
+        return;
+    }
     const auto folder=libraryDirectory();
     const auto oldCoverFile=pendingSave.oldCover;
     const auto previousCovers=coverCache;
