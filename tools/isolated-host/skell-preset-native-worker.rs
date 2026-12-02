@@ -177,6 +177,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
     let mut plugin=match Plugin::load(&dll,root,(*s).rate,Q){Ok(p)=>p,Err(e)=>{write_host_trace();failure(s,&e.to_string());return false}};
     if plugin.info.is_generator()||plugin.info.no_process(){failure(s,"Selected native plugin is a generator or does not process effect audio.");return false}
     let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)&1!=0;
+    plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);plugin.set_enabled(true);plugin.set_playing(playing);
     // Restore while unpublished, before measuring the plugin's resulting PDC.
     if (*s).state_command.load(Acquire)==4 {
         let n=(*s).state_size as usize;
@@ -185,6 +186,13 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
         let data=std::slice::from_raw_parts(ptr::addr_of!((*s).state_data).cast::<u8>(),n);
         if !plugin.restore_state(data){failure(s,"Original SDK rejected or stopped while restoring its state.");return false}
         (*s).state_command.store(6,Release);
+    }else{
+        // Some effects' constructor defaults differ from the values their own
+        // native state codec restores (observed in Reeverb 2). Start fresh
+        // selections from that persisted representation too, so first playback,
+        // project recall and export use the same parameter values.
+        let data=match plugin.save_state(){Some(data) if !data.is_empty()&&data.len()<=1048576=>data,_=>{failure(s,"Original default settings could not be captured.");return false}};
+        if !plugin.restore_state(&data){failure(s,"Original default settings could not be initialized for reliable recall.");return false}
     }
     // Both fresh and restored effects start with the same reset DSP clock.
     // In particular Love Philter otherwise starts its envelope/pattern at a
