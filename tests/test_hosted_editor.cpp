@@ -37,6 +37,18 @@ int main(int argc,char** argv){
            #endif
             if(processor->getLatencySamples()!=latency)return 8;
             auto* view=plugin->getActiveEditor();std::printf("INLINE cycle=%d host_width=%d editor=%dx%d automatic=PASS\n",cycle,width,view->getWidth(),view->getHeight());
+            if(width==818){
+                const auto find=[](auto&& self,juce::Component& c)->juce::Component*{if(c.getProperties().getWithDefault("hostedEditorAttached",false))return &c;for(auto* child:c.getChildren())if(auto* found=self(self,*child))return found;return nullptr;};
+                auto* surface=find(find,*editor);if(!surface)return 10;int expectedX=0,expectedY=0,moved=0;
+                for(auto* child:surface->getChildren())if(auto* bar=dynamic_cast<juce::ScrollBar*>(child)){
+                    const double end=bar->getMaximumRangeLimit()-bar->getCurrentRangeSize();
+                    if(end>0.){bar->setCurrentRangeStart(end,juce::sendNotificationSync);++moved;}
+                    const int offset=-juce::roundToInt(bar->getCurrentRangeStart());if(bar->isVertical())expectedY=offset;else expectedX=offset;
+                }
+                if(!pumpNativeAuditUntil([&]{return view->getX()==expectedX&&view->getY()==expectedY;}))return 11;
+                std::printf("SCROLL axes=%d position=%d,%d reachable=PASS\n",moved,expectedX,expectedY);
+                for(auto* child:surface->getChildren())if(auto* bar=dynamic_cast<juce::ScrollBar*>(child))bar->setCurrentRangeStart(0.,juce::sendNotificationSync);
+            }
         }
         editor.reset();if(plugin->getActiveEditor()!=nullptr)return 9;
     }
