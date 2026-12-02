@@ -347,6 +347,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     liveScope.reset();
     rate=(std::isfinite(sampleRate)&&sampleRate>=8000.)?sampleRate:48000.;
     displayedRate.store(rate,std::memory_order_release);
+    voiceInput.prepare(rate);voiceTail.prepare(rate);
     hostChunkCapacity=juce::jlimit(64,8192,juce::jmax(512,samplesPerBlock));
     rackWork.setSize(2,hostChunkCapacity,false,true);
     hostWork.setSize(2,hostChunkCapacity,false,true);
@@ -376,7 +377,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     }
 
 }
-void SkellPresetAudioProcessor::releaseResources() { hosted.release(); }
+void SkellPresetAudioProcessor::releaseResources() { stopVoiceAnalysis();hosted.release(); }
 bool SkellPresetAudioProcessor::isBusesLayoutSupported(const BusesLayout& layout) const {
     const auto in=layout.getMainInputChannelSet(),out=layout.getMainOutputChannelSet();
     return (in==juce::AudioChannelSet::mono() && (out==juce::AudioChannelSet::mono() || out==juce::AudioChannelSet::stereo()))
@@ -794,6 +795,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
         bypassWork.setSize(2,frames,false,false,true);
         auto* inL=buffer.getWritePointer(0)+offset;
         auto* inR=channels==2?buffer.getWritePointer(1)+offset:nullptr;
+        voiceInput.push(inL,monoSource?nullptr:inR,frames);
         for(int n=0;n<frames;++n) {
             const float l=std::isfinite(inL[n])?inL[n]:0.f;
             const float r=inR&&!monoSource?(std::isfinite(inR[n])?inR[n]:0.f):l;
@@ -1062,6 +1064,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                     std::max(std::abs(processedL),std::abs(processedR)));
             }
         }
+        voiceTail.push(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
         for(int n=0;n<frames;++n) {
             const float dryL=dryWork.getSample(0,n);
             const float dryR=dryWork.getSample(1,n);

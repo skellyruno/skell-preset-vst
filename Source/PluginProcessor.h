@@ -3,6 +3,7 @@
 #include <SkellCore/Core.h>
 #include "chain/BasicDSP.h"
 #include "chain/LiveAudioScope.h"
+#include "shared/intelligence/LiveVocalAnalysis.h"
 #include "chain/ClipRecorder.h"
 #include "chain/VocalEffects.h"
 #include "chain/ModulationFX.h"
@@ -115,6 +116,11 @@ public:
     bool isCapturing() const noexcept {return capture.isRecording();}
     double capturedSeconds() const noexcept {return capture.secondsWritten();}
     std::uint64_t droppedCaptureSamples() const noexcept {return capture.droppedFrames();}
+    // Opt-in measurement only; no recording, audio modification or added PDC.
+    void requestVoiceAnalysis() noexcept {voiceInput.request();voiceTail.request();}
+    void stopVoiceAnalysis() noexcept {voiceInput.stop();voiceTail.stop();}
+    skellcore::intelligence::VocalMetrics voiceInputMetrics() const noexcept {return voiceInput.snapshot();}
+    skellcore::intelligence::VocalMetrics voiceTailMetrics() const noexcept {return voiceTail.snapshot();}
     float getInputPeak() const noexcept {return inputPeak.load();}
     float getOutputPeak() const noexcept {return outputPeak.load();}
     float getSlotPeak(int slot) const noexcept {return slotPeaks[(size_t)juce::jlimit(0,slotCount-1,slot)].load();}
@@ -213,6 +219,7 @@ private:
     std::array<std::atomic<float>,slotCount> slotPeaks;
     std::atomic<float> inputPeak{0},outputPeak{0};
     skellpreset::visual::LiveAudioScope liveScope;
+    skellcore::intelligence::LiveVocalAnalysis voiceInput,voiceTail;
     skellpreset::capture::ClipRecorder capture;
     double rate=48000;
     std::atomic<double> displayedRate{48000.}; // message-thread PDC readout

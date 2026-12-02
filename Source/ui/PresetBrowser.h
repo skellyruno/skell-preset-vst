@@ -11,6 +11,7 @@
 class PresetBrowser final:public juce::Component {
 public:
     explicit PresetBrowser(SkellPresetAudioProcessor&);
+    ~PresetBrowser() override;
     void paint(juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
@@ -45,6 +46,7 @@ private:
     void updateVoiceHistoryGuard();
     void navigateVoiceHistory(bool redo);
     unsigned voiceScopeStart=0;
+    void showVoiceAnalysis();
     void toggleVoiceMode();
     void stopVoiceMode();
     void executeVoiceCommand();

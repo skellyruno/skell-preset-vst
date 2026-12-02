@@ -200,6 +200,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     artworkButton.onClick=[this] {chooseArtwork();};
     setWantsKeyboardFocus(true);
 }
+PresetBrowser::~PresetBrowser(){voiceCapture.cancel();processor.stopVoiceAnalysis();}
 void PresetBrowser::applyTheme() {
     Theme::selectFor(processor.state);
     search.setColour(juce::TextEditor::backgroundColourId,Theme::plot);
@@ -306,6 +307,7 @@ void PresetBrowser::toggleVoiceMode(){
     if(voiceMode){stopVoiceMode();return;}
     voiceMode=true;
     voiceScopeStart=processor.liveScopeSampleCount();
+    processor.requestVoiceAnalysis();
     voiceButton.setButtonText("EXIT VOICE");
     search.setText({},juce::dontSendNotification);
     search.grabKeyboardFocus();
@@ -329,6 +331,7 @@ void PresetBrowser::toggleVoiceMode(){
     repaint();
 }
 void PresetBrowser::stopVoiceMode(){
+    processor.stopVoiceAnalysis();
     ++voiceGeneration;
     voiceCapture.cancel();
     if(!voiceMode)return;
@@ -401,6 +404,7 @@ void PresetBrowser::executeVoiceCommand(){
     if(!voiceMode || chooserActive || !isShowing())return;
     using namespace skellpreset::voice;
     const auto command=normalize(search.getText().trimCharactersAtEnd(".! ").toStdString());
+    if(command=="analyze my vocals"||command=="analyse my vocals"){showVoiceAnalysis();return;}
     if(command=="undo"||command=="undo voice change"||command=="redo"||command=="redo voice change"){
         navigateVoiceHistory(command.rfind("redo",0)==0);
         return;
@@ -424,6 +428,28 @@ void PresetBrowser::executeVoiceCommand(){
     juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,
         "Voice command",message);
 }
+void PresetBrowser::showVoiceAnalysis(){
+    const auto input=processor.voiceInputMetrics();
+    const auto tail=processor.voiceTailMetrics();
+    if(!input.valid||!tail.valid||processor.liveScopeSampleCount()<=voiceScopeStart){
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Vocal analysis",
+            "Play or record a vocal for at least half a second while voice mode is active, then repeat the command.");
+        return;
+    }
+    juce::String message="Input active RMS: "+juce::String(input.rmsDb,1)+" dBFS\n"
+        +"Input sample peak: "+juce::String(input.peakDb,1)+" dBFS\n"
+        +"Rack tail active RMS: "+juce::String(tail.rmsDb,1)+" dBFS\n"
+        +"Rack tail sample peak: "+juce::String(tail.peakDb,1)+" dBFS\n"
+        +"Active frame range: "+juce::String(tail.dynamicDb,1)+" dB\n"
+        +"Stereo correlation: "+juce::String(tail.correlation,2)+"\n"
+        +"High-band energy proxy: "+juce::String(tail.sibilanceDb,1)+" dB\n";
+    if(input.peakDb>=-1.f)message+="\nCheck input headroom.";
+    if(tail.dynamicDb>14.f)message+="\nAudition gentle compression.";
+    if(tail.sibilanceDb>-4.f)message+="\nInspect bright consonants before adding EQ.";
+    if(tail.correlation<0.f)message+="\nCheck mono compatibility before widening.";
+    message+="\n500 ms active-window measurement, not true peak or a calibrated spectrum.";
+    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Vocal analysis",message);
+}
 void PresetBrowser::previewVoiceMix(const std::vector<skellpreset::voice::BatchIntent>& actions){
     using namespace skellpreset::voice;
     const auto original=snapshotVoiceRack(processor);
@@ -443,16 +469,26 @@ void PresetBrowser::previewVoiceMix(const std::vector<skellpreset::voice::BatchI
             "Recent output sample peak is near clipping. Reduce level and repeat the command.");
         return;
     }
-    const float inputPeak=processor.getInputPeak();
-    const auto* micOn=processor.state.getRawParameterValue("micPreOn");
-    const bool eligible=measured && actions.size()==1 && micOn && micOn->load()<.5f
-        && std::abs(original.globals[1])<.001f
-        && std::all_of(original.slots.begin(),original.slots.end(),[](const auto& s){return s.type==0&&!s.enabled;});
+    // A new trailing effect receives the rack tail, not the original mic level.
+    // Only one insertion per measured plan, so prior edits cannot invalidate its input.
+    const auto tail=processor.voiceTailMetrics();
+    const bool eligible=measured&&tail.valid&&actions.size()==1&&batch.changes.size()==1
+        &&batch.changes.front().before.type==0;
+    auto calibrate=[eligible,tail](MixBatch candidate){
+        if(!eligible||candidate.changes.empty())return candidate;
+        auto& slot=candidate.changes.front().after;
+        const auto quant=[](float x){return std::round(std::clamp(x,0.f,1.f)*1000.f)/1000.f;};
+        if(slot.type==2)
+            slot.p[0]=quant((std::clamp(tail.rmsDb+3.f,-42.f,-10.f)+48.f)/42.f);
+        if(slot.type==5)
+            slot.p[0]=quant(std::clamp((-12.f-tail.peakDb)/24.f,.025f,.2f));
+        return candidate;
+    };
     const auto uncalibrated=batch;
-    batch=calibrateInsertion(batch,inputPeak,measured,eligible);
+    batch=calibrate(batch);
     juce::String message;
     if(!sameBatch(uncalibrated,batch))
-        message+="Input-peak calibrated dynamics seed: "+juce::String(20.f*std::log10(std::max(inputPeak,1.e-6f)),1)+" dBFS.\n";
+        message+="Measured rack-tail dynamics seed: "+juce::String(tail.rmsDb,1)+" dBFS active RMS.\n";
     for(const auto& change:batch.changes){
         int row=0;
         for(size_t i=0;i<original.slots.size();++i)if(original.slots[i].id==change.before.id)row=(int)i+1;
@@ -469,12 +505,12 @@ void PresetBrowser::previewVoiceMix(const std::vector<skellpreset::voice::BatchI
     message+="\nApply all proposed controls? No automatic gain matching.";
     juce::Component::SafePointer<PresetBrowser> safe(this);
     juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"Preview mix adjustments",message,
-        "APPLY","CANCEL",this,juce::ModalCallbackFunction::create([safe,original,batch,actions,token,phrase,scopeAtPreview,inputPeak,measured,eligible](int answer){
+        "APPLY","CANCEL",this,juce::ModalCallbackFunction::create([safe,original,batch,actions,token,phrase,scopeAtPreview,calibrate](int answer){
             if(answer!=1||!safe||!safe->isShowing()||!safe->voiceMode||safe->chooserActive
                 ||safe->voiceGeneration!=token||safe->search.getText()!=phrase)return;
             ++safe->voiceGeneration;
             const auto current=snapshotVoiceRack(safe->processor);
-            const auto fresh=calibrateInsertion(planBatch(actions,current.slots),inputPeak,measured,eligible);
+            const auto fresh=calibrate(planBatch(actions,current.slots));
             const float peakNow=safe->processor.getOutputPeak();
             const bool newPeak=safe->processor.liveScopeSampleCount()>scopeAtPreview;
             if(!sameVoiceRack(original,current)||!sameBatch(batch,fresh)

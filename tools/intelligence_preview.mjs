@@ -8,8 +8,8 @@ const CORE_COMMIT='24c93a408b3b7ff598fdcb2370fae8fef5d8867a';
 const here=dirname(fileURLToPath(import.meta.url));
 import {seedFor,parameterCandidates} from './intelligence_parameters.mjs';
 const sourceBlobs={
-  "Source/PluginProcessor.cpp": "48bcfc4a437ae2abc5739f315856bbd3866a6310",
-  "Source/PluginProcessor.h": "54e954c38eefe15bbd734ac104ae808670ebd287",
+  "Source/PluginProcessor.cpp": "128825d92c0f2ccd9887321aff60dce81a151f86",
+  "Source/PluginProcessor.h": "e732e6a84292f53c7251de4f9241cca516915762",
   "Source/chain/EffectRegistry.h": "af317e7bf7138630e413468ed08e1c6a4f651304",
   "Source/chain/PresetPackage.cpp": "76bb6690d78bcd91e27ae14441c61ef7cdd9ccc0",
   "Source/chain/PresetPackage.h": "89bf7b0e3df1ab945da5e6f8b868654564faad97"
