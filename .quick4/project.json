@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-preset-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "339bbd9d3996b7ac55f2783cd152ba0ba7af2b66",
+  "inspected_cmake_blob": "e1c455369ff3ba350a9b147febe40d0c17068849",
+  "mode": "native-audit",
+  "profile": "skell-preset-vst",
+  "target": "SkellPresetUIRenderer",
+  "option": "SKELL_PRESET_BUILD_UI_RENDERER",
+  "juce_tag": "8.0.12",
+  "verification": "preflight-only; native exact-revision checks required"
+}
