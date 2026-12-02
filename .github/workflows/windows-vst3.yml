@@ -187,6 +187,8 @@ jobs:
     if: ${{ !cancelled() && needs.portable-tests.result == 'success' && (needs.artwork-cache.result == 'success' || needs.artwork-cache.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # Cache only external immutable FetchContent sources/build helpers, not
       # the full plugin build tree. CMake still revalidates its pinned refs.
       - name: Restore JUCE and pinned SkellCore FetchContent dependencies
@@ -249,11 +251,12 @@ jobs:
           $bin = Get-ChildItem -LiteralPath $vst.FullName -Recurse -File -Filter 'Skell-Preset.vst3' | Select-Object -First 1
           if (-not $bin) { throw 'Skell-Preset binary missing inside VST3 bundle' }
           $hash = (Get-FileHash -LiteralPath $bin.FullName -Algorithm SHA256).Hash
+          $checkoutCommit = (git rev-parse HEAD).Trim()
           $info = @(
             'Product: Skell-Preset',
             'Version: 0.7.0',
             "PR Source Commit: ${{ github.event.pull_request.head.sha || github.sha }}",
-            "CI Checkout Commit: ${{ github.sha }}",
+            "CI Checkout Commit: $checkoutCommit",
             "Branch: ${{ github.head_ref || github.ref_name }}",
             "Workflow Run: ${{ github.run_id }}",
             "Binary SHA256: $hash",
@@ -608,6 +611,7 @@ jobs:
           $head=(git rev-parse HEAD).Trim()
           if ((Get-Content worker-preview/PRESET_COMMIT).Trim() -ne $head) { throw 'Worker source commit mismatch' }
           if (-not (Select-String -Path main-preview/Skell-Preset-BUILD-INFO.txt -SimpleMatch $head)) { throw 'Main VST3 source commit mismatch' }
+          if (-not (Select-String -Path main-preview/Skell-Preset-BUILD-INFO.txt -SimpleMatch "CI Checkout Commit: $head")) { throw 'Main VST3 compiled checkout mismatch' }
           $bundle=Get-ChildItem main-preview -Directory -Filter 'Skell-Preset.vst3' | Select-Object -First 1
           if (-not $bundle) { throw 'Main VST3 bundle missing' }
           & tools/package_original_fl_preview.ps1 -Bundle $bundle.FullName -Worker "$PWD/worker-preview/workers/skell-preset-native-worker.exe" -OutputDirectory "$PWD/original-native-preview" -Python (Get-Command python).Source

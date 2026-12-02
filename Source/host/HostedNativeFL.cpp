@@ -242,6 +242,7 @@ class OriginalEditorView final:public juce::Component,private juce::Timer,privat
     juce::HWNDComponent pane;
     juce::ScrollBar horizontal{false},vertical{true};
     HWND child=nullptr;int contentWidth=0,contentHeight=0,lastX=1,lastY=1;
+    juce::Rectangle<int> lastPaneArea;double lastPaneScale=0.;
     void detach(){
         if(child&&IsWindow(child)&&GetParent(child)==pane.getHWND()){
             DWORD_PTR result=0;SendMessageTimeoutW(child,WM_APP+1,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,50,&result);
@@ -265,6 +266,8 @@ class OriginalEditorView final:public juce::Component,private juce::Timer,privat
                 0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr));
             if(!pane.getHWND())return;resized();
         }
+        const auto area=getPeer()->getAreaCoveredBy(pane);const auto scale=getPeer()->getPlatformScaleFactor();
+        if(area!=lastPaneArea||scale!=lastPaneScale){lastPaneArea=area;lastPaneScale=scale;pane.updateHWNDBounds();resized();}
         auto window=static_cast<HWND>(host.editorWindowForUI(slot));
         if(window!=child){
             detach();child=window;if(!child)return;
