@@ -1,0 +1,6 @@
+# Offline measurement / Auto Mix candidate optimizer
+Use the existing Intelligence preview JSON (pinned audited processor), and the compiled diagnostic renderer, on explicitly confirmed same-take dry/reference audio. 
+```sh
+python tools/intelligence_optimize.py preview.json /absolute/path/to/SkellPresetAlchemistRender dry.wav reference.wav new-run --renderer-sha256 SHA256 --confirmed-pair
+```
+Requires Python 3.11+, NumPy, SciPy, SoundFile, and an exact locally built native renderer. Creates a new directory, experimental presets and private WAVs; refuses ambiguous pairing, wrong renderer digest, invalid seeds and alignment errors. Training metrics rank candidates; one selected candidate is output-trim calibrated and rerendered, held-out diagnostics gate listening eligibility. Same recording split is not independent recording validation. No automatic factory promotion or live UI integration. Peak estimates are not certified true peak. Run `python -m unittest discover -s tools -p 'test_intelligence_*.py'`. This code reuses the earlier measured local calibration worker; native render integration still requires current compiled target. Sound Match may consume the existing mapped preview via its challenger intake, but the optimizer report is diagnostic-only and does not satisfy its native approval evidence. Keep audio and generated reports out of Git.
