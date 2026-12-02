@@ -9,7 +9,8 @@ import re
 import subprocess
 
 from intelligence_export import export, validate
-from intelligence_measure import read_audio, compare
+from intelligence_measure import read_audio, db, peak
+from intelligence_training import fit_training, inspect_holdout, metrics, segment_alignment
 
 CORE_COMMIT = '24c93a408b3b7ff598fdcb2370fae8fef5d8867a'
 SOURCE_BLOBS = {
@@ -88,8 +89,8 @@ def run(preview, executable, dry, reference, directory, expected_sha, *, confirm
             export(seed,preset)
             candidate, sr = render(executable,preset,dry,wav,timeout)
             if sr != rate: raise ValueError('Render sample rate mismatch')
-            result = compare(ref,candidate,rate,confirmed_pair=True)
-            # Only training score selects the winner. Later-segment metrics never rank.
+            result = fit_training(ref,candidate,rate,seed['document']['globals']['outputDb'],confirmed_pair=True)
+            # Holdout is not evaluated for any candidate until selection.
             record.update({'training_score':training_score(result['train']), 'diagnostic':result,
                            'wav_sha256':sha256(wav), 'preset_sha256':sha256(preset)})
         except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as exc:
@@ -106,17 +107,27 @@ def run(preview, executable, dry, reference, directory, expected_sha, *, confirm
         seed['document']['name'] += ' Calibrated'
         preset = directory/'calibrated-experiment.skellpreset'; wav=directory/'calibrated-experiment.wav'
         try:
+            # One winner only; a failed holdout never triggers a second selection.
+            raw_path=directory/(chosen['id']+'.wav')
+            if sha256(raw_path)!=chosen['wav_sha256']:raise ValueError('Selected render changed')
+            raw,raw_rate=read_audio(raw_path)
+            if raw_rate!=rate:raise ValueError('Selected render rate mismatch')
+            baseline=inspect_holdout(ref,raw,rate,confirmed_pair=True)['metrics']
+            del raw
             export(seed,preset)
             audio,sr=render(executable,preset,dry,wav,timeout)
             if sr!=rate:raise ValueError('Calibrated rate mismatch')
-            q=compare(ref,audio,rate,confirmed_pair=True)
-            baseline=chosen['diagnostic']['holdout_before']
-            actual=q['holdout_before']
+            held=inspect_holdout(ref,audio,rate,confirmed_pair=True)
+            actual=held['metrics']
+            n=len(ref)//2
+            segment_alignment(ref[:n],audio[:n],rate)
+            training_actual=metrics(ref[:n],audio[:n],rate)
+            raw_peak=db(peak(audio))
             # This is a gain-only adjustment; reject measured regressions and unsafe raw peaks.
             final={'candidate':chosen['id'],'requested_trim_db':requested,
                    'applied_trim_db':globals_['outputDb']-original,'actual_holdout':actual,
-                   'previous_holdout':baseline,'raw_estimated_peak_db':q['raw_estimated_peak_db'],
-                   'eligible_for_listening':q['raw_estimated_peak_db']<=-1 and actual['level_error_db']<=baseline['level_error_db']+.02
+                   'previous_holdout':baseline,'raw_estimated_peak_db':raw_peak,'actual_training':training_actual,'holdout_alignment':held['alignment'],
+                   'eligible_for_listening':raw_peak<=-1 and training_score(training_actual)<=chosen['training_score']+.02 and actual['level_error_db']<=baseline['level_error_db']+.02
                    and actual['band_mae_db']<=baseline['band_mae_db']+.1
                    and actual['crest_error_db']<=baseline['crest_error_db']+.1
                    and actual['side_ratio_error']<=baseline['side_ratio_error']+.005,
@@ -124,7 +135,7 @@ def run(preview, executable, dry, reference, directory, expected_sha, *, confirm
         except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as exc:
             final={'candidate':chosen['id'],'eligible_for_listening':False,'error':str(exc)[:400]}
     report={'schema':'skell.intelligence.optimization.v1','provenance':provenance,'records':records,
-            'selected_by_training':chosen['id'] if chosen else None,'calibrated':final,
+            'selected_by_training':chosen['id'] if chosen else None,'calibrated':final,'holdout_policy':'single-selected-winner-no-fallback',
             'approval':'experimental-only','production_modified':False,'requires_listening':True}
     with (directory/'report.json').open('x',encoding='utf-8') as f:
         json.dump(report,f,indent=2,allow_nan=False)
