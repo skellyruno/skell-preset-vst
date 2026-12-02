@@ -2426,6 +2426,9 @@ private:
 
 SkellPresetAudioProcessorEditor::SkellPresetAudioProcessorEditor(SkellPresetAudioProcessor& p)
 :AudioProcessorEditor(&p),processor(p){
+    // The canvas fills this surface. A layered/transparent peer can cover
+    // native child HWNDs belonging to hosted FL and VST3 editors on Windows.
+    setOpaque(true);
     canvas=std::make_unique<Canvas>(*this,processor);
     addAndMakeVisible(*canvas);
     setResizable(true,true);

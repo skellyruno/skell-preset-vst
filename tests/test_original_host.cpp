@@ -66,7 +66,7 @@ int main(int argc,char** argv){
         std::printf("EDITOR vendor_children=%u width=%ld height=%ld dpi=%u close_reopen=PASS\n",children,rect.right-rect.left,rect.bottom-rect.top,GetDpiForWindow(search.window));
         if(juce::String(argv[2])=="--embed"){
             auto view=rack.createEditorView(0);if(!view)return 13;
-            view->setBounds(30,30,480,260);view->addToDesktop(juce::ComponentPeer::windowIsTemporary);view->setVisible(true);
+            view->setOpaque(true);view->setBounds(30,30,480,260);view->addToDesktop(juce::ComponentPeer::windowIsTemporary);view->setVisible(true);
             struct Wait final:juce::Timer{int ticks=0;juce::Component& view;explicit Wait(juce::Component& v):view(v){}void timerCallback()override{if(++ticks>=100||view.getProperties().getWithDefault("originalEditorAttached",false)){stopTimer();juce::MessageManager::getInstance()->stopDispatchLoop();}}} wait(*view);
             wait.startTimer(50);juce::MessageManager::getInstance()->runDispatchLoop();
             if(!view->getProperties().getWithDefault("originalEditorAttached",false))return 14;
