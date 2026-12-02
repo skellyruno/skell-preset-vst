@@ -786,6 +786,7 @@ int main(int argc, char** argv) {
         if(matchFeedbackAudit){
             // Real capture/optimization/application, including a presentation
             // change during analysis. Frozen times sample only the UI trail.
+            const bool wasVisible=editor.isVisible();
             editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
             editor.setVisible(true);
             editor.setSize(818,482);
@@ -807,7 +808,7 @@ int main(int argc, char** argv) {
                 if(!a||!b||!skellpreset::matchFeedback::equivalentSound(*a,*b)){std::fprintf(stderr,"Match animation changed sound state\n");++failures;}
             }
             if(!editor.smartMatchForScreenshot(6)){std::fprintf(stderr,"Match real parameter-edit protection failed\n");++failures;}
-            editor.setVisible(false);editor.removeFromDesktop();
+            editor.setVisible(false);editor.removeFromDesktop();editor.setVisible(wasVisible);
             processor.loadFactoryPreset(0);
         }
         // Local-only temporal evidence. Each frame is the real editor after

@@ -45,16 +45,17 @@ public:
     bool hasOriginalArtwork()const noexcept{return radar.usesOriginalArt();}
     void setThemeSource(const juce::AudioProcessorValueTreeState& s) noexcept {themeSource=&s;}
     void resetPosition() noexcept {moved=false;dragging=false;}
-    void placeWithin(juce::Rectangle<int> available,bool /*left*/){
+    void placeWithin(juce::Rectangle<int> available,bool rackOnRight){
+        rightDock=rackOnRight;
         limits=available.reduced(12);
         if(limits.isEmpty())return;
-        // Wider, shallower console; biased right and slightly upward.
+        // Wider, shallower console; biased away from the rack and upward.
         // Retain manual drag and fit compact bounds.
         const float s=std::min({1.125f,limits.getWidth()/600.f,limits.getHeight()/304.f});
         // Explicit half-up rounding: JUCE roundToInt rounds 412.5 to 412 on some targets.
         const int w=juce::jmin(limits.getWidth(),(int)std::round(600.f*s)),h=juce::jmin(limits.getHeight(),(int)std::round(304.f*s));
         if(w<=0||h<=0)return;
-        if(!moved){setBounds(juce::Rectangle<int>(openingPosition(available,w,h).x,openingPosition(available,w,h).y,w,h));}
+        if(!moved){const auto p=openingPosition(available,w,h,rightDock);setBounds(p.x,p.y,w,h);}
         else setSize(w,h);
         clampPosition(getPosition());
     }
@@ -70,7 +71,7 @@ public:
     }
     bool testPlacement(){
         if(limits.isEmpty()||!limits.contains(getBounds()))return false;
-        if(!moved&&(!getParentComponent()||getPosition()!=openingPosition(getParentComponent()->getLocalBounds(),getWidth(),getHeight())))return false;
+        if(!moved&&(!getParentComponent()||getPosition()!=openingPosition(getParentComponent()->getLocalBounds(),getWidth(),getHeight(),rightDock)))return false;
         if(limits.getWidth()>=675&&limits.getHeight()>=342&&(getWidth()!=675||getHeight()!=342))return false;
         const auto previous=getPosition();const bool wasMoved=moved;
         clampPosition({limits.getRight()+100,limits.getBottom()+100});
@@ -78,7 +79,7 @@ public:
         clampPosition({limits.getX()-100,limits.getY()-100});
         const bool top=limits.contains(getBounds())&&getX()==limits.getX()&&getY()==limits.getY();
         moved=true;const auto atCorner=getPosition();
-        placeWithin(limits.expanded(12),false);const bool preserved=getPosition()==atCorner;
+        placeWithin(limits.expanded(12),rightDock);const bool preserved=getPosition()==atCorner;
         clampPosition(previous);moved=wasMoved;return bottom&&top&&preserved;
     }
     void mouseMove(const juce::MouseEvent& ev)override{setMouseCursor(ev.y<38*layoutScale()?juce::MouseCursor::DraggingHandCursor:juce::MouseCursor::NormalCursor);}
@@ -190,10 +191,10 @@ public:
 private:
     // Shift the full-canvas opening point toward the visual workspace.
     // At 1168 x 688, opening moves +93px right and -28px up from canvas centre.
-    static juce::Point<int> openingPosition(juce::Rectangle<int> available,int w,int h) noexcept {
+    static juce::Point<int> openingPosition(juce::Rectangle<int> available,int w,int h,bool rightDock) noexcept {
         const auto safe=available.reduced(12);
         const auto c=available.getCentre();
-        return {juce::jlimit(safe.getX(),juce::jmax(safe.getX(),safe.getRight()-w),c.x-w/2+juce::roundToInt(available.getWidth()*.08f)),
+        return {juce::jlimit(safe.getX(),juce::jmax(safe.getX(),safe.getRight()-w),c.x-w/2+(rightDock?-1:1)*juce::roundToInt(available.getWidth()*.08f)),
                 juce::jlimit(safe.getY(),juce::jmax(safe.getY(),safe.getBottom()-h),c.y-h/2-juce::roundToInt(available.getHeight()*.04f))};
     }
     float layoutScale() const noexcept {return getHeight()/304.f;}
@@ -228,7 +229,7 @@ private:
     SkellActionButton start,polish;
     bool polishing=false;
     Phase phase=Listening;juce::String message;float fraction=0,energy=0,rotation=0,smoothedEnergy=0;
-    bool initialised=false,dryAvailable=false,moved=false,dragging=false;
+    bool initialised=false,dryAvailable=false,moved=false,dragging=false,rightDock=false;
     double lastTime=0.;juce::Point<int> dragOrigin,dragStart;juce::Rectangle<int> limits;
     const juce::AudioProcessorValueTreeState* themeSource=nullptr;
     SkellHubRadar radar;

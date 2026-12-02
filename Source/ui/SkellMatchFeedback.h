@@ -36,7 +36,7 @@ public:
         // A global-level-only change lands in the rack header, never in a
         // row whose effect/settings did not change.
         if(targetCount==0){if(resolve(-1).isEmpty())return;targets[0]=-1;targetCount=1;}
-        juce::Random random(0x534b454c4cull);particleCount=juce::jmin(64,juce::jmax(28,targetCount*6));duration=0;
+        juce::Random random(0x534b454c4cull);particleCount=juce::jmin(64,juce::jmax(48,targetCount*6));duration=0;
         for(int i=0;i<particleCount;++i){auto& p=dust[static_cast<size_t>(i)];p.target=i%targetCount;const float angle=random.nextFloat()*juce::MathConstants<float>::twoPi,radius=spread*(.30f+.65f*std::sqrt(random.nextFloat()));
             p.spread={std::cos(angle)*radius,std::sin(angle)*radius*.8f};p.jitter={random.nextFloat()*2.f-1.f,random.nextFloat()*2.f-1.f};p.delay=random.nextFloat()*190.f;p.travel=650.f+random.nextFloat()*260.f;p.radius=.65f+random.nextFloat()*1.05f;
             arrival[static_cast<size_t>(p.target)]=juce::jmin(arrival[static_cast<size_t>(p.target)],p.delay+p.travel);duration=juce::jmax(duration,p.delay+p.travel+650.f);

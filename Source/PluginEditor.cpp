@@ -1845,6 +1845,7 @@ public:
         if(micPanel.isVisible())micPanel.toFront(false);
         matchPanel.placeWithin(getLocalBounds(),rackOnRight);
         if(matchPanel.isVisible())matchPanel.toFront(false);
+        if(matchFeedback.active())matchFeedback.toFront(false);
     }
     void syncPresetHeader(){
         const bool open=browser.isVisible();
