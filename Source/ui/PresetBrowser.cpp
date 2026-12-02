@@ -8,6 +8,58 @@
 #include <array>
 
 namespace {
+
+// Snapshot only existing parameters, in visual rack order, on the message thread.
+using VoiceSlots=std::vector<skellpreset::voice::MixSlot>;
+using P=SkellPresetAudioProcessor;
+static_assert(P::EQ==1 && P::Compressor==2 && P::Reverb==6 && P::Delay==7
+              && P::DeEsser==11 && P::StereoWidth==16 && P::VoxRackRoom==18
+              && P::VoxRackSmoothComp==19 && P::DuckingPingPongFX==24);
+struct VoiceRackSnapshot {
+    VoiceSlots slots;
+    std::array<float,12> globals{};
+    juce::String name;
+    int program=-1;
+    bool valid=false;
+};
+VoiceRackSnapshot snapshotVoiceRack(P& processor) {
+    VoiceRackSnapshot result;
+    const int count=processor.activeSlotCount();
+    if(count<1||count>16)return result;
+    auto read=[&](const juce::String& id,float& value){
+        const auto* raw=processor.state.getRawParameterValue(id);
+        if(!raw)return false;
+        value=raw->load();return std::isfinite(value);
+    };
+    const char* globals[]{"mode","input","output","mix","macro1","macro2","macro3","macro4","macro5","macro6","macro7","macro8"};
+    for(size_t i=0;i<result.globals.size();++i)if(!read(globals[i],result.globals[i]))return result;
+    for(int position=0;position<count;++position){
+        skellpreset::voice::MixSlot slot;
+        slot.id=processor.slotIdAt(position);
+        if(slot.id<0||slot.id>=16)return result;
+        slot.type=processor.slotType(slot.id);
+        const auto prefix="s"+juce::String(slot.id+1)+"_";
+        float enabled=0.f;
+        if(!read(prefix+"on",enabled)||!read(prefix+"wet",slot.wet))return result;
+        slot.enabled=enabled>.5f;
+        for(int k=0;k<16;++k)if(!read(prefix+"p"+juce::String(k+1),slot.p[(size_t)k]))return result;
+        result.slots.push_back(slot);
+    }
+    result.name=processor.presetName();
+    result.program=processor.getCurrentProgram();
+    result.valid=true;
+    return result;
+}
+bool sameVoiceRack(const VoiceRackSnapshot& a,const VoiceRackSnapshot& b) {
+    if(!a.valid||!b.valid||a.name!=b.name||a.program!=b.program
+       ||a.globals!=b.globals||a.slots.size()!=b.slots.size())return false;
+    for(size_t i=0;i<a.slots.size();++i){
+        const auto& x=a.slots[i];const auto& y=b.slots[i];
+        if(x.id!=y.id||x.type!=y.type||x.enabled!=y.enabled||x.wet!=y.wet||x.p!=y.p)return false;
+    }
+    return true;
+}
+
 const juce::StringArray banks{"Main Vocals","My Presets"};
 constexpr int alchemistIndex=skellpreset::alchemist::factoryIndex;
 constexpr int deuceIndex=skellpreset::deuce_v25::factoryIndex;
@@ -69,6 +121,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     search.setTextToShowWhenEmpty("Search presets or banks",Theme::muted);
     applyTheme();
     search.onTextChange=[this]{
+        ++voiceGeneration;
         // Typing is an explicit override; never replace it with a late transcript.
         if(voiceMode && voiceCapture.listening()){
             voiceCapture.cancel();
@@ -87,7 +140,7 @@ PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
     for (auto* button : {&importButton,&exportButton,&artworkButton,&voiceButton}) {
         addAndMakeVisible(*button);
     }
-    voiceButton.setTooltip("Optional one-shot voice preset command. Click to listen; type a command if speech is unavailable. No always-on microphone.");
+    voiceButton.setTooltip("Optional voice preset or mix command. Click to listen, or type. Mixing changes always require confirmation.");
     voiceButton.onClick=[this]{toggleVoiceMode();};
     importButton.setTooltip("Open a validated native .skellpreset ZIP archive");
     exportButton.setTooltip("Save the active chain, slot order, macros and global controls");
@@ -229,6 +282,7 @@ void PresetBrowser::toggleVoiceMode(){
     repaint();
 }
 void PresetBrowser::stopVoiceMode(){
+    ++voiceGeneration;
     voiceCapture.cancel();
     if(!voiceMode)return;
     voiceMode=false;
@@ -241,6 +295,8 @@ void PresetBrowser::stopVoiceMode(){
 void PresetBrowser::executeVoiceCommand(){
     if(!voiceMode || chooserActive || !isShowing())return;
     using namespace skellpreset::voice;
+    const auto action=mixAction(search.getText().toStdString());
+    if(action!=MixAction::none){previewVoiceMix(action);return;}
     std::vector<Entry> entries{{alchemistIndex,"Alchemist"},{deuceIndex,"Deuce"}};
     for(int i=0;i<(int)userPresets.size();++i)
         if(userPresets[(size_t)i].existsAsFile())
@@ -256,9 +312,60 @@ void PresetBrowser::executeVoiceCommand(){
         ?"More than one saved preset matches. Say its full unique name."
         :result.status==Status::missing
             ?"No installed preset matches. Import that artist's preset first."
-            :"Try: make me sound like Yeat, or load Deuce.";
+            :"Try: load Deuce, more reverb, or make my vocals brighter.";
     juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,
         "Voice command",message);
+}
+void PresetBrowser::previewVoiceMix(skellpreset::voice::MixAction action){
+    using namespace skellpreset::voice;
+    const auto original=snapshotVoiceRack(processor);
+    const auto edit=original.valid?planMix(action,original.slots):MixEdit{};
+    if(edit.status!=MixStatus::ready){
+        const auto message=edit.status==MixStatus::ambiguous
+            ?"Multiple active effects match. Adjust the intended slot manually."
+            :edit.status==MixStatus::missing
+                ?"No compatible active effect. Add or enable the intended effect first."
+                :edit.status==MixStatus::atLimit?"That control is already at its limit."
+                :"Current rack could not be safely read.";
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Mix command",message);
+        return;
+    }
+    if(original.globals[0]==3.f){
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Mix command","Enable the rack before making a voice mix adjustment.");
+        return;
+    }
+    const auto token=++voiceGeneration;
+    const auto phrase=search.getText();
+    int row=0;
+    for(size_t i=0;i<original.slots.size();++i)if(original.slots[i].id==edit.slot)row=(int)i+1;
+    const auto message=juce::String(edit.label)+" (rack row "+juce::String(row)+")\n"
+        +"Control: "+juce::String(edit.before*100.f,1)+"% to "+juce::String(edit.after*100.f,1)
+        +"%\nOnly this control will change. Audition the result after applying.";
+    juce::Component::SafePointer<PresetBrowser> safe(this);
+    juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"Preview mix adjustment",message,
+        "APPLY","CANCEL",this,juce::ModalCallbackFunction::create([safe,original,edit,action,token,phrase](int answer){
+            if(answer!=1||!safe||!safe->isShowing()||!safe->voiceMode||safe->chooserActive
+                ||safe->voiceGeneration!=token||safe->search.getText()!=phrase)return;
+            ++safe->voiceGeneration;
+            const auto current=snapshotVoiceRack(safe->processor);
+            const auto fresh=planMix(action,current.slots);
+            if(!sameVoiceRack(original,current)||!sameMixEdit(edit,fresh)){
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Mix adjustment cancelled",
+                    "The rack changed during preview. Repeat the command.");
+                return;
+            }
+            const auto prefix="s"+juce::String(edit.slot+1)+"_";
+            const auto id=prefix+(edit.param<0?juce::String("wet"):"p"+juce::String(edit.param+1));
+            auto* parameter=safe->processor.state.getParameter(id);
+            const auto* raw=safe->processor.state.getRawParameterValue(id);
+            if(!parameter||!raw||raw->load()!=edit.before)return;
+            // One existing APVTS automation gesture; no new effect or state format.
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(edit.after));
+            parameter->endChangeGesture();
+            safe->stopVoiceMode();
+            safe->repaint();
+        }));
 }
 void PresetBrowser::resized(){
     search.setBounds(19,17,getWidth()-38,42);

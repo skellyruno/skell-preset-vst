@@ -165,3 +165,7 @@ add_test(NAME SkellPresetStudioNativeDSPTest COMMAND SkellPresetStudioNativeDSPT
 add_executable(SkellPresetVoiceCommandTest test_voice_preset_command.cpp)
 target_compile_features(SkellPresetVoiceCommandTest PRIVATE cxx_std_17)
 add_test(NAME SkellPresetVoiceCommandTest COMMAND SkellPresetVoiceCommandTest)
+
+add_executable(SkellPresetVoiceMixCommandTest test_voice_mix_command.cpp)
+target_compile_features(SkellPresetVoiceMixCommandTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceMixCommandTest COMMAND SkellPresetVoiceMixCommandTest)
