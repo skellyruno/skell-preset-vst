@@ -7,7 +7,10 @@ See [main integration status](../../docs/ORIGINAL_FL_INTEGRATION_2026-12-01.md)
 and [observed compatibility](../../docs/ORIGINAL_FL_COMPATIBILITY.md).
 The instructions below describe the older standalone trial harness.
 Use `build-studio-worker.ps1 -RunTests` to exercise the worker path-service
-regressions before building. Current main/native state protocol is version 3.
+regressions before building. Current main/native state protocol is version 4.
+The main rack supports bounded offline rendering; see
+[verified export behavior](../../docs/OFFLINE_EXPORT_2026-12-02.md).
+The separate legacy trial described below retains its historical limitations.
 
 This is a separate test VST3 that can be loaded into Skell Preset using its existing External VST3 slot. It does not replace a stock module or remove the in-process FloopHole guard. Selected installed FL x64 effects use Studio's existing public native SDK host in a separate process; FloopHole runs in a separate JUCE process. Each worker owns the original plugin's actual editor window. The bridge does not load third-party DLLs into FL Studio itself.
 

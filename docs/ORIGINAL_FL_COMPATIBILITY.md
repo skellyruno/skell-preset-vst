@@ -1,7 +1,13 @@
 # Original FL Studio compatibility â€” local development evidence
 
 Windows x64, installed FL Studio 2025, pinned Studio SDK host
-`e215efa9845b8eb07c59801ce68472d20df443cf`, protocol 3, 48 kHz stereo.
+`e215efa9845b8eb07c59801ce68472d20df443cf`, protocol 4, 48 kHz stereo.
+
+The newer main-rack worker supports offline rendering. Limiter, Love Philter,
+Delay 3 and Reeverb 2 passed sample-identical offline/live-path comparisons and
+48/96 kHz processor/project-recall checks. See
+[offline measurements and remaining gates](OFFLINE_EXPORT_2026-12-02.md).
+The short-probe table below records earlier playback evidence.
 
 December 2 update: the final preview also passes automatic inline attachment,
 resize, detach/reopen and audio/state checks for Love Philter and Limiter.
@@ -45,7 +51,8 @@ probe does not certify musical timing. Limiter and Love Philter's original edito
 were tested; other editors and display scaling remain separate gates.
 
 Transport adds 1024 samples (21.33 ms at 48 kHz), in addition to original plugin
-PDC. Offline rendering is unsupported for this trial. State is captured
-asynchronously; immediate DAW saves after a vendor edit need a freshness gate.
+PDC. The matching protocol-4 main-rack worker supports offline rendering;
+physical DAW export remains a separate gate. General state is captured
+asynchronously; immediate DAW saves after a vendor edit still need a freshness gate.
 
 No original-plugin recording, DLL, bank or opaque native state is committed.
