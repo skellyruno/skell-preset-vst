@@ -1,6 +1,9 @@
 # Keep C++ assert() enabled in test Release builds without causing MSVC
 # warning D9025 by passing /UNDEBUG after the global /DNDEBUG.
 # Flags in this subdirectory do not affect the shipping plugin.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME SkellDependencySourceIdentity
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_dependency_identity.py")
 foreach(_config RELEASE RELWITHDEBINFO MINSIZEREL)
     string(REPLACE "/DNDEBUG" "" CMAKE_CXX_FLAGS_${_config} "${CMAKE_CXX_FLAGS_${_config}}")
     string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_${_config} "${CMAKE_CXX_FLAGS_${_config}}")

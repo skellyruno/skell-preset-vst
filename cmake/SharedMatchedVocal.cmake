@@ -18,12 +18,11 @@ if(NOT SKELL_MATCH_GRIDLINE_SOURCE_DIR)
     FetchContent_MakeAvailable(SkellMatchedRoom)
     set(SKELL_MATCH_GRIDLINE_SOURCE_DIR "${skellmatchedroom_SOURCE_DIR}/plugins/ml-plasma/vendor/gridline")
 endif()
-file(READ "${SKELL_MATCH_GRIDLINE_SOURCE_DIR}/src/engine/FullReverbRef.h" _matched_room_text)
-string(REPLACE "\r\n" "\n" _matched_room_text "${_matched_room_text}")
-string(SHA256 _matched_room_sha "${_matched_room_text}")
-if(NOT _matched_room_sha STREQUAL "31445add1155aac3f2ffb88486873ac8a12c5dc084e7ae203aabd592dade8e1b")
-    message(FATAL_ERROR "Matched native room source identity differs")
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/VerifySourceIdentity.cmake")
+# Exact UTF-8 Git blob at bc857c1808378410420cdd40d8585b0be6fbfbb4.
+# Verified against e215efa as well: both revisions contain identical bytes.
+skell_verify_source_identity("${SKELL_MATCH_GRIDLINE_SOURCE_DIR}/src/engine/FullReverbRef.h"
+    "04f44ad634fcf6965f01d9e1862e64d4453ef6540f3198fc2a4341c120f425c7" "Matched native room")
 if(NOT EXISTS "${SKELL_MATCH_CORE_SOURCE_DIR}/SkellCore/include/SkellCore/backends/vocal/NativeVocalStyleChain.h")
     message(FATAL_ERROR "Shared matched vocal headers are missing")
 endif()
