@@ -14,6 +14,7 @@
 #include "ui/SkellSettingsPanel.h"
 #include "ui/SkellIdleDeck.h"
 #include "ui/SkellMatchPanel.h"
+#include "ui/SkellMatchFeedback.h"
 #include "chain/LiveMatchOptimizer.h"
 #include "chain/MatchMixRefinement.h"
 #include "chain/MatchPolish.h"
@@ -36,6 +37,17 @@
 #include <optional>
 
 namespace {
+bool sameMatchSoundState(const juce::MemoryBlock& before,const juce::MemoryBlock& after){
+    auto a=juce::AudioProcessor::getXmlFromBinary(before.getData(),static_cast<int>(before.getSize()));
+    auto b=juce::AudioProcessor::getXmlFromBinary(after.getData(),static_cast<int>(after.getSize()));
+    return a&&b&&skellpreset::matchFeedback::equivalentSound(*a,*b);
+}
+skellpreset::matchFeedback::SlotMask changedMatchSlots(const juce::MemoryBlock& before,const juce::MemoryBlock& after){
+    auto a=juce::AudioProcessor::getXmlFromBinary(before.getData(),static_cast<int>(before.getSize()));
+    auto b=juce::AudioProcessor::getXmlFromBinary(after.getData(),static_cast<int>(after.getSize()));
+    return a&&b?skellpreset::matchFeedback::changedSlots(*a,*b):skellpreset::matchFeedback::SlotMask{};
+}
+
 // Presentation-only hover handles. Click or deliberate axis-aligned drag.
 class WorkspaceEdge final:public juce::Component,public juce::SettableTooltipClient {
 public:
@@ -206,7 +218,7 @@ public:
         undo.onClick=[this]{if(matchPanel.isVisible())closeMatch();restoreHistory(undoStates,redoStates);};
         redo.onClick=[this]{if(matchPanel.isVisible())closeMatch();restoreHistory(redoStates,undoStates);};
         updateHistoryButtons();
-        preset.setButtonText(p.presetName().toUpperCase()+"  ▼");
+        preset.setButtonText(p.presetName().toUpperCase()+"  â–¼");
         preset.onClick=[this]{
             if(matchPanel.isVisible())closeMatch();
             micPanel.setVisible(false);
@@ -217,6 +229,11 @@ public:
         style(matchButton);addAndMakeVisible(matchButton);
         for(auto* b:std::array<juce::Component*,6>{{&preset,&matchButton,&undo,&redo,&settings,&powerButton}})b->setComponentID("header-control");
         addChildComponent(matchPanel);matchPanel.setThemeSource(processor.state);
+        addChildComponent(matchFeedback);
+        matchFeedback.setTargetResolver([this](int physicalSlot){
+            if(!chain.isShowing())return juce::Rectangle<float>{};
+            return getLocalArea(&chain,chain.matchFeedbackBounds(physicalSlot)).toFloat();
+        });
         matchButton.onClick=[this]{if(matchPanel.isVisible())closeMatch();else beginMatch();};
         idle.onMicrophoneMatch=[this]{if(!matchPanel.isVisible())beginMatch();};
         matchPanel.onClose=[this]{closeMatch();};
@@ -363,9 +380,9 @@ public:
         for(auto* s:{&input,&mix,&output})s->onValueChange=[this]{syncMasterReadouts();};
         stereoSeparation.onValueChange=[this]{syncMasterReadouts();};
         syncMasterReadouts();
-        input.setTooltip("Input gain -24 to +24 dB · 0 dB is unity");
-        mix.setTooltip("Global dry / wet mix · 100% is fully processed");
-        output.setTooltip("Output gain -24 to +24 dB · 0 dB is unity");
+        input.setTooltip("Input gain -24 to +24 dB Â· 0 dB is unity");
+        mix.setTooltip("Global dry / wet mix Â· 100% is fully processed");
+        output.setTooltip("Output gain -24 to +24 dB Â· 0 dB is unity");
         sizeSelect.addItemList({"70%","85%","100%","125%"},1);
         const float restored=(float)processor.state.state.getProperty("uiScale",.70f);
         const float available[]{.70f,.85f,1.f,1.25f};
@@ -669,11 +686,16 @@ public:
             HistorySnapshot after;
             return !matchOptimization&&makeSnapshot(after)&&after.state==edited.state&&processor.presetName()==original;
         }
+        if(scene==13){
+            if(!matchOptimization)return false;
+            setTheme(2);dockRack(true);outer.setSize(1168,688);
+        }
         // Only the headless test waits for the owned optimizer. Normal UI
         // polls asynchronously and never blocks the message thread.
         for(int i=0;matchOptimization&&i<3000;++i){juce::Thread::sleep(10);tickMatch();}
         const bool applied=matchPanel.isVisible()&&processor.presetName()=="Match / My Vocal"&&processor.slotType(0)==SkellPresetAudioProcessor::StudioEQFX&&processor.getLatencySamples()==0;
         if(scene==2)return applied;
+        if(scene==13)return applied&&matchFeedback.active()&&selectedTheme==2&&rackOnRight&&outer.getWidth()==1168;
         if(scene==5)return applied&&matchPanel.testRefine();
         if(undo.onClick)undo.onClick();
         const bool undone=processor.presetName()==original;
@@ -682,6 +704,7 @@ public:
         closeMatch();processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);refresh();
         return applied&&undone&&redone;
     }
+    bool advanceMatchFeedbackForScreenshot(float seconds){return matchFeedback.advanceForScreenshot(seconds);}
     void setMatchPageForScreenshot(int page) {
         editingIdle=false;idle.setVisible(false);refresh();
         slot.setMatchPageForScreenshot(page);
@@ -1032,7 +1055,7 @@ public:
             displayed=next;
         }
         if(displayed>=.1f)return false;
-        // Overload colour must update even if a 0.98→1.02 transition
+        // Overload colour must update even if a 0.98â†’1.02 transition
         // leaves all twelve dB-scaled segments illuminated.
         if(meterBars(.98f)!=12 || meterBars(1.02f)!=12 ||
            isMeterOverloaded(.98f) || !isMeterOverloaded(1.02f))
@@ -1534,7 +1557,7 @@ public:
             issues.add("Vocal Feel Suite 16 controls, styles popup, or return automation drag failed");
         if(!slot.testSuiteSpectrumUIForTest())
             issues.add("Vocal Feel Spectrum live input/output UI button or read-only mode failed");
-        // Real stereo audio → APVTS slot 43 → measured GR → exact state
+        // Real stereo audio â†’ APVTS slot 43 â†’ measured GR â†’ exact state
         // snapshot/restore. Never prove a new plugin using UI-only graphics.
         processor.loadFactoryPreset(skellpreset::factoryIndexForRecipe(25)); // zero-PDC tracking factory
         processor.setSlotType(0,SkellPresetAudioProcessor::VocalFeelOptoFX);
@@ -1724,6 +1747,7 @@ public:
             juce::RectanglePlacement::fillDestination);
     }
     void resized() override {
+        matchFeedback.setBounds(getLocalBounds());
         themeButton.setBounds(15,12,53,56);
         chain.setBounds(rackOnRight?939:13,90,216,561);
         // The Advanced footer macro strip is gone: let the module editor
@@ -1825,7 +1849,7 @@ public:
     void syncPresetHeader(){
         const bool open=browser.isVisible();
         preset.setToggleState(open,juce::dontSendNotification);
-        const auto label=processor.presetName().toUpperCase()+(open?"  ▲":"  ▼");
+        const auto label=processor.presetName().toUpperCase()+(open?"  â–²":"  â–¼");
         if(preset.getButtonText()!=label)preset.setButtonText(label);
     }
     void refresh(){
@@ -2149,6 +2173,7 @@ private:
         return true;
     }
     void closeMatch(){
+        matchFeedback.cancel();
         ++matchSession;
         processor.cancelLiveMatch();matchListening=false;
         if(matchFile)matchFile->cancel.store(true,std::memory_order_relaxed);
@@ -2169,6 +2194,7 @@ private:
     }
     void startMatchListening(){
         if(!matchPanel.isVisible()||matchListening)return;
+        matchFeedback.cancel();
         if(matchPolish){HistorySnapshot snapshot;if(!processor.canPolishInput()||!makeSnapshot(snapshot)){matchPanel.update(SkellMatchPanel::Problem,"Insert a fresh empty Skell Preset after your existing vocal effects. Your current rack is unchanged.",0,0,false);return;}matchPolishStart=std::move(snapshot);}
         matchListening=true;matchStarted=juce::Time::getMillisecondCounterHiRes();
         if(!processor.startLiveMatch()){matchListening=false;matchPanel.update(SkellMatchPanel::Problem,"Not enough memory for local analysis. Close other plugins and retry.",0.f,0.f,false);return;}
@@ -2176,6 +2202,7 @@ private:
     }
     struct MatchOptimizationResult {std::atomic<bool> cancel{false},done{false};std::atomic<int> progress{0};skellpreset::liveMatch::Optimization result;skellpreset::liveMatch::Profile target;skellpreset::liveMatch::MixStyle style=skellpreset::liveMatch::MixStyle::Balanced;bool reference=false,refinement=false,polish=false;skellpreset::liveMatch::PolishResult polishResult;skellpreset::liveMatch::MixIntent intent;skellpreset::liveMatch::Profile beat;std::optional<skellpreset::liveMatch::Recipe> previous;HistorySnapshot rackAtStart;};
     void finishMatch(const skellpreset::liveMatch::Profile& profile,bool reference,std::shared_ptr<skellpreset::liveMatch::Audio> audio={},const skellpreset::liveMatch::MixIntent* refinement=nullptr){
+        matchFeedback.cancel();
         processor.cancelLiveMatch();matchListening=false;
         if(!profile.valid()){
             if(!reference){matchDry={};matchAudio.reset();}
@@ -2189,8 +2216,8 @@ private:
         if(!makeSnapshot(job->rackAtStart)){
             matchPanel.update(SkellMatchPanel::Problem,"Save and remove hosted effects before replacing this rack.",0.f,0.f,matchDry.valid());return;
         }
-        if(job->polish&&(!matchPolishStart||matchPolishStart->state!=job->rackAtStart.state||!processor.canPolishInput())){matchPanel.update(SkellMatchPanel::Problem,"Your rack changed during capture. No corrections applied.",1,0,false);return;}
-        if(refinement&&(!matchLastState||job->rackAtStart.state!=matchLastState->state||job->rackAtStart.selectedPreset!=matchLastState->selectedPreset)){
+        if(job->polish&&(!matchPolishStart||!sameMatchSoundState(matchPolishStart->state,job->rackAtStart.state)||!processor.canPolishInput())){matchPanel.update(SkellMatchPanel::Problem,"Your rack changed during capture. No corrections applied.",1,0,false);return;}
+        if(refinement&&(!matchLastState||!sameMatchSoundState(job->rackAtStart.state,matchLastState->state)||job->rackAtStart.selectedPreset!=matchLastState->selectedPreset)){
             matchLastRecipe.reset();matchLastState.reset();matchPanel.setRefinementAvailable(false);
             matchPanel.update(SkellMatchPanel::Problem,"Rack changed since Auto Mix. Your edits are kept. Retry Match to start a new mix.",1.f,0.f,matchDry.valid());return;
         }
@@ -2213,36 +2240,45 @@ private:
             job->done.store(true,std::memory_order_release);
         }));
     }
+    void showMatchFeedback(const skellpreset::matchFeedback::SlotMask& changed){
+        matchFeedback.setBounds(getLocalBounds());
+        const auto centre=matchPanel.getPosition().toFloat()+juce::Point<float>{125.f*matchPanel.getWidth()/600.f,155.f*matchPanel.getHeight()/304.f};
+        matchFeedback.launch(centre,changed,Theme::green,75.f*matchPanel.getWidth()/600.f);
+    }
     void applyOptimizedMatch(const MatchOptimizationResult& job){
         if(job.polish){
             const auto& polish=job.polishResult;
             if(!polish.valid){matchPanel.update(SkellMatchPanel::Problem,"Need more audible vocal phrases. No changes applied.",1,0,false);return;}
             if(!polish.changed){matchPanel.update(SkellMatchPanel::Done,"No safe improvement found. Your mix stays exactly as it is.",1,0,false);return;}
             prepareHistory();
-            if(!pendingHistory||pendingHistory->state!=job.rackAtStart.state||!processor.canPolishInput()){pendingHistory.reset();matchPanel.update(SkellMatchPanel::Problem,"Rack changed during analysis. Your mix is unchanged.",1,0,false);return;}
+            if(!pendingHistory||!sameMatchSoundState(pendingHistory->state,job.rackAtStart.state)||!processor.canPolishInput()){pendingHistory.reset();matchPanel.update(SkellMatchPanel::Problem,"Rack changed during analysis. Your mix is unchanged.",1,0,false);return;}
             const auto status=processor.applyMatchPolish(polish.settings);
             if(status.failed()){pendingHistory.reset();matchPanel.update(SkellMatchPanel::Problem,status.getErrorMessage(),1,0,false);return;}
+            HistorySnapshot applied;const bool captured=makeSnapshot(applied);
+            const auto changed=captured?changedMatchSlots(pendingHistory->state,applied.state):skellpreset::matchFeedback::SlotMask{};
             commitHistory();refresh();matchPanel.setRefinementAvailable(false);
-            matchPanel.update(SkellMatchPanel::Done,"Small verified tone, dynamics or sibilance corrections added. Undo or bypass to compare.",1,0,false);matchPanel.toFront(true);return;
+            matchPanel.update(SkellMatchPanel::Done,"Small verified tone, dynamics or sibilance corrections added. Undo or bypass to compare.",1,0,false);matchPanel.toFront(true);showMatchFeedback(changed);return;
         }
         const auto& o=job.result;
         if(!o.valid&&job.refinement){matchPanel.update(SkellMatchPanel::Done,"Request did not improve both phrases. Current rack kept. Try another refinement.",1.f,0.f,true);return;}
         if(!o.valid){matchPanel.update(SkellMatchPanel::Problem,o.referenceRejected?"Reference level, tone, space or stereo character is outside this rack match. Your rack is unchanged.":"No verified improvement on both vocal phrases. Try a longer or clearer dry vocal.",1.f,0.f,matchDry.valid());return;}
         prepareHistory();
         if(!pendingHistory){matchPanel.update(SkellMatchPanel::Problem,"Save and remove hosted effects before replacing this rack.",0.f,0.f,matchDry.valid());return;}
-        if(pendingHistory->state!=job.rackAtStart.state||pendingHistory->selectedPreset!=job.rackAtStart.selectedPreset){
+        if(!sameMatchSoundState(pendingHistory->state,job.rackAtStart.state)||pendingHistory->selectedPreset!=job.rackAtStart.selectedPreset){
             pendingHistory.reset();matchLastRecipe.reset();matchLastState.reset();matchPanel.setRefinementAvailable(false);
             matchPanel.update(SkellMatchPanel::Problem,"Rack changed during analysis. Your edits are kept. Retry Match when ready.",1.f,0.f,matchDry.valid());return;
         }
         const auto result=processor.applyLiveMatch(matchDry,job.reference?&job.target:nullptr,&o.recipe);
         if(result.failed()){pendingHistory.reset();matchPanel.update(SkellMatchPanel::Problem,result.getErrorMessage(),0.f,0.f,matchDry.valid());return;}
+        HistorySnapshot applied;const bool captured=makeSnapshot(applied);
+        const auto changed=captured?changedMatchSlots(pendingHistory->state,applied.state):skellpreset::matchFeedback::SlotMask{};
         commitHistory();refresh();
         const auto detail=o.focusMode==7?juce::String("Conservative dynamics mix. Level preserved and peaks checked. Audition in your DAW."):juce::String(job.reference?"Reference":skellpreset::liveMatch::guideFor(job.style).name)+" / "+juce::String(o.tested)+" candidates. Feature score "+juce::String(o.dryHoldout,1)+" to "+juce::String(o.holdoutFinal,1)+". Audition in your DAW.";
         matchLastState.reset();matchLastRecipe.reset();
-        if(!job.reference){HistorySnapshot applied;if(makeSnapshot(applied)){matchLastState=std::move(applied);matchLastRecipe=o.recipe;matchIntent=job.intent;}}
+        if(!job.reference&&captured){matchLastState=std::move(applied);matchLastRecipe=o.recipe;matchIntent=job.intent;}
         matchLastDetail=detail;matchPanel.setRefinementAvailable(matchLastRecipe.has_value());
         matchPanel.update(SkellMatchPanel::Done,detail,1.f,0.f,true);
-        matchPanel.toFront(true);
+        matchPanel.toFront(true);showMatchFeedback(changed);
     }
     void tickMatch(){
         if(!matchPanel.isVisible())return;
@@ -2265,7 +2301,7 @@ private:
         const auto seconds=(juce::Time::getMillisecondCounterHiRes()-matchStarted)*.001;
         if(seconds>45.){processor.cancelLiveMatch();matchListening=false;matchPanel.update(SkellMatchPanel::Problem,receiving?"Not enough audible vocal. Raise mic gain or choose Dry File.":"No input from the host. Enable your mixer mic input and monitoring, or choose Dry File.",0.f,0.f,false);return;}
         const bool more=seconds>6.&&profile.active<4.f;
-        const auto guidance=!receiving?juce::String("Waiting for DAW input. Enable mic monitoring or play a clip."):profile.elapsed==0.f?juce::String("Mic armed — start singing or speaking."):juce::String(profile.active,1)+" / 4.0 s audible. "+(more?"Keep singing or speaking.":"Collecting your vocal.");
+        const auto guidance=!receiving?juce::String("Waiting for DAW input. Enable mic monitoring or play a clip."):profile.elapsed==0.f?juce::String("Mic armed â€” start singing or speaking."):juce::String(profile.active,1)+" / 4.0 s audible. "+(more?"Keep singing or speaking.":"Collecting your vocal.");
         matchPanel.update(more?SkellMatchPanel::More:SkellMatchPanel::Listening,guidance,
             std::min(profile.active/4.f,profile.elapsed/6.f),processor.getInputPeak(),false);
     }
@@ -2393,6 +2429,7 @@ private:
     unsigned lastScopeFrameTimeMs=0u;
     SkellActionButton preset,matchButton,undo,redo,record,micButton;
     SkellMatchPanel matchPanel;
+    SkellMatchFeedback matchFeedback;
     std::unique_ptr<juce::FileChooser> matchChooser;
     std::uint64_t matchSession=0;
     skellpreset::liveMatch::Profile matchBeat;
@@ -2489,6 +2526,7 @@ bool SkellPresetAudioProcessorEditor::configureBrowserForScreenshot(int page,int
     return canvas->configureBrowserForScreenshot(page,width,height,list);
 }
 bool SkellPresetAudioProcessorEditor::smartMatchForScreenshot(int scene){return canvas->smartMatchForScreenshot(scene);}
+bool SkellPresetAudioProcessorEditor::advanceMatchFeedbackForScreenshot(float seconds){return canvas->advanceMatchFeedbackForScreenshot(seconds);}
 void SkellPresetAudioProcessorEditor::setMatchPageForScreenshot(int page) {
     canvas->setMatchPageForScreenshot(page);
 }

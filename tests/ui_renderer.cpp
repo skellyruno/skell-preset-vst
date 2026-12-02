@@ -4,6 +4,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/ui/FlPresetImportUI.h"
 #include "../Source/ui/SkellAuxRacksPage.h"
+#include "../Source/ui/MatchFeedbackState.h"
 #include "../Source/chain/AlchemistNativePreset.h"
 #include "../Source/chain/NativeSoundMatchTrials.h"
 #include "../Source/chain/VocalFeelRecipes.h"
@@ -37,7 +38,7 @@ constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 } // namespace
 
 int main(int argc, char** argv) {
-    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,originalAudit=false,auxRackAudit=false;
+    bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,originalAudit=false,auxRackAudit=false,matchFeedbackAudit=false;
     juce::String argument="ui-screenshots",flFixtures;
     for(int i=1;i<argc;++i) {
         if(juce::String(argv[i])=="--output"){
@@ -48,6 +49,7 @@ int main(int argc, char** argv) {
         }
         if(juce::String(argv[i])=="--full")quick4=false;
         if(juce::String(argv[i])=="--motion-audit")motionAudit=true;
+        if(juce::String(argv[i])=="--match-feedback-audit")matchFeedbackAudit=true;
         if(juce::String(argv[i])=="--release-audit"){releaseAudit=true;quick4=false;}
         if(juce::String(argv[i])=="--quick4")quick4=true; // compatibility with older launchers
         if(juce::String(argv[i])=="--extras")extras=true;
@@ -781,6 +783,30 @@ int main(int argc, char** argv) {
             }
             processor.requestSlotVisual(-1);processor.loadFactoryPreset(0);
         }
+        if(matchFeedbackAudit){
+            // Real capture/optimization/application, including a presentation
+            // change during analysis. Frozen times sample only the UI trail.
+            editor.setSize(818,482);
+            if(!editor.smartMatchForScreenshot(13)){std::fprintf(stderr,"Match presentation-change/application regression failed\n");++failures;}
+            else {
+                juce::MemoryBlock before,after;processor.getStateInformation(before);
+                for(bool right:{false,true})for(int width:{818,1168,1460}){
+                    editor.dockRackForScreenshot(right);
+                    for(float time:{.40f,.88f}){
+                        const bool active=editor.advanceMatchFeedbackForScreenshot(time);
+                        const auto shot=skellcore::ui::headless::capture(editor,width,juce::roundToInt(width*688./1168.));
+                        const auto name="match-feedback-"+juce::String(right?"right-":"left-")+juce::String(width)+(time<.5f?"-stream.png":"-arrival.png");
+                        if(!active||!shot.image.isValid()||!skellcore::ui::headless::writePng(shot.image,folder.getChildFile(name))){std::fprintf(stderr,"Match feedback capture failed: %s\n",name.toRawUTF8());++failures;}
+                    }
+                }
+                processor.getStateInformation(after);
+                const auto a=juce::AudioProcessor::getXmlFromBinary(before.getData(),static_cast<int>(before.getSize()));
+                const auto b=juce::AudioProcessor::getXmlFromBinary(after.getData(),static_cast<int>(after.getSize()));
+                if(!a||!b||!skellpreset::matchFeedback::equivalentSound(*a,*b)){std::fprintf(stderr,"Match animation changed sound state\n");++failures;}
+            }
+            if(!editor.smartMatchForScreenshot(6)){std::fprintf(stderr,"Match real parameter-edit protection failed\n");++failures;}
+            processor.loadFactoryPreset(0);
+        }
         // Local-only temporal evidence. Each frame is the real editor after
         // 1536 new samples (32ms at 48k), not an interpolated screenshot.
         if(motionAudit){
@@ -833,9 +859,17 @@ int main(int argc, char** argv) {
                 std::printf("Perf %s: update p50 %.3f p95 %.3f; paint p50 %.3f p95 %.3f; total p50 %.3f p95 %.3f max %.3f ms\n",view.first,u[0],u[1],p[0],p[1],t[0],t[1],t[2]);
                 if(changedFrames<30)++failures;
                 if(stage){
+                    for(int width:{818,1168,1460}){
+                        const auto live=skellcore::ui::headless::capture(editor,width,juce::roundToInt(width*688./1168.));
+                        if(!live.image.isValid()||!skellcore::ui::headless::writePng(live.image,motionFolder.getChildFile("live-"+juce::String(width)+".png")))++failures;
+                    }
                     for(int frame=64;frame<128;++frame){for(int block=0;block<3;++block){probe.clear();processor.processBlock(probe,midi);}editor.updateStageForScreenshot(frame*32.);}
                     const auto rest=skellcore::ui::headless::capture(editor,1168,688);
                     if(!rest.image.isValid()||!skellcore::ui::headless::writePng(rest.image,motionFolder.getChildFile("rest.png")))++failures;
+                    for(int width:{818,1168,1460}){
+                        const auto still=skellcore::ui::headless::capture(editor,width,juce::roundToInt(width*688./1168.));
+                        if(!still.image.isValid()||!skellcore::ui::headless::writePng(still.image,motionFolder.getChildFile("rest-"+juce::String(width)+".png")))++failures;
+                    }
                 }
             }
             processor.requestSlotVisual(-1);processor.loadFactoryPreset(0);

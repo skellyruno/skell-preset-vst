@@ -158,6 +158,12 @@ constexpr int rowStart=47, rowStep=51, rowHeight=45;
 constexpr int addTop=472, addHeight=33;
 constexpr int dockTop=510;
 }
+juce::Rectangle<int> ChainPanel::matchFeedbackBounds(int physicalSlot) const {
+    if(physicalSlot<0)return {10,4,196,36};
+    for(int row=scrollOffset;row<juce::jmin(mainSlotCount(),scrollOffset+visibleRows);++row)
+        if(mainSlotIdAt(row)==physicalSlot)return {10,rowStart+(row-scrollOffset)*rowStep,196,rowHeight};
+    return {};
+}
 void ChainPanel::openSidechainTargets() {
     cancelPointerGestures();
     if(onRoutingRequest)onRoutingRequest(-1);

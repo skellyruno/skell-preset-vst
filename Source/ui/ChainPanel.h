@@ -63,6 +63,7 @@ public:
         return mainSlotCount()>visibleRows;
     }
     int scrollPositionForTest() const noexcept {return scrollOffset;}
+    juce::Rectangle<int> matchFeedbackBounds(int physicalSlot) const;
     std::function<void(int)> onSelection;
     std::function<void()> onClearSelection; // click empty rack to show idle visual
     // Double-clicking an effect opens the searchable replacement overlay.

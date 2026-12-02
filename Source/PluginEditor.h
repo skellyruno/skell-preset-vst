@@ -14,6 +14,7 @@ public:
     void selectRackSlotForScreenshot(int physicalSlot,int scrollOffset);
     void setMatchPageForScreenshot(int page);
     bool smartMatchForScreenshot(int scene);
+    bool advanceMatchFeedbackForScreenshot(float seconds);
     bool configureBrowserForScreenshot(int page,int width,int height,bool list=false);
     void setSuiteForScreenshot(int page,bool stylesOpen);
     void setSuiteSpectrumForScreenshot(bool enabled);
