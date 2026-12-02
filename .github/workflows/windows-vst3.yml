@@ -42,6 +42,16 @@ jobs:
     needs: portable-tests
     steps:
       - uses: actions/checkout@v5
+      - name: Parse fixed speech script without starting microphone
+        shell: pwsh
+        run: |
+          $source = Get-Content -Raw Source/ui/VoiceSpeechScript.h
+          $m = [regex]::Match($source, '(?s)R"SKELLPS\((.*?)\)SKELLPS"')
+          if (-not $m.Success) { throw 'Missing speech literal' }
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseInput($m.Groups[1].Value, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
       - name: Configure JUCE 8 and SkellCore
         run: cmake -S . -B build -A x64 -DSKELL_PRESET_ALCHEMIST_RENDERER=ON -DSKELL_PRESET_BUILD_UI_RENDERER=ON
       - name: Compile Windows VST3, regression fixtures and real UI renderer

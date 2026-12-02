@@ -177,3 +177,9 @@ add_test(NAME SkellPresetVoiceBatchCommandTest COMMAND SkellPresetVoiceBatchComm
 add_executable(SkellPresetVoiceConversationTest test_voice_conversation.cpp)
 target_compile_features(SkellPresetVoiceConversationTest PRIVATE cxx_std_17)
 add_test(NAME SkellPresetVoiceConversationTest COMMAND SkellPresetVoiceConversationTest)
+
+# Compile the Windows speech literal on every platform, even when capture is disabled.
+add_executable(SkellPresetVoiceSpeechScriptTest test_voice_speech_script.cpp)
+target_include_directories(SkellPresetVoiceSpeechScriptTest PRIVATE "../Source/ui")
+target_compile_features(SkellPresetVoiceSpeechScriptTest PRIVATE cxx_std_17)
+add_test(NAME SkellPresetVoiceSpeechScriptTest COMMAND SkellPresetVoiceSpeechScriptTest)
