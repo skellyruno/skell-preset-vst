@@ -330,7 +330,7 @@ PresetBrowser::LibrarySnapshot PresetBrowser::collectLibrary(
     juce::Array<juce::File> files;
     folder.findChildFiles(files,juce::File::findFiles,false,"*.skellpreset");
     for(const auto& item:files)
-        if(item.getSize()>0 && item.getSize()<=4*1024*1024)
+        if(item.getSize()>0 && item.getSize()<=skellpreset::package::maxArchiveBytes)
             result.files.push_back(item);
     std::sort(result.files.begin(),result.files.end(),
         [](const juce::File& a,const juce::File& b) {

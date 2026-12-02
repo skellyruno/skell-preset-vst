@@ -5,12 +5,13 @@
 #include "NativeFlSerialization.h"
 #include "../host/HostedNativeFL.h"
 #include "FlMixerArchive.h"
+#include "PresetStateResources.h"
 #include <cmath>
 #include <memory>
+#include <juce_cryptography/juce_cryptography.h>
 
 namespace skellpreset::package {
 namespace {
-constexpr juce::int64 maxArchiveBytes = 4 * 1024 * 1024;
 constexpr juce::int64 maxJsonBytes = 256 * 1024;
 
 bool finiteRange(float value, float low, float high) noexcept {
@@ -41,12 +42,25 @@ bool hasJsonProperty(const juce::var& object, const char* name) {
     const auto* dynamic = object.getDynamicObject();
     return dynamic != nullptr && dynamic->hasProperty(juce::Identifier(name));
 }
+bool boundedMetadata(const juce::String& text){
+    int depth=0;bool quoted=false,escaped=false;
+    for(const auto* cursor=text.toRawUTF8();*cursor;++cursor){const auto c=*cursor;
+        if(quoted){
+            if(escaped){if(c=='u'&&std::strncmp(cursor+1,"0000",4)==0)return false;escaped=false;}
+            else if(c=='\\')escaped=true;else if(c=='"')quoted=false;
+        }else if(c=='"')quoted=true;
+        else if(c=='{'||c=='['){if(++depth>32)return false;}
+        else if(c=='}'||c==']'){if(--depth<0)return false;}
+    }
+    return !quoted&&depth==0;
+}
 
 juce::Result validate(const Document& d) {
     if (! validText(d.name, 96) || ! validText(d.author, 96)
         || ! validText(d.bank, 64)) return juce::Result::fail("Invalid preset name, author or bank");
     if(d.originalFlMixer.isNotEmpty()&&!flimport::decodeMixerArchive(d.originalFlMixer))return juce::Result::fail("Invalid original FL mixer archive");
-    if (d.mode < 0 || d.mode > 3 || d.activeSlotCount < legacySlotCount
+    if (d.stereoSeparation < -96 || d.stereoSeparation > 96
+        || d.mode < 0 || d.mode > 3 || d.activeSlotCount < legacySlotCount
         || d.activeSlotCount > slotCount || ! finiteRange(d.inputDb, -24, 24)
         || ! finiteRange(d.mix, 0, 1) || ! finiteRange(d.outputDb, -24, 24)
         || d.micPreInput < 0 || d.micPreInput > 3
@@ -210,7 +224,7 @@ juce::Result fromJson(const juce::var& root, Document& out) {
     if (! root.isObject()) return juce::Result::fail("preset.json must be an object");
     Document candidate;
     int version=0;
-    if (! decodeInteger(root.getProperty("schemaVersion", {}), 1, schemaVersion, version))
+    if (! decodeInteger(root.getProperty("schemaVersion", {}), 1, resourceSchemaVersion, version))
         return juce::Result::fail("Unsupported schema version");
     if (version == 1) candidate.activeSlotCount = legacySlotCount;
     else if (! decodeInteger(root.getProperty("activeSlotCount", {}),
@@ -502,12 +516,18 @@ juce::Result write(const juce::File& target,const Document& document) {
     if (! target.hasFileExtension(".skellpreset"))
         return juce::Result::fail("Choose a .skellpreset file");
     if (auto status=validate(document);status.failed())return status;
-    const auto json=juce::JSON::toString(toJson(document), true);
-    if (json.getNumBytesAsUTF8() > maxJsonBytes)
-        return juce::Result::fail("Preset JSON exceeds size limit");
+    auto metadata=toJson(document);
+    auto json=juce::JSON::toString(metadata, true);
     juce::ZipFile::Builder builder;
+    std::vector<resources::Member> members;
+    if(json.getNumBytesAsUTF8()>maxJsonBytes){
+        if(auto status=resources::encode(metadata,members);status.failed())return status;
+        json=juce::JSON::toString(metadata,true);
+        if(json.getNumBytesAsUTF8()>maxJsonBytes)return juce::Result::fail("Preset metadata exceeds size limit");
+    }
     builder.addEntry(new juce::MemoryInputStream(json.toRawUTF8(), (size_t)json.getNumBytesAsUTF8(), true),
                      6, "preset.json", juce::Time::getCurrentTime());
+    for(const auto& member:members)builder.addEntry(new juce::MemoryInputStream(member.text.toRawUTF8(),member.text.getNumBytesAsUTF8(),true),6,member.file,juce::Time::getCurrentTime());
     juce::TemporaryFile temp(target);
     {
         auto output=temp.getFile().createOutputStream();
@@ -515,24 +535,37 @@ juce::Result write(const juce::File& target,const Document& document) {
         if (! builder.writeToStream(*output,nullptr))return juce::Result::fail("ZIP writer failed");
         output->flush();
         if (output->getStatus().failed())return juce::Result::fail("Preset write failed");
+        if(output->getPosition()>maxArchiveBytes)return juce::Result::fail("Preset archive exceeds size limit");
     }
     if (! temp.overwriteTargetFileWithTemporary())return juce::Result::fail("Could not atomically save preset");
     return juce::Result::ok();
 }
 
 static juce::Result readArchive(juce::ZipFile& archive,Document& result) {
-    if (archive.getNumEntries()!=1)return juce::Result::fail("Only preset.json is supported");
-    const auto* entry=archive.getEntry(0);
+    if(archive.getNumEntries()<1||archive.getNumEntries()>resources::maxEntries)return juce::Result::fail("Invalid preset archive member count");
+    juce::StringArray names;juce::int64 expanded=0;
+    for(int i=0;i<archive.getNumEntries();++i){const auto* member=archive.getEntry(i);
+        if(!member||member->isSymbolicLink||member->uncompressedSize<=0||names.contains(member->filename))return juce::Result::fail("Invalid or duplicate preset archive member");
+        names.add(member->filename);const auto limit=member->filename=="preset.json"?maxJsonBytes:resources::maxMemberBytes;
+        if(member->uncompressedSize>limit)return juce::Result::fail("Preset archive member exceeds size limit");
+        expanded+=member->uncompressedSize;if(expanded>resources::maxTotalBytes+maxJsonBytes)return juce::Result::fail("Preset expansion budget exceeded");
+    }
+    const int metadata=archive.getIndexOfFileName("preset.json",false);
+    if(metadata<0)return juce::Result::fail("Preset metadata is missing");
+    const auto* entry=archive.getEntry(metadata);
     if (! entry || entry->filename!="preset.json" || entry->isSymbolicLink
         || entry->uncompressedSize<=0 || entry->uncompressedSize>maxJsonBytes)
         return juce::Result::fail("Invalid or unsafe archive entry");
-    std::unique_ptr<juce::InputStream> stream(archive.createStreamForEntry(0));
+    std::unique_ptr<juce::InputStream> stream(archive.createStreamForEntry(metadata));
     if (! stream)return juce::Result::fail("Corrupted preset archive");
     juce::MemoryBlock data;
     stream->readIntoMemoryBlock(data, (size_t)maxJsonBytes+1);
     if (data.getSize()!=(size_t)entry->uncompressedSize)
         return juce::Result::fail("Truncated or oversized preset JSON");
-    const auto document=juce::JSON::parse(juce::String::fromUTF8((const char*)data.getData(),(int)data.getSize()));
+    const auto text=juce::String::fromUTF8(static_cast<const char*>(data.getData()),static_cast<int>(data.getSize()));
+    if(text.getNumBytesAsUTF8()!=data.getSize()||std::memcmp(text.toRawUTF8(),data.getData(),data.getSize())!=0||!boundedMetadata(text))return juce::Result::fail("Invalid preset text encoding or nesting");
+    auto document=juce::JSON::parse(text);
+    if(auto status=resources::decode(document,archive,metadata);status.failed())return status;
     return fromJson(document,result);
 }
 juce::Result read(const juce::File& source,Document& result) {

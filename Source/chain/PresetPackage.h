@@ -4,6 +4,8 @@
 
 namespace skellpreset::package {
 constexpr int schemaVersion = 2;
+constexpr int resourceSchemaVersion = 3;
+constexpr juce::int64 maxArchiveBytes = 52ll * 1024 * 1024;
 constexpr int legacySlotCount = 10;
 constexpr int slotCount = 16;
 constexpr int parameterCount = 16;
