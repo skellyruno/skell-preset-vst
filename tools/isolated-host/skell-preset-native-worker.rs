@@ -177,7 +177,6 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
     let mut plugin=match Plugin::load(&dll,root,(*s).rate,Q){Ok(p)=>p,Err(e)=>{write_host_trace();failure(s,&e.to_string());return false}};
     if plugin.info.is_generator()||plugin.info.no_process(){failure(s,"Selected native plugin is a generator or does not process effect audio.");return false}
     let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)&1!=0;
-    plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);plugin.set_enabled(true);plugin.set_playing(playing);
     // Restore while unpublished, before measuring the plugin's resulting PDC.
     if (*s).state_command.load(Acquire)==4 {
         let n=(*s).state_size as usize;
@@ -187,6 +186,11 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
         if !plugin.restore_state(data){failure(s,"Original SDK rejected or stopped while restoring its state.");return false}
         (*s).state_command.store(6,Release);
     }
+    // Both fresh and restored effects start with the same reset DSP clock.
+    // In particular Love Philter otherwise starts its envelope/pattern at a
+    // different phase after state restore than after a fresh DLL load.
+    plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);
+    plugin.set_enabled(true);plugin.dispatch(os_native::abi::dispatch::FLUSH,0,0);plugin.set_playing(playing);
     (*s).sdk_version.store(plugin.info.sdk_version as u32,Release);
     let latency=plugin.latency();if latency>64512||plugin.stopped().is_some(){return false}
     (*s).latency.store(latency,Release);(*s).status.store(1,Release);
