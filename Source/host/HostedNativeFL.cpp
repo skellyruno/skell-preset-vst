@@ -7,15 +7,18 @@
 #include <new>
 namespace skellpreset::host {
 struct HostedNativeFL::Impl {
+    static constexpr const char* offlineError="Offline export failed: original worker stopped, stalled, or returned invalid audio. Output silenced; reload the effect.";
     struct Entry {
         OriginalFLState saved;
         std::atomic<int> latency{static_cast<int>(isolated::delayFrames)};
         std::atomic<bool> offline{false};
+        std::atomic<bool> offlineFailed{false};
         std::atomic<unsigned> received{0},missed{0};
         juce::String message="Starting original FL effect...";
        #if JUCE_WINDOWS
         isolated::Mapping mapping;
         isolated::WorkerProcess process;
+        isolated::AudioSignals signals;
         isolated::AudioEndpoint endpoint;
         isolated::WorkerWatchdog watchdog;
         unsigned audioLatency=~0u;
@@ -62,6 +65,7 @@ public:
         auto next=std::make_unique<Entry>();next->saved=saved;
         const auto key="Local\\SkellTrial-"+juce::Uuid().toString();
         if(!next->mapping.create(key,static_cast<std::uint32_t>(rate)))return juce::Result::fail("Could not create isolated audio mapping.");
+        if(!next->signals.create(key))return juce::Result::fail("Could not create isolated audio signals.");
         if(payload.isNotEmpty()){
             auto bytes=decodePayload(payload);
             auto& shared=*next->mapping.shared;shared.stateSize=static_cast<std::uint32_t>(bytes->getSize());
@@ -91,6 +95,63 @@ public:
     }
     void detach(int slot){if(slot>=0&&slot<16){const auto k=static_cast<std::size_t>(slot);std::lock_guard<std::mutex> lock(lifecycle);pending[k].reset();loadEvents[k]=0;active[k].store(nullptr,std::memory_order_seq_cst);}}
     void detachAll(){for(int s=0;s<16;++s)detach(s);}
+    bool prepareOffline(const std::array<OriginalFLState,16>& requested,double rate,int budget){
+       #if JUCE_WINDOWS
+        auto wanted=requested;std::array<bool,16> blocked{},started{};
+        // Preparation is outside realtime processing. Serialize control-mailbox
+        // ownership with the normal message-thread state poll, and request a
+        // fresh save before tearing down a live editor/worker for export.
+        {
+            std::lock_guard<std::mutex> lock(lifecycle);
+            for(std::size_t i=0;i<wanted.size();++i){
+                auto* e=active[i].load(std::memory_order_seq_cst);
+                if(wanted[i].identity.isEmpty()||!e||e->saved.identity!=wanted[i].identity||e->saved.installation!=wanted[i].installation)continue;
+                auto& shared=*e->mapping.shared;const auto deadline=GetTickCount64()+5000;
+                bool fresh=false,issued=false;
+                while(GetTickCount64()<deadline&&e->process.isRunning()&&shared.status.load(std::memory_order_acquire)==isolated::online){
+                    const auto command=shared.stateCommand.load(std::memory_order_acquire);
+                    if(command==isolated::stateSaved){
+                        if(issued){
+                            if(shared.stateSize>0&&shared.stateSize<=isolated::maxStateBytes){
+                                wanted[i]=e->saved;wanted[i].payload=juce::MemoryBlock(shared.stateData.data(),shared.stateSize).toBase64Encoding();fresh=true;
+                            }
+                            shared.stateCommand.store(isolated::stateIdle,std::memory_order_release);break;
+                        }
+                        shared.stateCommand.store(isolated::stateIdle,std::memory_order_release);
+                    }else if(command==isolated::stateRestored)shared.stateCommand.store(isolated::stateIdle,std::memory_order_release);
+                    else if(command==isolated::stateIdle){shared.stateCommand.store(isolated::stateSave,std::memory_order_release);e->signals.notify();issued=true;}
+                    else if(command==isolated::stateError)break;
+                    juce::Thread::sleep(1);
+                }
+                if(!fresh){blocked[i]=true;loadErrors[i]="Offline preparation could not capture fresh original FL settings. Reload the effect; its export output is silenced.";e->process.kill();}
+            }
+        }
+        detachAll();
+        for(int i=0;i<16;++i)if(!blocked[static_cast<std::size_t>(i)]&&wanted[static_cast<std::size_t>(i)].identity.isNotEmpty()){
+            const auto result=restore(i,wanted[static_cast<std::size_t>(i)],rate);
+            if(result.wasOk())started[static_cast<std::size_t>(i)]=true;
+            else {std::lock_guard<std::mutex> lock(lifecycle);loadErrors[static_cast<std::size_t>(i)]=result.getErrorMessage();blocked[static_cast<std::size_t>(i)]=true;}
+        }
+        const auto deadline=GetTickCount64()+15000;
+        for(;;){
+            poll(budget);
+            bool waiting=false;
+            {std::lock_guard<std::mutex> lock(lifecycle);for(std::size_t i=0;i<started.size();++i)waiting|=started[i]&&pending[i]!=nullptr;}
+            if(!waiting||GetTickCount64()>=deadline)break;
+            juce::Thread::sleep(1);
+        }
+        bool ready=true;
+        {std::lock_guard<std::mutex> lock(lifecycle);
+            for(std::size_t i=0;i<started.size();++i){
+                if(pending[i]){pending[i].reset();loadErrors[i]="Original FL worker timed out while preparing offline export. Reload the effect.";}
+                if(blocked[i]||(wanted[i].identity.isNotEmpty()&&!active[i].load(std::memory_order_seq_cst)))ready=false;
+            }
+        }
+        return ready;
+       #else
+        juce::ignoreUnused(requested,rate,budget);return false;
+       #endif
+    }
     int consumeLoadEvent(int slot){std::lock_guard<std::mutex> lock(lifecycle);auto& event=loadEvents[static_cast<std::size_t>(slot)];const int result=event;event=0;return result;}
     int totalLatency(){ReadScope read(*this);int total=0;for(int s=0;s<16;++s)if(active[static_cast<std::size_t>(s)].load())total+=read.latency(s);return total;}
     void poll(int budget=65536){
@@ -106,9 +167,9 @@ public:
             auto& s=*e->mapping.shared;const auto status=s.status.load(std::memory_order_acquire);
             if(!e->process.isRunning()||(status==isolated::starting&&now-e->launched>15000u)||
                (status==isolated::online&&e->watchdog.stalled(s.heartbeat.load(std::memory_order_acquire),now))){
-                s.status.store(isolated::failed,std::memory_order_release);e->process.kill();e->message=workerError(s,"Original FL worker stopped or timed out. Stop playback and reload.");failPending();continue;
+                s.status.store(isolated::failed,std::memory_order_release);e->process.kill();e->message=e->offlineFailed.load()?offlineError:workerError(s,"Original FL worker stopped or timed out. Stop playback and reload.");failPending();continue;
             }
-            if(status==isolated::failed||status==isolated::stopped){e->message=workerError(s,"Original effect failed in its isolated worker. Saved state retained; stop playback and reload.");failPending();continue;}
+            if(status==isolated::failed||status==isolated::stopped){e->message=e->offlineFailed.load()?offlineError:workerError(s,"Original effect failed in its isolated worker. Saved state retained; stop playback and reload.");failPending();continue;}
             if(status!=isolated::online)continue;
             // A new selection is not published until its initial native state
             // has also been captured. Undo and immediate preset save must not
@@ -139,7 +200,7 @@ public:
                 s.stateCommand.store(isolated::stateIdle,std::memory_order_release);
             }else if(command==isolated::stateRestored)s.stateCommand.store(isolated::stateIdle,std::memory_order_release);
             if(s.stateCommand.load()==isolated::stateIdle&&now-e->lastSave>=250u){s.stateCommand.store(isolated::stateSave,std::memory_order_release);e->lastSave=now;}
-            e->message=e->offline.load()?"Offline export is unsupported for original FL workers. Use real-time capture.":
+            e->message=e->offline.load()?"Original FL effect online / offline export / "+juce::String(e->latency.load())+" samples":
                 command==isolated::stateError?"Original editor/audio online; plugin state capture failed.":"Original FL effect online / isolated worker / "+juce::String(e->latency.load())+" samples";
         }
        #endif
@@ -185,13 +246,17 @@ public:
         int latency(int slot)const noexcept {return latencies[static_cast<std::size_t>(slot)];}
         bool process(int slot,float* l,float* r,int n,double bpm,bool playing,bool offline)noexcept {
            #if JUCE_WINDOWS
-            auto* e=entries[static_cast<std::size_t>(slot)];if(!e)return false;
+            auto* e=entries[static_cast<std::size_t>(slot)];
+            if(!e){if(offline){std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);return true;}return false;}
             auto& s=*e->mapping.shared;e->offline.store(offline,std::memory_order_relaxed);
-            s.tempoMilli.store(isolated::tempoMilliBpm(bpm),std::memory_order_relaxed);s.playing.store(playing?1u:0u,std::memory_order_relaxed);
+            s.tempoMilli.store(isolated::tempoMilliBpm(bpm),std::memory_order_relaxed);s.playing.store((playing?isolated::playingFlag:0u)|(offline?isolated::offlineFlag:0u),std::memory_order_relaxed);
             const auto native=static_cast<unsigned>(latency(slot))-isolated::delayFrames;
             if(e->audioLatency!=native){e->endpoint.reset(native,true);e->audioLatency=native;}
-            if(offline){for(int i=0;i<n;++i)l[i]=r[i]=0.f;return true;}
-            e->endpoint.process(s,l,r,static_cast<unsigned>(n));
+            if(offline){
+                const bool ok=!e->offlineFailed.load(std::memory_order_relaxed)&&e->endpoint.processOffline(s,l,r,static_cast<unsigned>(n),
+                    [&](std::uint32_t sequence){return e->signals.await(s,sequence,e->process);},[&]{e->signals.notify();});
+                if(!ok){std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);if(!e->offlineFailed.exchange(true,std::memory_order_relaxed)){s.quit.store(1,std::memory_order_release);s.status.store(isolated::failed,std::memory_order_release);e->process.kill();}}
+            }else e->endpoint.process(s,l,r,static_cast<unsigned>(n));
             e->received.store(e->endpoint.receivedPackets(),std::memory_order_relaxed);e->missed.store(e->endpoint.missingPackets(),std::memory_order_relaxed);return true;
            #else
             juce::ignoreUnused(slot,l,r,n,bpm,playing,offline);return false;
@@ -201,6 +266,17 @@ public:
     int latency(int slot){ReadScope read(*this);return read.latency(slot);}
     unsigned receivedForTest(int slot){auto* e=active[static_cast<std::size_t>(slot)].load();return e?e->received.load():0;}
     unsigned missedForTest(int slot){auto* e=active[static_cast<std::size_t>(slot)].load();return e?e->missed.load():0;}
+    bool waitForAudioForTest(int slot){
+       #if JUCE_WINDOWS
+        std::lock_guard<std::mutex> lock(lifecycle);auto* e=active[static_cast<std::size_t>(slot)].load();if(!e)return false;
+        auto& s=*e->mapping.shared;
+        for(const auto& packet:s.audio){const auto state=packet.state.load(std::memory_order_acquire);
+            if((state==isolated::submitted||state==isolated::working)&&!e->signals.await(s,packet.sequence,e->process))return false;}
+        return s.status.load(std::memory_order_acquire)==isolated::online;
+       #else
+        juce::ignoreUnused(slot);return false;
+       #endif
+    }
     static juce::File workerExecutable(){
        #if JUCE_WINDOWS
         static const int anchor=0;HMODULE module=nullptr;
@@ -223,6 +299,7 @@ juce::Result HostedNativeFL::load(int s,const nativecatalog::Effect& e,double r,
 juce::Result HostedNativeFL::restore(int s,const OriginalFLState& data,double r){return impl->restore(s,data,r);}
 void HostedNativeFL::detach(int s){impl->detach(s);}
 void HostedNativeFL::detachAll(){impl->detachAll();}
+bool HostedNativeFL::prepareOffline(const std::array<OriginalFLState,16>& wanted,double rate,int budget){return impl->prepareOffline(wanted,rate,budget);}
 void HostedNativeFL::poll(int budget){impl->poll(budget);}
 int HostedNativeFL::consumeLoadEvent(int s){return impl->consumeLoadEvent(s);}
 int HostedNativeFL::totalLatency(){return impl->totalLatency();}
@@ -232,6 +309,7 @@ void HostedNativeFL::openEditor(int s){impl->openEditor(s);}
 int HostedNativeFL::latency(int s){return impl->latency(s);}
 unsigned HostedNativeFL::receivedForTest(int s){return impl->receivedForTest(s);}
 unsigned HostedNativeFL::missedForTest(int s){return impl->missedForTest(s);}
+bool HostedNativeFL::waitForAudioForTest(int s){return impl->waitForAudioForTest(s);}
 void* HostedNativeFL::editorWindowForUI(int s){return impl->editorWindowForUI(s);}
 namespace {
 #if JUCE_WINDOWS

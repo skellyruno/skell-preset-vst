@@ -1,5 +1,9 @@
 # Build and feature status
 
+Latest export update: [original FL offline rendering](OFFLINE_EXPORT_2026-12-02.md)
+now passes local audio-parity, speed, sample-rate and project-recall checks for
+four installed effects. Physical FL Studio export remains unverified.
+
 Current development evidence (December 2, 2026): see
 [Windows preview and remaining release gates](DEVELOPMENT_UPDATE_2026-12-02.md).
 It covers native FL/VST3 inline interfaces, Love Philter, the restored performer,

@@ -371,6 +371,10 @@ add_executable(SkellIsolatedAudioTransportTest test_isolated_audio_transport.cpp
 target_compile_features(SkellIsolatedAudioTransportTest PRIVATE cxx_std_17)
 add_test(NAME SkellIsolatedAudioTransportTest COMMAND SkellIsolatedAudioTransportTest)
 
+add_executable(SkellIsolatedOfflineTransportTest test_isolated_offline_transport.cpp)
+target_compile_features(SkellIsolatedOfflineTransportTest PRIVATE cxx_std_17)
+add_test(NAME SkellIsolatedOfflineTransportTest COMMAND SkellIsolatedOfflineTransportTest)
+
 if(UNIX AND NOT APPLE)
     add_executable(SkellIsolatedAudioProcessTest test_isolated_audio_process.cpp)
     target_compile_features(SkellIsolatedAudioProcessTest PRIVATE cxx_std_17)

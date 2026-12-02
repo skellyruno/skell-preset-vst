@@ -96,9 +96,14 @@ juce_add_plugin(SkellPreset
 juce_generate_juce_header(SkellPreset)
 set(SKELL_NATIVE_WORKER_FILE "" CACHE FILEPATH "Matching pinned original-FL worker executable for the Windows bundle")
 if(WIN32 AND EXISTS "${SKELL_NATIVE_WORKER_FILE}")
-    add_custom_command(TARGET SkellPreset_VST3 POST_BUILD
+    # A worker-only rebuild must refresh the complete bundle even when the
+    # plugin DLL itself does not need relinking in the persistent workspace.
+    add_custom_target(SkellPresetStageNativeWorker
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SKELL_NATIVE_WORKER_FILE}" "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers/skell-preset-native-worker.exe")
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SKELL_NATIVE_WORKER_FILE}" "$<TARGET_FILE_DIR:SkellPreset_VST3>/SkellNativeWorkers/skell-preset-native-worker.exe"
+        DEPENDS "${SKELL_NATIVE_WORKER_FILE}"
+        VERBATIM)
+    add_dependencies(SkellPreset_VST3 SkellPresetStageNativeWorker)
 endif()
 # Public: EngineSlot layout is shared with the native renderer/test executables.
 target_compile_definitions(SkellPreset PUBLIC SKELL_IR_REVERB_RESEARCH=$<BOOL:${SKELL_IR_REVERB_RESEARCH}>)
@@ -396,6 +401,11 @@ if(WIN32 AND SKELL_PRESET_HOST_TESTS)
     add_executable(SkellPresetOriginalHostProbe tests/test_original_host.cpp)
     skell_link_processor_harness(SkellPresetOriginalHostProbe)
     target_include_directories(SkellPresetOriginalHostProbe PRIVATE Source)
+    add_executable(SkellPresetOfflineHostProbe tests/test_original_offline.cpp)
+    skell_link_processor_harness(SkellPresetOfflineHostProbe)
+    target_include_directories(SkellPresetOfflineHostProbe PRIVATE Source)
+    add_test(NAME SkellOfflineWorkerTimeout COMMAND SkellPresetOfflineHostProbe --signals-only)
+    set_tests_properties(SkellOfflineWorkerTimeout PROPERTIES TIMEOUT 20)
     add_executable(SkellPresetHostedEditorProbe tests/test_hosted_editor.cpp)
     target_compile_definitions(SkellPresetHostedEditorProbe PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     skell_link_processor_harness(SkellPresetHostedEditorProbe)

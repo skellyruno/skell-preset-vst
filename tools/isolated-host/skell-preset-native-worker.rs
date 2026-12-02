@@ -6,9 +6,9 @@
 use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}, time::Duration};
 use os_native::Plugin;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, LPARAM,LRESULT,WPARAM,WAIT_TIMEOUT},
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM,LRESULT,WPARAM,WAIT_TIMEOUT},
     System::{Memory::{OpenFileMappingW,MapViewOfFile,UnmapViewOfFile,FILE_MAP_ALL_ACCESS,MEMORY_MAPPED_VIEW_ADDRESS},
-             Threading::{OpenProcess,WaitForSingleObject},
+             Threading::{OpenProcess,OpenEventW,SetEvent,WaitForSingleObject,EVENT_MODIFY_STATE},
              LibraryLoader::GetModuleHandleW},
     UI::WindowsAndMessaging::*,
 };
@@ -136,8 +136,8 @@ unsafe fn editor_window(title:&str)->HWND{unsafe{
     RegisterClassW(&wc);
     CreateWindowExW(0,class.as_ptr(),wide(title).as_ptr(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,500,ptr::null_mut(),ptr::null_mut(),inst,ptr::null())
 }}
-unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
-    if (*s).magic!=0x534b464c||(*s).version!=3||!(8000..=192000).contains(&(*s).rate){return false}
+unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bool{unsafe{
+    if (*s).magic!=0x534b464c||(*s).version!=4||!(8000..=192000).contains(&(*s).rate){return false}
     let parent=OpenProcess(0x00100000,0,(*s).parent);
     if parent.is_null(){return false}
     OWNER_PID.store((*s).parent,Release);
@@ -176,7 +176,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
     os_native::host::set_dispatch_hook(Some(trace_host));
     let mut plugin=match Plugin::load(&dll,root,(*s).rate,Q){Ok(p)=>p,Err(e)=>{write_host_trace();failure(s,&e.to_string());return false}};
     if plugin.info.is_generator()||plugin.info.no_process(){failure(s,"Selected native plugin is a generator or does not process effect audio.");return false}
-    let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)!=0;
+    let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)&1!=0;
     plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);plugin.set_enabled(true);plugin.set_playing(playing);
     // Restore while unpublished, before measuring the plugin's resulting PDC.
     if (*s).state_command.load(Acquire)==4 {
@@ -186,7 +186,19 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
         let data=std::slice::from_raw_parts(ptr::addr_of!((*s).state_data).cast::<u8>(),n);
         if !plugin.restore_state(data){failure(s,"Original SDK rejected or stopped while restoring its state.");return false}
         (*s).state_command.store(6,Release);
+    }else{
+        // Some effects' constructor defaults differ from the values their own
+        // native state codec restores (observed in Reeverb 2). Start fresh
+        // selections from that persisted representation too, so first playback,
+        // project recall and export use the same parameter values.
+        let data=match plugin.save_state(){Some(data) if !data.is_empty()&&data.len()<=1048576=>data,_=>{failure(s,"Original default settings could not be captured.");return false}};
+        if !plugin.restore_state(&data){failure(s,"Original default settings could not be initialized for reliable recall.");return false}
     }
+    // Both fresh and restored effects start with the same reset DSP clock.
+    // In particular Love Philter otherwise starts its envelope/pattern at a
+    // different phase after state restore than after a fresh DLL load.
+    plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);
+    plugin.set_enabled(true);plugin.dispatch(os_native::abi::dispatch::FLUSH,0,0);plugin.set_playing(playing);
     (*s).sdk_version.store(plugin.info.sdk_version as u32,Release);
     let latency=plugin.latency();if latency>64512||plugin.stopped().is_some(){return false}
     (*s).latency.store(latency,Release);(*s).status.store(1,Release);
@@ -204,7 +216,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
                 _=>{(*s).state_command.store(7,Release);}
             }
         }
-        let next_tempo=(*s).tempo_milli.load(Relaxed);let next_playing=(*s).playing.load(Relaxed)!=0;
+        let next_tempo=(*s).tempo_milli.load(Relaxed);let next_playing=(*s).playing.load(Relaxed)&1!=0;
         if next_tempo!=tempo{tempo=next_tempo;plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);}
         if next_playing!=playing{playing=next_playing;plugin.set_playing(playing);}
         let editor_request=(*s).editor.swap(0,AcqRel);
@@ -232,12 +244,15 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
             if !plugin.eff_render(&mut inter)||plugin.latency()!=latency{failure(s,"Original SDK stopped while rendering, or changed its latency.");return false}
             ptr::copy_nonoverlapping(inter.as_ptr(),ptr::addr_of_mut!((*found).output).cast::<f32>(),Q*2);
             (*found).state.store(3,Release);
+            SetEvent(complete);
         }
         let mut msg:MSG=std::mem::zeroed();
         while PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&msg);DispatchMessageW(&msg);}
         plugin.idle();if plugin.stopped().is_some()||plugin.latency()!=latency{return false}
         (*s).heartbeat.fetch_add(1,Release);
-        std::thread::sleep(Duration::from_millis(1));
+        // Live processing retains a short GUI/heartbeat poll; offline packet
+        // submission wakes this loop immediately, independently of song time.
+        if (*s).playing.load(Relaxed)&2!=0{WaitForSingleObject(request,1);}else{std::thread::sleep(Duration::from_millis(1));}
     }
     if !window.is_null(){plugin.dispatch(0,0,0);DestroyWindow(window);}
     drop(plugin);true
@@ -274,7 +289,11 @@ fn main(){
         let view:MEMORY_MAPPED_VIEW_ADDRESS=MapViewOfFile(handle,FILE_MAP_ALL_ACCESS,0,0,std::mem::size_of::<Shared>());
         if view.Value.is_null(){CloseHandle(handle);std::process::exit(2)}
         let s=view.Value.cast::<Shared>();
-        let ok=run(s,PathBuf::from(root));(*s).status.store(if ok{3}else{2},Release);
+        let request=OpenEventW(0x00100000,0,wide(&format!("{key}-audio-ready")).as_ptr());
+        let complete=OpenEventW(EVENT_MODIFY_STATE,0,wide(&format!("{key}-audio-done")).as_ptr());
+        let ok=if request.is_null()||complete.is_null(){failure(s,"Matching offline audio signals are missing.");false}else{run(s,PathBuf::from(root),request,complete)};
+        (*s).status.store(if ok{3}else{2},Release);
+        if !request.is_null(){CloseHandle(request);}if !complete.is_null(){CloseHandle(complete);}
         UnmapViewOfFile(view);CloseHandle(handle);
         std::process::exit(if ok{0}else{3});
     }

@@ -1,5 +1,8 @@
 # Windows development preview - December 2, 2026
 
+Follow-up: [the offline-export update](OFFLINE_EXPORT_2026-12-02.md) supersedes
+this older preview's original-FL export restriction. Its archive remains preserved.
+
 Verified plugin/UI code: `d2d7d35eea32fe06fa16a6899d3635b3eece26cf`.
 This is a development preview; PR #99 remains draft. Documentation commits
 after this revision do not change the packaged binary.
