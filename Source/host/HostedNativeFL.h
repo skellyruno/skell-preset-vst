@@ -32,6 +32,9 @@ public:
     juce::Result load(int,const nativecatalog::Effect&,double,const juce::String& payload={});
     juce::Result restore(int,const OriginalFLState&,double);
     void detach(int);void detachAll();void poll(int budget=65536);
+    // Non-realtime preparation only: fresh native state, new-rate workers,
+    // and bounded readiness before the first offline audio block.
+    bool prepareOffline(const std::array<OriginalFLState,16>&,double,int);
     int consumeLoadEvent(int);int totalLatency();
     OriginalFLState saved(int);juce::String status(int);void openEditor(int);int latency(int);
     unsigned receivedForTest(int);unsigned missedForTest(int);

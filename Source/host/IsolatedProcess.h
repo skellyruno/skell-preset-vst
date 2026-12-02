@@ -85,6 +85,35 @@ public:
     bool waitForProcessToFinish(int ms)const noexcept{return !process||WaitForSingleObject(process,static_cast<DWORD>(ms))==WAIT_OBJECT_0;}
     bool kill()noexcept{return job&&TerminateJobObject(job,3)!=FALSE;}
 };
+// Auto-reset signals are used only by the original worker's offline path.
+// Live audio keeps the existing nonblocking packet transport.
+class AudioSignals {
+    HANDLE request=nullptr,complete=nullptr;
+public:
+    AudioSignals()=default;
+    AudioSignals(const AudioSignals&)=delete;AudioSignals& operator=(const AudioSignals&)=delete;
+    ~AudioSignals(){if(request)CloseHandle(request);if(complete)CloseHandle(complete);}
+    bool create(const juce::String& key){
+        request=CreateEventW(nullptr,FALSE,FALSE,(key+"-audio-ready").toWideCharPointer());
+        if(!request||GetLastError()==ERROR_ALREADY_EXISTS)return false;
+        complete=CreateEventW(nullptr,FALSE,FALSE,(key+"-audio-done").toWideCharPointer());
+        return complete&&GetLastError()!=ERROR_ALREADY_EXISTS;
+    }
+    void notify()const noexcept{SetEvent(request);}
+    bool await(Shared& shared,std::uint32_t sequence,const WorkerProcess& worker,DWORD timeout=5000)const noexcept {
+        const auto deadline=GetTickCount64()+timeout;
+        for(;;){
+            if(shared.status.load(std::memory_order_acquire)!=online||shared.quit.load(std::memory_order_acquire)||!worker.isRunning())return false;
+            if(hasCompleted(shared,sequence))return true;
+            bool queued=false;
+            for(const auto& slot:shared.audio){const auto state=slot.state.load(std::memory_order_acquire);
+                if((state==submitted||state==working||state==completed)&&slot.sequence==sequence)queued=true;}
+            if(!queued)return false; // no fabricated dry packet during export
+            const auto now=GetTickCount64();if(now>=deadline)return false;
+            if(WaitForSingleObject(complete,static_cast<DWORD>(deadline-now))!=WAIT_OBJECT_0)return false;
+        }
+    }
+};
 inline juce::File helperFolder(){
     const auto module=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
     // For VST3 this location is supplied by the processor's module locator;

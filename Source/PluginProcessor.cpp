@@ -697,7 +697,17 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     hosted.prepare(rate,hostChunkCapacity);
     pendingNativeDelayRestore.store(false);restoreNativeDelays();
     pendingNativeFlRestore.store(false);restoreNativeFl();
-    originalFL.detachAll();originalRestore.store(true);triggerAsyncUpdate();
+    if(isNonRealtime()){
+        originalRestore.store(false);
+        std::array<skellpreset::host::OriginalFLState,slotCount> wanted{};
+        int nativeBudget=65536-hosted.latencyTotal();
+        for(int s=0;s<slotCount;++s){const int type=slotType(s);
+            if(skellpreset::nativeFl::isType(type))nativeBudget-=nativeFlEffects.latency(s,type);
+            if(type==OriginalFLFX){const auto prefix=slotPrefix(s);wanted[static_cast<std::size_t>(s)]={state.state.getProperty(prefix+"originalFLId").toString(),state.state.getProperty(prefix+"originalFLInstall").toString(),state.state.getProperty(prefix+"originalFLState").toString()};}
+        }
+        originalFL.prepareOffline(wanted,rate,juce::jmax(0,nativeBudget));
+        for(int s=0;s<slotCount;++s)if(slotType(s)==OriginalFLFX){const auto saved=originalFL.saved(s);if(saved.payload.isNotEmpty())state.state.setProperty(slotPrefix(s)+"originalFLState",saved.payload,nullptr);}
+    }else {originalFL.detachAll();originalRestore.store(true);triggerAsyncUpdate();}
     hosted.pollLatencies(hostingLatencyBudget());
     const auto lookahead=engines[0].limiter.latencySamples();
     limiterLookahead.store(lookahead,std::memory_order_release);

@@ -3,12 +3,12 @@
 // Uses the existing public-SDK host (ItsAlphaNeon / Lemon Studio); no vendor DLL
 // or data is distributed. Load only a selected installed x64 effect.
 #![cfg(windows)]
-use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}, time::Duration};
+use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}};
 use os_native::Plugin;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, LPARAM,LRESULT,WPARAM,WAIT_TIMEOUT},
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM,LRESULT,WPARAM,WAIT_TIMEOUT},
     System::{Memory::{OpenFileMappingW,MapViewOfFile,UnmapViewOfFile,FILE_MAP_ALL_ACCESS,MEMORY_MAPPED_VIEW_ADDRESS},
-             Threading::{OpenProcess,WaitForSingleObject},
+             Threading::{OpenProcess,OpenEventW,SetEvent,WaitForSingleObject,EVENT_MODIFY_STATE},
              LibraryLoader::GetModuleHandleW},
     UI::WindowsAndMessaging::*,
 };
@@ -136,8 +136,8 @@ unsafe fn editor_window(title:&str)->HWND{unsafe{
     RegisterClassW(&wc);
     CreateWindowExW(0,class.as_ptr(),wide(title).as_ptr(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,500,ptr::null_mut(),ptr::null_mut(),inst,ptr::null())
 }}
-unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
-    if (*s).magic!=0x534b464c||(*s).version!=3||!(8000..=192000).contains(&(*s).rate){return false}
+unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bool{unsafe{
+    if (*s).magic!=0x534b464c||(*s).version!=4||!(8000..=192000).contains(&(*s).rate){return false}
     let parent=OpenProcess(0x00100000,0,(*s).parent);
     if parent.is_null(){return false}
     OWNER_PID.store((*s).parent,Release);
@@ -232,12 +232,15 @@ unsafe fn run(s:*mut Shared,selected:PathBuf)->bool{unsafe{
             if !plugin.eff_render(&mut inter)||plugin.latency()!=latency{failure(s,"Original SDK stopped while rendering, or changed its latency.");return false}
             ptr::copy_nonoverlapping(inter.as_ptr(),ptr::addr_of_mut!((*found).output).cast::<f32>(),Q*2);
             (*found).state.store(3,Release);
+            SetEvent(complete);
         }
         let mut msg:MSG=std::mem::zeroed();
         while PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&msg);DispatchMessageW(&msg);}
         plugin.idle();if plugin.stopped().is_some()||plugin.latency()!=latency{return false}
         (*s).heartbeat.fetch_add(1,Release);
-        std::thread::sleep(Duration::from_millis(1));
+        // Live processing retains a short GUI/heartbeat poll; offline packet
+        // submission wakes this loop immediately, independently of song time.
+        WaitForSingleObject(request,1);
     }
     if !window.is_null(){plugin.dispatch(0,0,0);DestroyWindow(window);}
     drop(plugin);true
@@ -274,7 +277,11 @@ fn main(){
         let view:MEMORY_MAPPED_VIEW_ADDRESS=MapViewOfFile(handle,FILE_MAP_ALL_ACCESS,0,0,std::mem::size_of::<Shared>());
         if view.Value.is_null(){CloseHandle(handle);std::process::exit(2)}
         let s=view.Value.cast::<Shared>();
-        let ok=run(s,PathBuf::from(root));(*s).status.store(if ok{3}else{2},Release);
+        let request=OpenEventW(0x00100000,0,wide(&format!("{key}-audio-ready")).as_ptr());
+        let complete=OpenEventW(EVENT_MODIFY_STATE,0,wide(&format!("{key}-audio-done")).as_ptr());
+        let ok=if request.is_null()||complete.is_null(){failure(s,"Matching offline audio signals are missing.");false}else{run(s,PathBuf::from(root),request,complete)};
+        (*s).status.store(if ok{3}else{2},Release);
+        if !request.is_null(){CloseHandle(request);}if !complete.is_null(){CloseHandle(complete);}
         UnmapViewOfFile(view);CloseHandle(handle);
         std::process::exit(if ok{0}else{3});
     }
