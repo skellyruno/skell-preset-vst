@@ -60,6 +60,44 @@ bool sameVoiceRack(const VoiceRackSnapshot& a,const VoiceRackSnapshot& b) {
     return true;
 }
 
+
+bool applyVoiceChanges(P& processor,const skellpreset::voice::MixBatch& batch,bool reverse) {
+    using namespace skellpreset::voice;
+    // Preflight all writes, including inactive physical slot controls.
+    const auto current=snapshotVoiceRack(processor);
+    if(!current.valid||batch.status!=MixStatus::ready||batch.changes.empty())return false;
+    for(const auto& change:batch.changes){
+        const auto& from=reverse?change.after:change.before;
+        const auto& to=reverse?change.before:change.after;
+        const auto found=std::find_if(current.slots.begin(),current.slots.end(),[&](const auto& s){return s.id==from.id;});
+        if(found==current.slots.end()||!sameSlot(*found,from)||from.id!=to.id)return false;
+        const auto prefix="s"+juce::String(from.id+1)+"_";
+        if(!processor.state.getParameter(prefix+"wet")||!processor.state.getParameter(prefix+"on"))return false;
+        for(int k=0;k<16;++k)if(!processor.state.getParameter(prefix+"p"+juce::String(k+1)))return false;
+    }
+    auto write=[&](const juce::String& id,float value){
+        if(auto* param=processor.state.getParameter(id)){
+            param->beginChangeGesture();
+            param->setValueNotifyingHost(param->convertTo0to1(value));
+            param->endChangeGesture();
+        }
+    };
+    for(const auto& change:batch.changes){
+        const auto& from=reverse?change.after:change.before;
+        const auto& to=reverse?change.before:change.after;
+        const auto prefix="s"+juce::String(from.id+1)+"_";
+        if(from.type!=to.type){
+            processor.setSlotOn(from.id,false);
+            processor.setSlotType(from.id,to.type);
+        }
+        for(int k=0;k<16;++k)if(from.type!=to.type||from.p[(size_t)k]!=to.p[(size_t)k])
+            write(prefix+"p"+juce::String(k+1),to.p[(size_t)k]);
+        if(from.type!=to.type||from.wet!=to.wet)write(prefix+"wet",to.wet);
+        if(from.type!=to.type||from.enabled!=to.enabled)processor.setSlotOn(from.id,to.enabled);
+    }
+    return true;
+}
+
 const juce::StringArray banks{"Main Vocals","My Presets"};
 constexpr int alchemistIndex=skellpreset::alchemist::factoryIndex;
 constexpr int deuceIndex=skellpreset::deuce_v25::factoryIndex;
@@ -260,6 +298,7 @@ void PresetBrowser::toggleVoiceMode(){
     if(chooserActive || !isShowing())return;
     if(voiceMode){stopVoiceMode();return;}
     voiceMode=true;
+    voiceScopeStart=processor.liveScopeSampleCount();
     voiceButton.setButtonText("EXIT VOICE");
     search.setText({},juce::dontSendNotification);
     search.grabKeyboardFocus();
@@ -295,12 +334,38 @@ void PresetBrowser::stopVoiceMode(){
 void PresetBrowser::executeVoiceCommand(){
     if(!voiceMode || chooserActive || !isShowing())return;
     using namespace skellpreset::voice;
-    const auto action=mixAction(search.getText().toStdString());
-    if(action!=MixAction::none){previewVoiceMix(action);return;}
+    const auto command=normalize(search.getText().trimCharactersAtEnd(".! ").toStdString());
+    if(command=="undo"||command=="undo voice change"||command=="redo"||command=="redo voice change"){
+        if(voiceHistory)voiceHistory(command.rfind("redo",0)==0);
+        else juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Voice history","No voice mix transaction yet.");
+        return;
+    }
+    const auto actions=parseBatch(search.getText().toStdString());
+    if(!actions.empty()){previewVoiceMix(actions);return;}
     std::vector<Entry> entries{{alchemistIndex,"Alchemist"},{deuceIndex,"Deuce"}};
     for(int i=0;i<(int)userPresets.size();++i)
         if(userPresets[(size_t)i].existsAsFile())
             entries.push_back({-i-1,userPresets[(size_t)i].getFileNameWithoutExtension().toStdString()});
+    // Optional local alias map: exact artist alias -> unique installed preset name.
+    // Never map an alias to an arbitrary path or resolve ambiguous names.
+    const auto aliasFile=libraryDirectory().getParentDirectory().getChildFile("voice-aliases.json");
+    if(aliasFile.existsAsFile()&&aliasFile.getSize()>0&&aliasFile.getSize()<=32768){
+        const auto aliases=juce::JSON::parse(aliasFile.loadFileAsString());
+        if(auto* object=aliases.getDynamicObject()){
+            const auto& properties=object->getProperties();
+            if(properties.size()<=64){
+                const auto catalog=entries;
+                for(int i=0;i<properties.size();++i){
+                    const auto key=properties.getName(i).toString().toStdString();
+                    const auto value=properties.getValueAt(i);
+                    if(!value.isString()||normalize(key).empty())continue;
+                    const auto destination=resolve("load "+value.toString().toStdString(),catalog);
+                    if(destination.status==Status::matched&&entries.size()<202)
+                        entries.push_back({destination.browserId,key});
+                }
+            }
+        }
+    }
     const auto result=resolve(search.getText().toStdString(),entries);
     if(result.status==Status::matched){
         // Only the existing browser audition path can mutate the rack.
@@ -316,54 +381,76 @@ void PresetBrowser::executeVoiceCommand(){
     juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,
         "Voice command",message);
 }
-void PresetBrowser::previewVoiceMix(skellpreset::voice::MixAction action){
+void PresetBrowser::previewVoiceMix(const std::vector<skellpreset::voice::BatchIntent>& actions){
     using namespace skellpreset::voice;
     const auto original=snapshotVoiceRack(processor);
-    const auto edit=original.valid?planMix(action,original.slots):MixEdit{};
-    if(edit.status!=MixStatus::ready){
-        const auto message=edit.status==MixStatus::ambiguous
-            ?"Multiple active effects match. Adjust the intended slot manually."
-            :edit.status==MixStatus::missing
-                ?"No compatible active effect. Add or enable the intended effect first."
-                :edit.status==MixStatus::atLimit?"That control is already at its limit."
-                :"Current rack could not be safely read.";
-        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Mix command",message);
-        return;
-    }
-    if(original.globals[0]==3.f){
-        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Mix command","Enable the rack before making a voice mix adjustment.");
+    const auto batch=original.valid?planBatch(actions,original.slots):MixBatch{};
+    if(batch.status!=MixStatus::ready||original.globals[0]==3.f){
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Mix command",
+            "Cannot safely complete every requested adjustment. Check bypass, compatible effects, control limits and empty trailing rows.");
         return;
     }
     const auto token=++voiceGeneration;
     const auto phrase=search.getText();
-    int row=0;
-    for(size_t i=0;i<original.slots.size();++i)if(original.slots[i].id==edit.slot)row=(int)i+1;
-    const auto message=juce::String(edit.label)+" (rack row "+juce::String(row)+")\n"
-        +"Control: "+juce::String(edit.before*100.f,1)+"% to "+juce::String(edit.after*100.f,1)
-        +"%\nOnly this control will change. Audition the result after applying.";
+    const auto scopeAtPreview=processor.liveScopeSampleCount();
+    const bool measured=scopeAtPreview>voiceScopeStart;
+    const float peak=processor.getOutputPeak();
+    if(measured && (!std::isfinite(peak)||peak>=.89f)){
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Mix command",
+            "Recent output sample peak is near clipping. Reduce level and repeat the command.");
+        return;
+    }
+    juce::String message;
+    for(const auto& change:batch.changes){
+        int row=0;
+        for(size_t i=0;i<original.slots.size();++i)if(original.slots[i].id==change.before.id)row=(int)i+1;
+        message+=juce::String(change.label)+" (row "+juce::String(row)+")\n";
+        if(change.before.type==change.after.type){
+            if(change.before.wet!=change.after.wet)
+                message+="  Wet: "+juce::String(change.before.wet*100.f,1)+"% to "+juce::String(change.after.wet*100.f,1)+"%\n";
+            for(int k=0;k<16;++k)if(change.before.p[(size_t)k]!=change.after.p[(size_t)k])
+                message+="  Control "+juce::String(k+1)+": "+juce::String(change.before.p[(size_t)k]*100.f,1)+"% to "+juce::String(change.after.p[(size_t)k]*100.f,1)+"%\n";
+        }
+    }
+    if(measured)message+="\nRecent output sample peak: "+juce::String(20.f*std::log10(std::max(peak,1.e-6f)),1)+" dBFS.";
+    else message+="\nNo recent audio measurement; audition carefully.";
+    message+="\nApply all proposed controls? No automatic gain matching.";
     juce::Component::SafePointer<PresetBrowser> safe(this);
-    juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"Preview mix adjustment",message,
-        "APPLY","CANCEL",this,juce::ModalCallbackFunction::create([safe,original,edit,action,token,phrase](int answer){
+    juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"Preview mix adjustments",message,
+        "APPLY","CANCEL",this,juce::ModalCallbackFunction::create([safe,original,batch,actions,token,phrase,scopeAtPreview](int answer){
             if(answer!=1||!safe||!safe->isShowing()||!safe->voiceMode||safe->chooserActive
                 ||safe->voiceGeneration!=token||safe->search.getText()!=phrase)return;
             ++safe->voiceGeneration;
             const auto current=snapshotVoiceRack(safe->processor);
-            const auto fresh=planMix(action,current.slots);
-            if(!sameVoiceRack(original,current)||!sameMixEdit(edit,fresh)){
+            const auto fresh=planBatch(actions,current.slots);
+            const float peakNow=safe->processor.getOutputPeak();
+            const bool newPeak=safe->processor.liveScopeSampleCount()>scopeAtPreview;
+            if(!sameVoiceRack(original,current)||!sameBatch(batch,fresh)
+               ||(newPeak&&(!std::isfinite(peakNow)||peakNow>=.89f))
+               ||!applyVoiceChanges(safe->processor,batch,false)){
                 juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Mix adjustment cancelled",
-                    "The rack changed during preview. Repeat the command.");
+                    "Rack or output level changed during preview. Repeat the command.");
                 return;
             }
-            const auto prefix="s"+juce::String(edit.slot+1)+"_";
-            const auto id=prefix+(edit.param<0?juce::String("wet"):"p"+juce::String(edit.param+1));
-            auto* parameter=safe->processor.state.getParameter(id);
-            const auto* raw=safe->processor.state.getRawParameterValue(id);
-            if(!parameter||!raw||raw->load()!=edit.before)return;
-            // One existing APVTS automation gesture; no new effect or state format.
-            parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost(parameter->convertTo0to1(edit.after));
-            parameter->endChangeGesture();
+            auto expected=snapshotVoiceRack(safe->processor);
+            // One transaction, limited to voice-controlled native slots.
+            // Never restore a full project or recreate hosted processors.
+            safe->voiceHistory=[safe,batch,expected,undone=false](bool redo) mutable {
+                if(!safe||!safe->isShowing()||!safe->voiceMode||safe->chooserActive)return;
+                if(redo!=undone||!sameVoiceRack(expected,snapshotVoiceRack(safe->processor))
+                   ||!applyVoiceChanges(safe->processor,batch,!redo)){
+                    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Voice history",
+                        "No matching voice transaction, or the rack changed. Nothing restored.");
+                    return;
+                }
+                undone=!redo;
+                expected=snapshotVoiceRack(safe->processor);
+                safe->stopVoiceMode();
+                if(safe->onLoaded)safe->onLoaded();
+                safe->repaint();
+            };
             safe->stopVoiceMode();
+            if(safe->onLoaded)safe->onLoaded();
             safe->repaint();
         }));
 }
@@ -807,6 +894,7 @@ void PresetBrowser::loadUserFromBrowser(int index) {
     repaint();
 }
 void PresetBrowser::auditionEntry(int entry) {
+    voiceHistory={};
     stopVoiceMode();
     if(entry>=0)loadFactoryFromBrowser(entry);
     else loadUserFromBrowser(-entry-1);
