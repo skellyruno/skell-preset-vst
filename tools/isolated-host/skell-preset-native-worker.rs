@@ -3,7 +3,7 @@
 // Uses the existing public-SDK host (ItsAlphaNeon / Lemon Studio); no vendor DLL
 // or data is distributed. Load only a selected installed x64 effect.
 #![cfg(windows)]
-use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}};
+use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}, time::Duration};
 use os_native::Plugin;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND, LPARAM,LRESULT,WPARAM,WAIT_TIMEOUT},
@@ -176,7 +176,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
     os_native::host::set_dispatch_hook(Some(trace_host));
     let mut plugin=match Plugin::load(&dll,root,(*s).rate,Q){Ok(p)=>p,Err(e)=>{write_host_trace();failure(s,&e.to_string());return false}};
     if plugin.info.is_generator()||plugin.info.no_process(){failure(s,"Selected native plugin is a generator or does not process effect audio.");return false}
-    let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)!=0;
+    let mut tempo=(*s).tempo_milli.load(Relaxed);let mut playing=(*s).playing.load(Relaxed)&1!=0;
     plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);plugin.set_enabled(true);plugin.set_playing(playing);
     // Restore while unpublished, before measuring the plugin's resulting PDC.
     if (*s).state_command.load(Acquire)==4 {
@@ -204,7 +204,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
                 _=>{(*s).state_command.store(7,Release);}
             }
         }
-        let next_tempo=(*s).tempo_milli.load(Relaxed);let next_playing=(*s).playing.load(Relaxed)!=0;
+        let next_tempo=(*s).tempo_milli.load(Relaxed);let next_playing=(*s).playing.load(Relaxed)&1!=0;
         if next_tempo!=tempo{tempo=next_tempo;plugin.set_tempo(tempo.clamp(10000,999000) as f32/1000.,96);}
         if next_playing!=playing{playing=next_playing;plugin.set_playing(playing);}
         let editor_request=(*s).editor.swap(0,AcqRel);
@@ -240,7 +240,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
         (*s).heartbeat.fetch_add(1,Release);
         // Live processing retains a short GUI/heartbeat poll; offline packet
         // submission wakes this loop immediately, independently of song time.
-        WaitForSingleObject(request,1);
+        if (*s).playing.load(Relaxed)&2!=0{WaitForSingleObject(request,1);}else{std::thread::sleep(Duration::from_millis(1));}
     }
     if !window.is_null(){plugin.dispatch(0,0,0);DestroyWindow(window);}
     drop(plugin);true

@@ -38,6 +38,7 @@ public:
     int consumeLoadEvent(int);int totalLatency();
     OriginalFLState saved(int);juce::String status(int);void openEditor(int);int latency(int);
     unsigned receivedForTest(int);unsigned missedForTest(int);
+    bool waitForAudioForTest(int);
     // Message-thread presentation only. The vendor GUI stays in its worker.
     void* editorWindowForUI(int);
     std::unique_ptr<juce::Component> createEditorView(int);

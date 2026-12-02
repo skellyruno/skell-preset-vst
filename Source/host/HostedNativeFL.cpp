@@ -249,7 +249,7 @@ public:
             auto* e=entries[static_cast<std::size_t>(slot)];
             if(!e){if(offline){std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);return true;}return false;}
             auto& s=*e->mapping.shared;e->offline.store(offline,std::memory_order_relaxed);
-            s.tempoMilli.store(isolated::tempoMilliBpm(bpm),std::memory_order_relaxed);s.playing.store(playing?1u:0u,std::memory_order_relaxed);
+            s.tempoMilli.store(isolated::tempoMilliBpm(bpm),std::memory_order_relaxed);s.playing.store((playing?isolated::playingFlag:0u)|(offline?isolated::offlineFlag:0u),std::memory_order_relaxed);
             const auto native=static_cast<unsigned>(latency(slot))-isolated::delayFrames;
             if(e->audioLatency!=native){e->endpoint.reset(native,true);e->audioLatency=native;}
             if(offline){
@@ -266,6 +266,17 @@ public:
     int latency(int slot){ReadScope read(*this);return read.latency(slot);}
     unsigned receivedForTest(int slot){auto* e=active[static_cast<std::size_t>(slot)].load();return e?e->received.load():0;}
     unsigned missedForTest(int slot){auto* e=active[static_cast<std::size_t>(slot)].load();return e?e->missed.load():0;}
+    bool waitForAudioForTest(int slot){
+       #if JUCE_WINDOWS
+        std::lock_guard<std::mutex> lock(lifecycle);auto* e=active[static_cast<std::size_t>(slot)].load();if(!e)return false;
+        auto& s=*e->mapping.shared;
+        for(const auto& packet:s.audio){const auto state=packet.state.load(std::memory_order_acquire);
+            if((state==isolated::submitted||state==isolated::working)&&!e->signals.await(s,packet.sequence,e->process))return false;}
+        return s.status.load(std::memory_order_acquire)==isolated::online;
+       #else
+        juce::ignoreUnused(slot);return false;
+       #endif
+    }
     static juce::File workerExecutable(){
        #if JUCE_WINDOWS
         static const int anchor=0;HMODULE module=nullptr;
@@ -298,6 +309,7 @@ void HostedNativeFL::openEditor(int s){impl->openEditor(s);}
 int HostedNativeFL::latency(int s){return impl->latency(s);}
 unsigned HostedNativeFL::receivedForTest(int s){return impl->receivedForTest(s);}
 unsigned HostedNativeFL::missedForTest(int s){return impl->missedForTest(s);}
+bool HostedNativeFL::waitForAudioForTest(int s){return impl->waitForAudioForTest(s);}
 void* HostedNativeFL::editorWindowForUI(int s){return impl->editorWindowForUI(s);}
 namespace {
 #if JUCE_WINDOWS

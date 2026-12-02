@@ -9,6 +9,9 @@
 namespace skellpreset::isolated {
 constexpr std::uint32_t magic=0x534b464c,version=4,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
 constexpr std::uint32_t maxStateBytes=1024*1024;
+// Protocol 4: native workers keep the established live sleep/poll behavior;
+// only explicitly offline processing switches to request-event waits.
+constexpr std::uint32_t playingFlag=1,offlineFlag=2;
 enum : std::uint32_t { stateIdle,stateSave,stateSaving,stateSaved,stateRestore,stateRestoring,stateRestored,stateError };
 enum : std::uint32_t { vacant,submitted,working,completed };
 enum : std::uint32_t { starting,online,failed,stopped };

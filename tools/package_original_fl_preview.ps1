@@ -44,7 +44,7 @@ Copy-Item -LiteralPath (Join-Path $source 'docs/ORIGINAL_FL_COMPATIBILITY.md') -
     'Copy the complete Skell-Preset.vst3 bundle, including SkellNativeWorkers, into your VST3 folder; rescan in FL Studio.',
     'Requires the matching locally installed original FL effects and Microsoft Visual C++ x64 runtime. No Image-Line DLLs or banks are included.',
     'In an empty slot choose FL Studio, then an installed effect. Its real editor opens inside the selected slot; DETACH UI opens a separate window.',
-    'Original hosting adds 1024 samples plus vendor PDC. Offline export is unsupported: use real-time capture.',
+    'Original hosting adds 1024 samples plus vendor PDC. Original FL offline rendering uses the matching worker; export speed depends on the song and effects. Physical DAW export remains a validation gate.',
     'Immediate saves after editing, full transport/automation, sidechains, long stress and physical DAW validation remain release gates.',
     'GPL-3.0-or-later worker corresponding upstream source: https://github.com/skellyruno/skell-studio/tree/e215efa9845b8eb07c59801ce68472d20df443cf',
     "Worker additions and complete Skell Preset source: https://github.com/skellyruno/skell-preset-vst/tree/$revision"

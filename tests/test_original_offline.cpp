@@ -27,9 +27,9 @@ static Render render(host::HostedNativeFL& rack,bool offline){
         for(unsigned i=0;i<count;++i){if(!std::isfinite(l[i])||!std::isfinite(r[i]))return {};result.samples[(at+i)*2]=l[i];result.samples[(at+i)*2+1]=r[i];result.energy+=l[i]*l[i]+r[i]*r[i];}
         at+=count;
         // This is an audio-parity reference, not an OS scheduling benchmark.
-        // Never burst catch-up callbacks after a normal-priority test thread
-        // is descheduled: give each live packet its actual worker turnaround.
-        if(!offline){rack.poll();std::this_thread::sleep_for(std::chrono::milliseconds(6));}
+        // Synchronize outside the nonblocking live callback so OS scheduling
+        // cannot turn a missing reference packet into an offline parity error.
+        if(!offline){if(!rack.waitForAudioForTest(0))return {};rack.poll();std::this_thread::sleep_for(std::chrono::milliseconds(6));}
     }
     result.seconds=std::chrono::duration<double>(Clock::now()-start).count();return result;
 }
