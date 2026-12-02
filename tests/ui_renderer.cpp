@@ -832,6 +832,11 @@ int main(int argc, char** argv) {
                 const auto u=report(updateMs),p=report(paintMs),t=report(totalMs);
                 std::printf("Perf %s: update p50 %.3f p95 %.3f; paint p50 %.3f p95 %.3f; total p50 %.3f p95 %.3f max %.3f ms\n",view.first,u[0],u[1],p[0],p[1],t[0],t[1],t[2]);
                 if(changedFrames<30)++failures;
+                if(stage){
+                    for(int frame=64;frame<128;++frame){for(int block=0;block<3;++block){probe.clear();processor.processBlock(probe,midi);}editor.updateStageForScreenshot(frame*32.);}
+                    const auto rest=skellcore::ui::headless::capture(editor,1168,688);
+                    if(!rest.image.isValid()||!skellcore::ui::headless::writePng(rest.image,motionFolder.getChildFile("rest.png")))++failures;
+                }
             }
             processor.requestSlotVisual(-1);processor.loadFactoryPreset(0);
         }
