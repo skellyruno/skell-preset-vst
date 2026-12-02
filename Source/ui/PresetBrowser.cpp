@@ -1,4 +1,5 @@
 #include "PresetBrowser.h"
+#include "../shared/intelligence/AssistantAdvice.h"
 #include "VoicePresetCommand.h"
 #include "Theme.h"
 #include "../chain/AlchemistNativePreset.h"
@@ -406,6 +407,38 @@ void PresetBrowser::navigateVoiceHistory(bool redo){
 void PresetBrowser::executeVoiceCommand(){
     if(!voiceMode || chooserActive || !isShowing())return;
     using namespace skellpreset::voice;
+    // Shared read-only assistant, off the audio thread. The existing guarded
+    // voice rack planner remains the only path for confirmed effect changes.
+    const auto assistantQuery=skellcore::intelligence::normalizeAssistant(search.getText().toStdString());
+    if(skellcore::intelligence::isVocalAdvice(assistantQuery)){
+        const auto measured=processor.voiceTailMetrics();
+        const auto advice=skellcore::intelligence::adviseVocal(measured,freshVoiceTail(measured));
+        juce::String message;
+        if(!advice.valid)message="Play a vocal while voice mode is active, then repeat the request.";
+        else {
+            if(advice.headroom)message+="Check headroom before adding boosts.\n";
+            if(advice.compression)message+="Audition gentle compression. Experimental threshold: "+juce::String(advice.compressorThresholdDb,1)+" dB.\n";
+            if(advice.deess)message+="Inspect sibilant consonants before increasing brightness.\n";
+            if(advice.monoCheck)message+="Check mono compatibility before widening.\n";
+            if(message.isEmpty())message="No strong problem identified by the current coarse measurements.\n";
+            message+="\nReview-only advice. Say a specific mixing command to preview an adjustment.";
+        }
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Skell Intelligence",message);
+        return;
+    }
+    if(skellcore::intelligence::isDiscovery(assistantQuery)){
+        const auto products=skellcore::intelligence::discoverProducts(assistantQuery);
+        juce::String message;
+        for(const auto& product:products){
+            message+=juce::String::fromUTF8(product.name.data(),static_cast<int>(product.name.size()));
+            message+="\n";
+        }
+        if(products.empty())message="No catalog match. Describe the audio problem.";
+        else message+="\nRelated development products, not a check of installation or release status.";
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Skell Intelligence / Discover",message);
+        return;
+    }
+
     const auto command=normalize(search.getText().trimCharactersAtEnd(".! ").toStdString());
     if(command=="analyze my vocals"||command=="analyse my vocals"){showVoiceAnalysis();return;}
     if(command=="undo"||command=="undo voice change"||command=="redo"||command=="redo voice change"){
