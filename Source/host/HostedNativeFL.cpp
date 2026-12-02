@@ -262,7 +262,10 @@ class OriginalEditorView final:public juce::Component,private juce::Timer,privat
         if(!isShowing()||!getPeer())return;
         const auto root=static_cast<HWND>(getPeer()->getNativeHandle());WindowDpiScope dpi(root);
         if(!pane.getHWND()){
-            pane.setHWND(CreateWindowExW(0,L"STATIC",L"",WS_POPUP|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
+            WNDCLASSW clipping{};clipping.lpfnWndProc=DefWindowProcW;clipping.hInstance=GetModuleHandleW(nullptr);
+            clipping.lpszClassName=L"SkellNativeEditorClipper";clipping.hbrBackground=reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            RegisterClassW(&clipping); // Reused across slots; only system-owned code/brushes.
+            pane.setHWND(CreateWindowExW(0,clipping.lpszClassName,L"",WS_POPUP|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
                 0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr));
             if(!pane.getHWND())return;resized();
         }
@@ -285,6 +288,7 @@ public:
         // Create the pane only after the JUCE peer exists, in its DPI context.
         // HWNDComponent owns that local pane, never the vendor HWND.
         addChildComponent(pane);addChildComponent(horizontal);addChildComponent(vertical);
+        for(auto* bar:{&horizontal,&vertical})bar->setColour(juce::ScrollBar::thumbColourId,juce::Colour(0xff5a6262));
         horizontal.addListener(this);vertical.addListener(this);startTimerHz(20);
     }
     ~OriginalEditorView()override{stopTimer();detach();}

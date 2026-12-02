@@ -1,0 +1,36 @@
+#include "../Source/PluginEditor.h"
+#include "../Source/PluginProcessor.h"
+#include "NativeWindowCapture.h"
+#include <cstdio>
+// Explicit local installed-effect probe. No scan/load of arbitrary saved paths,
+// no screenshots, and no Open UI button action: the main slot must show it.
+int main(int argc,char** argv){
+    if(argc!=2){std::fprintf(stderr,"Expected an installed VST3 effect bundle\n");return 2;}
+    juce::ScopedJuceInitialiser_GUI gui;
+    auto processor=std::make_unique<SkellPresetAudioProcessor>();processor->prepareToPlay(48000.,512);processor->clearRackToEmpty();
+    const juce::File path(juce::String::fromUTF8(argv[1]));
+    using Host=skellpreset::host::HostedVST3;std::vector<Host::EffectChoice> choices;
+    if(Host::inspectEffects(path,choices).failed()||choices.empty())return 3;
+    const auto result=processor->loadHostedVST3(0,path,choices.front().identifier,&choices.front().description);
+    if(result.failed()){std::fprintf(stderr,"LOAD FAILED %s\n",result.getErrorMessage().toRawUTF8());return 4;}
+    auto* plugin=processor->hostedVST3InstanceForUI(0);if(!plugin||!plugin->hasEditor())return 5;
+    const int latency=processor->getLatencySamples();
+    for(int cycle=0;cycle<2;++cycle){
+        auto editor=std::make_unique<SkellPresetAudioProcessorEditor>(*processor);editor->dismissGuidedTourForScreenshot();
+        editor->configureForScreenshot(0,1,false);editor->selectRackSlotForScreenshot(0,0);
+        editor->addToDesktop(juce::ComponentPeer::windowIsTemporary);editor->setAlwaysOnTop(true);editor->setVisible(true);
+        for(int width:{818,1168,1460}){
+            editor->setSize(width,width==818?482:width==1168?688:860);
+            const bool automatic=pumpNativeAuditUntil([&]{auto* view=plugin->getActiveEditor();return view&&view->isShowing()&&editor->isParentOf(view);});
+            if(!automatic){auto* view=plugin->getActiveEditor();std::fprintf(stderr,"INLINE FAILED cycle=%d width=%d editor=%p size=%dx%d visible=%d\n",cycle,width,static_cast<void*>(view),view?view->getWidth():0,view?view->getHeight():0,view?view->isShowing():0);return 6;}
+           #if JUCE_WINDOWS
+            const auto window=static_cast<HWND>(editor->getPeer()->getNativeHandle());
+            if((GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_LAYERED)!=0)return 7;
+           #endif
+            if(processor->getLatencySamples()!=latency)return 8;
+            auto* view=plugin->getActiveEditor();std::printf("INLINE cycle=%d host_width=%d editor=%dx%d automatic=PASS\n",cycle,width,view->getWidth(),view->getHeight());
+        }
+        editor.reset();if(plugin->getActiveEditor()!=nullptr)return 9;
+    }
+    std::puts("PASS actual main editor automatically embeds installed VST3, resizes, closes and reopens without Open UI");return 0;
+}
