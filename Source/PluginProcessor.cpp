@@ -3018,6 +3018,20 @@ bool SkellPresetAudioProcessor::editNativeDelayControl(int slot,int index,int va
     emptyRackIdentity.store(false,std::memory_order_release);
     return true;
 }
+juce::Result SkellPresetAudioProcessor::insertSkellay(int physicalSlot){
+    if(physicalSlot<0||physicalSlot>=slotCount)return juce::Result::fail("Invalid Skellay rack slot.");
+    // Reuse the published native Delay 3 module and its full shared engine.
+    // Prepare before changing the rack; all legacy IDs and saved bytes remain
+    // compatible. A normal insertion needs no imported FST or FL installation.
+    const auto configuration=skellay::defaults(skellay::Model::modern);
+    const auto payload=skellpreset::nativeDelay::encode(configuration.bytes);
+    if(!nativeDelays.replaceOne(physicalSlot,{NativeDelay3FX,configuration.bytes},juce::roundToInt(rate)))
+        return juce::Result::fail("Skellay could not prepare within the sample-rate or memory budget.");
+    setSlotType(physicalSlot,NativeDelay3FX);
+    state.state.setProperty(slotPrefix(physicalSlot)+"nativeDelayState",payload,nullptr);
+    emptyRackIdentity.store(false,std::memory_order_release);
+    return juce::Result::ok();
+}
 juce::Result SkellPresetAudioProcessor::importFlEffect(int physicalSlot,const skellpreset::flimport::Settings& s){
     if(!validFlSettings(s)||physicalSlot<0||physicalSlot>=slotCount||skellpreset::flimport::effectForModule(slotType(physicalSlot))!=s.effect)
         return juce::Result::fail("FL preset does not match the current effect.");

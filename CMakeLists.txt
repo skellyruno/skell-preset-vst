@@ -347,6 +347,9 @@ if(SKELL_PRESET_ALCHEMIST_RENDERER)
     # Real JUCE editor interaction/layout probe, no images or screenshot workflow.
     add_test(NAME SkellPresetWindowsUIInteractionSmoke
         COMMAND SkellPresetAlchemistRender --ui-smoke)
+    add_test(NAME SkellPresetStandaloneSkellay
+        COMMAND SkellPresetAlchemistRender --skellay-smoke)
+    set_tests_properties(SkellPresetStandaloneSkellay PROPERTIES TIMEOUT 60)
     add_test(NAME SkellPresetSpectrumDemandSmoke
         COMMAND SkellPresetAlchemistRender --spectrum-demand-smoke)
     add_test(NAME SkellPresetPlainRackParity

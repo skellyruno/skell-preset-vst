@@ -67,7 +67,7 @@ inline constexpr std::array<Effect,60> effects{{
     {48,"Recording Leveler","Dynamics","zero latency peak limiter recording gain loudness ceiling release","Skelliere Brick"},
     {49,"Native Chorus","Motion","FL Fruity Chorus full 12 controls import stereo lfo crossover",""},
     {50,"Native Delay 2","Space","FL Fruity Delay 2 imported classic Skellay state",""},
-    {51,"Native Delay 3","Space","FL Fruity Delay 3 imported modern Skellay state",""},
+    {51,"Skellay","Space","Skellay native modern delay echo tempo feedback FL Fruity Delay 3 import",""},
     {52,"Native Delay Bank","Space","FL Fruity Delay Bank eight bank imported Skellay state",""},
     {53,"Native FL Compressor Trial","Dynamics","FL Fruity Compressor imported threshold ratio trim attack release knee",""},
     {54,"Fruity Limiter / Imported","Dynamics","FL native limiter original saved state",""},
@@ -81,12 +81,13 @@ static_assert(effects.size()==60,"Keep registry in sync with ModuleType");
 constexpr const Effect& at(int id) noexcept {
     return effects[static_cast<std::size_t>(id<0||id>=(int)effects.size()?0:id)];
 }
-inline constexpr std::array<const char*,60> displayNames{{"Empty","Skelly EQ Classic","Skelly Compressor Classic","Skelly Limiter Classic","Skelly Gate","Skelly Drive","Skelly Reverb Classic","Skelly Delay Classic","Skelly Exciter","Skelly Throw","Skelly Doubler","Skelly De-Esser","External VST3","Skelly Radio","Skelly Crush","Skelly Tremolo","Skelly Width","Skelly Multiband","Skelly Room","Skelly Smooth Comp","Skelly Chorus","Skelly Flanger","Skelly Ring Mod","Skelly Rider","Skelly Duck Delay","Skelly Vibrato","Skelly EQ 8","Skelly Dual Comp","Skelly Resonance","Skelly Noise Gate","Skelly Pitch","Skelly Vocal Finish","Skelly Mic","Skelldizer","Skelly EQ","Skelly Limiter","Skelly Compressor","Skelly Distortion","Skelly Delay","Skelly Chop","Skelly Motion","Skelly Filter","Skelly Adlib Drive","Skelly Opto","Skelly Vocal Suite","Skelly Phase","Skelly Polish","Skelly Flangus","Skelly Leveler","Skelly Chorus FL","Skelly Delay 2 FL","Skelly Delay 3 FL","Skelly Delay Bank FL","Skelly Compressor FL (Trial)","Fruity Limiter FL","Maximus FL","Soundgoodizer FL","Fruity Reeverb 2 FL","Original FL Studio Effect","Sound Match Vocal"}};
+inline constexpr std::array<const char*,60> displayNames{{"Empty","Skelly EQ Classic","Skelly Compressor Classic","Skelly Limiter Classic","Skelly Gate","Skelly Drive","Skelly Reverb Classic","Skelly Delay Classic","Skelly Exciter","Skelly Throw","Skelly Doubler","Skelly De-Esser","External VST3","Skelly Radio","Skelly Crush","Skelly Tremolo","Skelly Width","Skelly Multiband","Skelly Room","Skelly Smooth Comp","Skelly Chorus","Skelly Flanger","Skelly Ring Mod","Skelly Rider","Skelly Duck Delay","Skelly Vibrato","Skelly EQ 8","Skelly Dual Comp","Skelly Resonance","Skelly Noise Gate","Skelly Pitch","Skelly Vocal Finish","Skelly Mic","Skelldizer","Skelly EQ","Skelly Limiter","Skelly Compressor","Skelly Distortion","Skelly Delay","Skelly Chop","Skelly Motion","Skelly Filter","Skelly Adlib Drive","Skelly Opto","Skelly Vocal Suite","Skelly Phase","Skelly Polish","Skelly Flangus","Skelly Leveler","Skelly Chorus FL","Skelly Delay 2 FL","Skellay","Skelly Delay Bank FL","Skelly Compressor FL (Trial)","Fruity Limiter FL","Maximus FL","Soundgoodizer FL","Fruity Reeverb 2 FL","Original FL Studio Effect","Sound Match Vocal"}};
 constexpr const char* displayName(int id) noexcept {
     return displayNames[static_cast<std::size_t>(id<0 || id>=60?0:id)];
 }
 // Curated insertion list. Legacy DSP stays addressable by its original ID.
 constexpr bool recommended(int id) noexcept {
+    if(id==51)return true; // Standalone Skellay, with prepared shared-engine defaults.
     switch(id){case 1:case 2:case 3:case 6:case 7:case 19:case 26:case 31:case 32:return false;default:return id>=0&&id<50&&id!=12;}
 }
 constexpr int count() noexcept {return static_cast<int>(effects.size());}

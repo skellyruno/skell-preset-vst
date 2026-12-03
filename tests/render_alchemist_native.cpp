@@ -13,6 +13,7 @@
 #include "NativeVocalAudition.h"
 #include "../Source/chain/VocalStarterChains.h"
 #include "PacedRackAudit.h"
+#include "../Source/chain/NativeDelaySerialization.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -608,6 +609,44 @@ int strictSlotOrderSmoke(){
 
 // Windows desktop UI interaction/layout smoke; does NOT capture screenshots,
 // trigger the screenshot workflow, or open FL Studio. Uses the real editor.
+int skellaySmoke(){
+    using P=SkellPresetAudioProcessor;namespace D=skellpreset::nativeDelay;
+    for(double rate:{32000.,44100.,48000.,88200.,96000.,192000.}){
+        auto processor=std::make_unique<P>();processor->clearRackToEmpty();processor->prepareToPlay(rate,512);
+        processor->setSlotType(3,P::StudioEQFX);processor->setSlotParam(3,0,.234f);
+        processor->state.getParameter("s4_wet")->setValueNotifyingHost(.37f);processor->setSlotOn(3,false);
+        if(processor->insertSkellay(-1).wasOk()||processor->insertSkellay(16).wasOk()||processor->insertSkellay(0).failed()||
+           processor->slotType(0)!=P::NativeDelay3FX||!processor->nativeDelayReady(0)||
+           processor->slotType(3)!=P::StudioEQFX||std::abs(processor->getSlotParam(3,0)-.234f)>.00001f)return 1;
+        const auto defaults=D::decode(P::NativeDelay3FX,processor->nativeDelayStateForUI(0));
+        if(!defaults||defaults->bytes!=skellay::defaults(skellay::Model::modern).bytes)return 2;
+        processor->setSlotOn(0,true);
+        juce::AudioBuffer<float> audio(2,512);juce::MidiBuffer midi;double tail=0.,energy=0.;
+        const int warm=static_cast<int>(std::ceil(rate/512.));
+        for(int b=-warm;b<static_cast<int>(rate*3/512.);++b){
+            audio.clear();if(b==0){audio.setSample(0,0,.25f);audio.setSample(1,0,.175f);}
+            processor->processBlock(audio,midi);
+            if(b<0)continue;
+            for(int ch=0;ch<2;++ch)for(int n=0;n<512;++n){const float sample=audio.getSample(ch,n);
+                if(!std::isfinite(sample))return 3;energy+=double(sample)*sample;if(b>3)tail+=double(sample)*sample;}
+        }
+        if(energy<=0.||tail<1.e-8||processor->getLatencySamples()!=0)return 4;
+        if(!processor->editNativeDelayControl(0,14,3500))return 5;
+        const auto edited=processor->nativeDelayStateForUI(0);
+        skellpreset::package::Document doc;
+        if(processor->makePresetDocument(doc).failed()||doc.slots[0].nativeDelayState!=edited||doc.slots[3].enabled||std::abs(doc.slots[3].wet-.37f)>.00001f)return 6;
+        juce::MemoryBlock saved;processor->getStateInformation(saved);
+        processor->clearRackToEmpty();processor->setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
+        processor->prepareToPlay(rate,127);
+        if(processor->slotType(0)!=P::NativeDelay3FX||!processor->nativeDelayReady(0)||processor->nativeDelayStateForUI(0)!=edited)return 7;
+        const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("skellay-default",".skellpreset");
+        const bool wrote=processor->exportPreset(file).wasOk();processor->clearRackToEmpty();
+        const bool recalled=wrote&&processor->importPreset(file).wasOk()&&processor->nativeDelayReady(0)&&processor->nativeDelayStateForUI(0)==edited;
+        file.deleteFile();if(!recalled)return 8;
+        std::printf("SKELLAY rate=%.0f native_id=51 default_and_edit_recall=PASS tail_energy=%.9g\n",rate,tail);
+    }
+    std::puts("PASS standalone shared Skellay engine, six rates, default audio, editable state, project/package recall and adjacent-slot preservation");return 0;
+}
 int uiSmoke() {
     auto plugin=std::make_unique<SkellPresetAudioProcessor>();
     plugin->prepareToPlay(48000.,256);
@@ -3469,6 +3508,7 @@ int main(int argc,char** argv) {
     if(argc==2 && juce::String(argv[1])=="--smoke-blank")return blankSmoke();
     if(argc==2 && juce::String(argv[1])=="--smoke-slot-order")return strictSlotOrderSmoke();
     if(argc==2 && juce::String(argv[1])=="--ui-smoke")return uiSmoke();
+    if(argc==2 && juce::String(argv[1])=="--skellay-smoke")return skellaySmoke();
     if(argc==2 && juce::String(argv[1])=="--studio-smoke")return studioSmoke();
     if(argc==2 && juce::String(argv[1])=="--master-signal-smoke")return masterSignalSmoke();
     if(argc==2 && juce::String(argv[1])=="--native-trials-smoke")return nativeTrialsSmoke();

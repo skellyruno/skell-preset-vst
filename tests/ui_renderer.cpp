@@ -6,6 +6,7 @@
 #include "../Source/ui/SkellAuxRacksPage.h"
 #include "../Source/ui/MatchFeedbackState.h"
 #include "../Source/ui/SkellPerformer.h"
+#include "../Source/ui/ModulePicker.h"
 #include "../Source/chain/AlchemistNativePreset.h"
 #include "../Source/chain/NativeSoundMatchTrials.h"
 #include "../Source/chain/VocalFeelRecipes.h"
@@ -1300,6 +1301,24 @@ int main(int argc, char** argv) {
             }
         }
         if(quick4 && extras) {
+            // Exercise the real picker callback: standalone Skellay starts with
+            // the shared native engine, without requiring an imported FL file.
+            processor.clearRackToEmpty();editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
+            std::vector<SkellModulePicker*> pickers;
+            std::function<void(juce::Component&)> findPicker=[&](juce::Component& component){
+                if(auto* picker=dynamic_cast<SkellModulePicker*>(&component))pickers.push_back(picker);
+                for(int i=0;i<component.getNumChildComponents();++i)findPicker(*component.getChildComponent(i));
+            };
+            findPicker(editor);
+            if(pickers.size()!=1)++failures;
+            else{
+                pickers.front()->chooseForTest(SkellPresetAudioProcessor::NativeDelay3FX);
+                if(processor.slotType(0)!=SkellPresetAudioProcessor::NativeDelay3FX||!processor.nativeDelayReady(0))++failures;
+                for(int scale:{70,100}){
+                    const auto capture=skellcore::ui::headless::capture(editor,scale==70?818:1168,scale==70?482:688);
+                    if(!capture.image.isValid()||!skellcore::ui::headless::writePng(capture.image,folder.getChildFile("skellay-"+juce::String(scale)+".png")))++failures;
+                }
+            }
             // Actual browser layouts from the production component, not a mockup.
             for(int page:{0,13,15,14,16,17,18,19}){
                 editor.configureForScreenshot(0,1,true);

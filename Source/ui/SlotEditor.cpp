@@ -174,7 +174,13 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     modulePicker.onSelect=[this](int type){
         if(onBeforeNativeEdit)onBeforeNativeEdit();
         const bool wasEmpty=processor.slotType(slot)==SkellPresetAudioProcessor::Empty;
-        processor.setSlotType(slot,type);
+        if(type==SkellPresetAudioProcessor::NativeDelay3FX){
+            const auto result=processor.insertSkellay(slot);
+            if(result.failed()){
+                if(onAfterNativeEdit)onAfterNativeEdit();
+                skellpreset::flimport::warning(result.getErrorMessage());return;
+            }
+        }else processor.setSlotType(slot,type);
         // New blank instances must make an inserted effect audible. Preserve
         // an intentionally bypassed existing effect on replacement.
         if(type==SkellPresetAudioProcessor::Empty)
@@ -2327,7 +2333,7 @@ void SlotEditor::paint(juce::Graphics&g) {
         Theme::text(g,ready?"NATIVE SKELLAY ENGINE":"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
         if(ready){
             Theme::fittedText(g,type==52?"Global controls / original bank routing retained":"Native controls / original routing retained",{58,156,780,20},12.f,Theme::muted);
-            Theme::fittedText(g,"Native values / Unedited settings remain in the imported state",{58,type==52?380:438,780,20},12.f,Theme::muted);
+            Theme::fittedText(g,"Native values / All settings are saved with this effect",{58,type==52?380:438,780,20},12.f,Theme::muted);
         }else Theme::fittedText(g,"Import a matching FL Studio preset using the top-right icon.",{58,192,780,66},19.f,Theme::white);
         return;
     }
