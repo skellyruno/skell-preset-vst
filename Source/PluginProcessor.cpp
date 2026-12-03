@@ -1173,10 +1173,13 @@ juce::Result SkellPresetAudioProcessor::loadHostedVST3(int slot,const juce::File
     if(slot<0 || slot>=slotCount)return juce::Result::fail("Invalid host slot");
     const auto key=juce::String(slot+1);
     const auto savedBundle=state.state.getProperty("hostBundle"+key).toString();
-    const bool relink=!hosted.get(slot)&&savedBundle.isNotEmpty()&&path.getFileName().equalsIgnoreCase(savedBundle);
+    const auto savedClass=state.state.getProperty("hostPortableClass"+key).toString();
+    const bool selectedDifferentClass=scanned&&skellpreset::host::HostedVST3::classKey(*scanned)==identifier
+        &&skellpreset::host::HostedVST3::portableClassKey(*scanned)!=savedClass;
+    const bool relink=!hosted.get(slot)&&savedBundle.isNotEmpty()&&path.getFileName().equalsIgnoreCase(savedBundle)&&!selectedDifferentClass;
     const auto preset=relink?hostedPreset::decode(state.state.getProperty("hostPreset"+key).toString()):std::optional<juce::MemoryBlock>{};
     if(relink&&!preset)return juce::Result::fail("Saved VST3 preset is invalid. Existing state was retained.");
-    const auto wanted=relink?state.state.getProperty("hostPortableClass"+key).toString():identifier;
+    const auto wanted=relink?savedClass:identifier;
     const auto result=hosted.load(slot,path,rate,hostChunkCapacity,wanted,relink?nullptr:scanned,preset?&*preset:nullptr,nullptr,hostingLatencyBudget());
     if(result.failed())return result;
     hostedEditorWindows[(size_t)slot].reset(); // close only after successful replacement

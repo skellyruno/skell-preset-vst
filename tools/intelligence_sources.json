@@ -1,5 +1,5 @@
 {
-  "Source/PluginProcessor.cpp": "b4893147f962d2777570a1a1736b2e2b60b69139",
+  "Source/PluginProcessor.cpp": "b8b0cd9a83b7f096da7195a3253ab27eb642a5a3",
   "Source/PluginProcessor.h": "1cc74dd64a659c038577492c8bf8b242bf5ec0b8",
   "Source/chain/EffectRegistry.h": "549eb5fd97fafb54adea08b58f0bfbb35a0df5e8",
   "Source/chain/PresetPackage.cpp": "81bb09b59075407b365a162f5e8558ebeb2817f1",

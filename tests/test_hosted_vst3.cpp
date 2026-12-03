@@ -233,6 +233,14 @@ int main(int argc,char** argv) {
         if(restored->loadHostedVST3(0,fixture).failed()||restored->loadHostedVST3(1,fixture).failed())return 43;
         a=gain(*restored,0);b=gain(*restored,1);
         if(!a||!b||std::abs(a->getValue()-.2f)>1.e-6f||std::abs(b->getValue()-.8f)>1.e-6f)return 44;
+        skellpreset::package::Document missing;
+        if(restored->makePresetDocument(missing).failed())return 47;
+        missing.slots[0].hostClass="vst3-class:deadbeef:Unavailable class";
+        const auto replaceFile=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("replace-missing-"+juce::Uuid().toString()+".skellpreset");
+        if(skellpreset::package::write(replaceFile,missing).failed()||restored->importPreset(replaceFile).failed())return 48;
+        replaceFile.deleteFile();
+        if(restored->loadHostedVST3(0,fixture,choices[0].identifier,&choices[0].description).failed())return 49;
+        a=gain(*restored,0);if(!a||std::abs(a->getValue()-.5f)>1.e-6f)return 50;
         skellpreset::package::Document blank;blank.slots[0].type=12;blank.slots[0].enabled=true;
         const auto emptyFile=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("blank-hosted-"+juce::Uuid().toString()+".skellpreset");
         if(skellpreset::package::write(emptyFile,blank).failed()||restored->importPreset(emptyFile).failed())return 45;
