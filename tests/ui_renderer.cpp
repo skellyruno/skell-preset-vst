@@ -835,6 +835,9 @@ int main(int argc, char** argv) {
             editor.advanceMatchFeedbackForScreenshot(3.f); // release the frozen trail before later scenes
             if(!editor.smartMatchForScreenshot(6)){std::fprintf(stderr,"Match real parameter-edit protection failed\n");++failures;}
             editor.setVisible(false);editor.removeFromDesktop();editor.setVisible(wasVisible);
+            // The following pixel checks use the original left-rack layout.
+            // The flight matrix above deliberately ends on the right dock.
+            editor.dockRackForScreenshot(false);
             processor.loadFactoryPreset(0);
         }
         // Local-only temporal evidence. Each frame is the real editor after
