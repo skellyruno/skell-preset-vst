@@ -43,6 +43,7 @@ public:
     void testStart(){if(start.isVisible()&&start.onClick)start.onClick();}
     bool testPolish(){if(!polish.isVisible()||!polish.onClick)return false;polish.onClick();return polishing;}
     bool hasOriginalArtwork()const noexcept{return radar.usesOriginalArt();}
+    bool hasCpuOnlyArtworkForTest()const{return radar.hasCpuOnlyCacheForTest();}
     void setThemeSource(const juce::AudioProcessorValueTreeState& s) noexcept {themeSource=&s;}
     void resetPosition() noexcept {moved=false;dragging=false;}
     void placeWithin(juce::Rectangle<int> available,bool rackOnRight){

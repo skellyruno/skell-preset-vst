@@ -18,7 +18,10 @@ private:
 #if defined(SKELL_MATCH_HUB_ART)
         const auto logo=juce::ImageFileFormat::loadFrom(SkellHubMatchArtData::skellyskull_png,SkellHubMatchArtData::skellyskull_pngSize);
         if(logo.isValid()){
-            skull=juce::Image(juce::Image::ARGB,logo.getWidth(),logo.getHeight(),true);
+            // This cache outlives all editors and is destroyed during DLL unload.
+            // Keep CPU pixels only: native images can retain a Direct3D device,
+            // whose driver teardown may wait on threads under the loader lock.
+            skull=juce::Image(juce::Image::ARGB,logo.getWidth(),logo.getHeight(),true,juce::SoftwareImageType());
             for(int y=0;y<logo.getHeight();++y)for(int x=0;x<logo.getWidth();++x){const auto c=logo.getPixelAt(x,y);const float light=std::max({c.getFloatRed(),c.getFloatGreen(),c.getFloatBlue()});skull.setPixelAt(x,y,juce::Colours::white.withAlpha(light*c.getFloatAlpha()));}
         }
         const auto original=juce::ImageFileFormat::loadFrom(SkellHubMatchArtData::skellyradar_png,SkellHubMatchArtData::skellyradar_pngSize);
@@ -26,7 +29,8 @@ private:
             // Same source artwork and split as SkellyMotion: original rings
             // rotate, central skull stays upright. Cache both masked layers.
             const int w=original.getWidth(),h=original.getHeight();
-            ring=juce::Image(juce::Image::ARGB,w,h,true);centre=juce::Image(juce::Image::ARGB,w,h,true);
+            ring=juce::Image(juce::Image::ARGB,w,h,true,juce::SoftwareImageType());
+            centre=juce::Image(juce::Image::ARGB,w,h,true,juce::SoftwareImageType());
             const float cx=w*.4897f,cy=h*.495f,rr=std::min(cx,cy);
             for(int y=0;y<h;++y)for(int x=0;x<w;++x){
                 const auto c=original.getPixelAt(x,y);
@@ -49,6 +53,12 @@ private:
     }
 public:
     bool usesOriginalArt() const noexcept {return ring.isValid()&&centre.isValid()&&skull.isValid();}
+    bool hasCpuOnlyCacheForTest() const {
+        const auto software=juce::SoftwareImageType().getTypeID();
+        for(const auto* image:{&ring,&centre,&skull})
+            if(image->isValid()&&image->getPixelData()->createType()->getTypeID()!=software)return false;
+        return true;
+    }
     void drawBrand(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(skull.isValid()){g.setColour(Theme::green);g.drawImageWithin(skull,b.getX(),b.getY(),b.getWidth(),b.getHeight(),juce::RectanglePlacement::centred,true);}
     }

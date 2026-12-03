@@ -661,7 +661,7 @@ public:
         const auto original=processor.presetName();
         if(scene==0){if(!idle.testMicrophoneMatchTarget())return false;}else if(matchButton.onClick)matchButton.onClick();
         if(!matchPanel.isVisible()||!editingIdle||processor.presetName()!=original)return false;
-        if(scene==0)return matchPanel.hasOriginalArtwork()&&matchPanel.testPlacement()&&matchPanel.testChooseStyle()&&!matchListening;
+        if(scene==0)return matchPanel.hasOriginalArtwork()&&matchPanel.hasCpuOnlyArtworkForTest()&&matchPanel.testPlacement()&&matchPanel.testChooseStyle()&&!matchListening;
         matchPanel.testStart();
         processor.prepareToPlay(48000.,512);
         juce::MidiBuffer midi;juce::AudioBuffer<float> b(2,512);

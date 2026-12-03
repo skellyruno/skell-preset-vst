@@ -2474,7 +2474,7 @@ void PresetBrowser::paint(juce::Graphics&g) {
         Theme::fittedText(g,"NEW GENRE",{207,253,getWidth()-230,21},12.f,Theme::muted,true);
         Theme::fittedText(g,"ARTIST TIER / VOCAL TYPE",{207,323,getWidth()-230,21},12.f,Theme::muted,true);
         Theme::fittedText(g,"MAIN / ADLIB PAIR NAME (OPTIONAL)",{207,387,getWidth()-230,21},12.f,Theme::muted,true);
-        Theme::fittedText(g,"Save As makes a new personal copy.",{18,318,166,44},12.f,Theme::muted);
+        Theme::fittedText(g,"Save As makes a new personal copy.",{18,354,166,44},12.f,Theme::muted);
         if(saveStatus.isNotEmpty())Theme::fittedText(g,saveStatus,{207,499,getWidth()-230,24},12.f,saveStatus.startsWith("SAVE FAILED")?Theme::red:Theme::green,true);
     }
     // Keep the management page free of interactive library cards.
