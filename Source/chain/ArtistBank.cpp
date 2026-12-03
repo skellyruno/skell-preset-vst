@@ -236,15 +236,22 @@ bool applyPublicUpdate(const juce::File& root,const juce::String& json){
 }
 juce::String fetchPublicBankJson(){
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_USE_CURL
-    int status=0;
-    const juce::URL endpoint("https://raw.githubusercontent.com/skellyruno/skell-preset-vst/artist-presets/catalog/artist-bank.json");
-    auto stream=endpoint.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
-        .withConnectionTimeoutMs(2500).withNumRedirectsToFollow(0).withStatusCode(&status));
-    if(!stream || status!=200 || stream->getTotalLength()>maxBankBytes)return {};
-    juce::MemoryBlock response;
-    stream->readIntoMemoryBlock(response,(size_t)maxBankBytes+1);
-    if(response.getSize()==0 || response.getSize()>(size_t)maxBankBytes)return {};
-    return juce::String::fromUTF8(static_cast<const char*>(response.getData()),(int)response.getSize());
+    const auto fetch=[](const char* address){
+        int status=0;
+        const juce::URL endpoint(address);
+        auto stream=endpoint.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+            .withConnectionTimeoutMs(2500).withNumRedirectsToFollow(0).withStatusCode(&status));
+        if(!stream || status!=200 || stream->getTotalLength()>maxBankBytes)return juce::String{};
+        juce::MemoryBlock response;
+        stream->readIntoMemoryBlock(response,(size_t)maxBankBytes+1);
+        if(response.getSize()==0 || response.getSize()>(size_t)maxBankBytes)return juce::String{};
+        return juce::String::fromUTF8(static_cast<const char*>(response.getData()),(int)response.getSize());
+    };
+    const auto current=fetch("https://raw.githubusercontent.com/skellyruno/skell-preset-vst/main/catalog/artist-bank.json");
+    if(current.isNotEmpty())return current;
+    // Before the consolidated source reaches main, retain the frozen public
+    // catalog. A compatibility tag also keeps the old clients' short URL valid.
+    return fetch("https://raw.githubusercontent.com/skellyruno/skell-preset-vst/refs/tags/artist-presets/catalog/artist-bank.json");
 #else
     return {};
 #endif

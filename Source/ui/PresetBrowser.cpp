@@ -1809,7 +1809,7 @@ bool PresetBrowser::testBrowserLayoutForTest() {
            directoryBack.getRight()>88 ||
            directoryBack.isVisible()!=(!expanded && hasDirectoryParent()))return false;
         if(search.isEnabled()==expanded || importButton.isVisible()!=expanded ||
-           exportButton.isVisible()!=expanded || saveAsButton.isVisible()!=expanded ||
+           exportButton.isVisible()!=expanded || saveAsButton.isVisible()!=expanded || voiceButton.isVisible()!=expanded ||
            artistEditor.isVisible()!=expanded ||
            artistButton.isVisible()!=expanded ||
            genrePicker.isVisible()!=expanded ||
@@ -1819,8 +1819,8 @@ bool PresetBrowser::testBrowserLayoutForTest() {
            addCategoryButton.isVisible()!=expanded ||
            genreFilter.isVisible() || artistTierFilter.isVisible() || artistFilter.isVisible() || typeFilter.isVisible())return false;
         for(const auto& tab:vocalTabs)if(tab.isVisible()!=showVocalTabs() || (tab.isVisible() && !bounds.contains(tab.getBounds())))return false;
-        const std::array<const juce::Component*,22> widgets{{
-            &flImportButton,
+        const std::array<const juce::Component*,23> widgets{{
+            &flImportButton,&voiceButton,
             &detailsButton,&genrePicker,&genreButton,&artistEditor,
             &artistButton,&importButton,&exportButton,&saveAsButton,&artworkButton,
             &categoryEditor,&addCategoryButton,&genreFilter,&artistTierFilter,&artistFilter,&typeFilter,

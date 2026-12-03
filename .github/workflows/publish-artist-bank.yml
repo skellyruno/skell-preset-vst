@@ -1,48 +1,54 @@
-name: Publish native artist catalog
-# Only deliberate catalog-source changes on the owner development branch or
-# main may publish. Pull requests/forks never receive write credentials.
+name: Validate public native artist catalog
+# Canonical data stays on main/development. Never recreate a data branch.
 on:
   push:
-    branches: [feature/studio-dynamics-delay-ui-20261121, main]
+    branches: [feature/sound-match-r132-native-presets-20261202, main]
     paths:
       - 'catalog/artist-bank.json'
       - 'tools/materialize_artist_bank.py'
       - '.github/workflows/publish-artist-bank.yml'
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: skell-public-artist-bank
+  group: skell-public-artist-bank-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  publish:
+  validate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-      - name: Validate native packages and publish the data-only branch
+      - name: Validate native packages and preserve previous catalog history
         shell: bash
+        env:
+          PREVIOUS_COMMIT: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          source=catalog/artist-bank.json
           output="$RUNNER_TEMP/artist-bank.json"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if git ls-remote --exit-code --heads origin refs/heads/artist-presets > "$RUNNER_TEMP/catalog-ref"; then
-            git fetch --no-tags origin refs/heads/artist-presets:refs/remotes/origin/artist-presets
-            git show origin/artist-presets:catalog/artist-bank.json > "$RUNNER_TEMP/previous-bank.json"
-            python3 tools/materialize_artist_bank.py "$source" "$output" --previous "$RUNNER_TEMP/previous-bank.json"
-            if cmp -s "$output" "$RUNNER_TEMP/previous-bank.json"; then exit 0; fi
-            git switch --detach origin/artist-presets
-          else
-            result=$?
-            if [ "$result" -ne 2 ]; then exit "$result"; fi
-            python3 tools/materialize_artist_bank.py "$source" "$output"
-            git switch --orphan artist-presets
+          previous="$RUNNER_TEMP/previous-bank.json"
+          arguments=()
+          if [[ "$PREVIOUS_COMMIT" =~ ^[0-9a-f]{40}$ && ! "$PREVIOUS_COMMIT" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "$PREVIOUS_COMMIT"
+            if git cat-file -e "$PREVIOUS_COMMIT:catalog/artist-bank.json"; then
+              git show "$PREVIOUS_COMMIT:catalog/artist-bank.json" > "$previous"
+            fi
           fi
-          mkdir -p catalog
-          cp "$output" catalog/artist-bank.json
-          git add -- catalog/artist-bank.json
-          git commit -m 'Publish validated native artist catalog'
-          git push origin HEAD:refs/heads/artist-presets
+          if [ ! -f "$previous" ]; then
+            git fetch --no-tags --depth=1 origin refs/tags/artist-presets:refs/tags/artist-presets
+            git show refs/tags/artist-presets:catalog/artist-bank.json > "$previous"
+          fi
+          arguments+=(--previous "$previous")
+          python3 tools/materialize_artist_bank.py catalog/artist-bank.json "$output" "${arguments[@]}"
+          git rev-parse HEAD > "$RUNNER_TEMP/CATALOG_SOURCE_COMMIT"
+          (cd "$RUNNER_TEMP" && sha256sum artist-bank.json > CATALOG_SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validated-public-artist-catalog
+          path: |
+            ${{ runner.temp }}/artist-bank.json
+            ${{ runner.temp }}/CATALOG_SOURCE_COMMIT
+            ${{ runner.temp }}/CATALOG_SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

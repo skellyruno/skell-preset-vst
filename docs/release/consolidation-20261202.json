@@ -6,7 +6,7 @@
     "feature/sound-match-r132-native-presets-20261202",
     "main"
   ],
-  "retirement_status": "planned; remote targets must be rechecked with leases before deletion",
+  "retirement_status": "complete: 59 branch refs retired atomically with exact-tip leases after remote archive verification",
   "required_prs": [
     {
       "headRefOid": "86d80c63c532e0064f4da8035753aa4405e03fd3",
@@ -2215,5 +2215,13 @@
       "decision": "retire branch ref; retain complete archived history",
       "integration": "historical alternative preserved in archive; current production implementation retained"
     }
-  ]
+  ],
+  "observed_remote_heads": {
+    "feature/sound-match-r132-native-presets-20261202": "8c43382e1ec3f22b081530c495d365cde2e533ed",
+    "main": "339bbd9d3996b7ac55f2783cd152ba0ba7af2b66"
+  },
+  "legacy_catalog_compatibility_tag": {
+    "tag": "artist-presets",
+    "commit": "11a78e49936880c6a61b2ce6203e2c6c577a5f2c"
+  }
 }
