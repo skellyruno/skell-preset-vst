@@ -153,7 +153,7 @@ void PresetBrowser::stopVoiceMode(){
 }
 std::vector<skellpreset::voice::Entry> PresetBrowser::voiceCatalog() const {
     using namespace skellpreset::voice;
-    std::vector<Entry> entries{{alchemistIndex,"Alchemist"},{deuceIndex,"Deuce"}};
+    std::vector<Entry> entries{{skellpreset::alchemist::factoryIndex,"Alchemist"},{skellpreset::deuce_v25::factoryIndex,"Deuce"}};
     for(int i=0;i<(int)userPresets.size();++i)
         if(entries.size()<202&&userPresets[(size_t)i].existsAsFile())
             entries.push_back({-i-1,userPresets[(size_t)i].getFileNameWithoutExtension().toStdString()});
@@ -163,12 +163,12 @@ std::vector<skellpreset::voice::Entry> PresetBrowser::voiceCatalog() const {
     if(aliasFile.existsAsFile()&&aliasFile.getSize()>0&&aliasFile.getSize()<=32768){
         const auto aliases=juce::JSON::parse(aliasFile.loadFileAsString());
         if(auto* object=aliases.getDynamicObject()){
-            const auto& properties=object->getProperties();
-            if(properties.size()<=64){
+            const auto& aliasProperties=object->getProperties();
+            if(aliasProperties.size()<=64){
                 const auto catalog=entries;
-                for(int i=0;i<properties.size();++i){
-                    const auto key=properties.getName(i).toString().toStdString();
-                    const auto value=properties.getValueAt(i);
+                for(int i=0;i<aliasProperties.size();++i){
+                    const auto key=aliasProperties.getName(i).toString().toStdString();
+                    const auto value=aliasProperties.getValueAt(i);
                     if(!value.isString()||normalize(key).empty())continue;
                     const auto destination=resolve("load "+value.toString().toStdString(),catalog);
                     if(destination.status==Status::matched&&entries.size()<202)

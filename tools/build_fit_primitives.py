@@ -20,6 +20,9 @@ def main():
         else:
             command=[compiler,'-std=c++17','-O3','-Wall','-Wextra','-Werror','-fPIC','-shared','-I'+str(root/'Source/chain'),str(root/'tools/fit_primitives.cpp'),'-o',str(binary)]
         subprocess.run(command,check=True,timeout=120)
-        os.link(binary,out) # Atomic no-overwrite publication, same filesystem.
+        # Windows rename refuses an existing destination. POSIX rename would
+        # overwrite it, so use a no-overwrite hard link on that platform.
+        if os.name=='nt':os.rename(binary,out)
+        else:os.link(binary,out)
     print(hashlib.sha256(out.read_bytes()).hexdigest())
 if __name__=='__main__':main()
