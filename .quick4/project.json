@@ -8,7 +8,7 @@
   "target": "SkellPresetUIRenderer",
   "option": "SKELL_PRESET_BUILD_UI_RENDERER",
   "juce_tag": "8.0.12",
-  "verification": "Reviewed preset-file controller source addition; candidate native build, workflow regressions and local capture pending.",
+  "verification": "Windows native build and 113 regressions passed; exact f31bb809e0fedc4b09fbb1753303ec9e0fa2e08f local Quick4 passed with 92 real editor captures. Final shipping module passed pluginval level 5. See docs/WORKFLOW_FINISHUP_2026-12-03.md; owner FL Studio acceptance remains separate.",
   "preset_protocol": "current",
   "extended": false,
   "save_test": false
