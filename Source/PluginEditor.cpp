@@ -141,8 +141,8 @@ void setParam(SkellPresetAudioProcessor& p,const juce::String& id,float physical
 
 class SkellPresetAudioProcessorEditor::Canvas final:public juce::Component,private juce::Timer,private juce::AudioProcessorParameter::Listener {
 public:
-    Canvas(SkellPresetAudioProcessorEditor& owner,SkellPresetAudioProcessor& p)
-    : outer(owner),processor(p),chain(p),slot(p),idle(p),routing(p),browser(p),micPanel(p),skin(std::make_unique<skellcore::ui::LookAndFeel>(skellcore::ui::Theme::neon())) {
+    Canvas(SkellPresetAudioProcessorEditor& owner,SkellPresetAudioProcessor& p,const juce::File& libraryRoot)
+    : outer(owner),processor(p),chain(p),slot(p),idle(p),routing(p),browser(p,libraryRoot),micPanel(p),skin(std::make_unique<skellcore::ui::LookAndFeel>(skellcore::ui::Theme::neon())) {
         Theme::selectFor(processor.state);
         setLookAndFeel(skin.get());
         setSize(Theme::width,Theme::height);
@@ -2463,12 +2463,12 @@ private:
     juce::ComboBox sizeSelect;
 };
 
-SkellPresetAudioProcessorEditor::SkellPresetAudioProcessorEditor(SkellPresetAudioProcessor& p)
+SkellPresetAudioProcessorEditor::SkellPresetAudioProcessorEditor(SkellPresetAudioProcessor& p,const juce::File& libraryRoot)
 :AudioProcessorEditor(&p),processor(p){
     // The canvas fills this surface. A layered/transparent peer can cover
     // native child HWNDs belonging to hosted FL and VST3 editors on Windows.
     setOpaque(true);
-    canvas=std::make_unique<Canvas>(*this,processor);
+    canvas=std::make_unique<Canvas>(*this,processor,libraryRoot);
     addAndMakeVisible(*canvas);
     setResizable(true,true);
     setResizeLimits(818,482,1460,860);

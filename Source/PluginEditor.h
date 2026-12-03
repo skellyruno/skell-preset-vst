@@ -5,7 +5,7 @@
 #include <SkellCore/GuidedTour.h>
 class SkellPresetAudioProcessorEditor final:public juce::AudioProcessorEditor {
 public:
-    explicit SkellPresetAudioProcessorEditor(SkellPresetAudioProcessor&);
+    explicit SkellPresetAudioProcessorEditor(SkellPresetAudioProcessor&,const juce::File& libraryRoot={});
     ~SkellPresetAudioProcessorEditor() override;
     void resized() override;
     // Deterministic editor capture hooks used by the headless screenshot test.

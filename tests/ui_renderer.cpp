@@ -68,6 +68,13 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,"[Quick4] main entered; processor=%zu bytes editor=%zu bytes\\n",
                  sizeof(SkellPresetAudioProcessor),sizeof(SkellPresetAudioProcessorEditor));
     juce::ScopedJuceInitialiser_GUI gui;
+    // Windows shell folders ignore APPDATA/USERPROFILE redirection. Supply a
+    // disposable library explicitly so screenshots never scan or mutate the
+    // owner's presets and the same production browser can exercise fixtures.
+    const auto libraryRoot=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("SkellUi-"+juce::Uuid().toString().substring(0,8));
+    if(libraryRoot.exists()||libraryRoot.createDirectory().failed())return 2;
+    struct LibraryCleanup {juce::File root;~LibraryCleanup(){root.deleteRecursively();}} libraryCleanup{libraryRoot};
     auto processorStorage=std::make_unique<SkellPresetAudioProcessor>();
     auto& processor=*processorStorage;
     std::fprintf(stderr,"[Quick4] processor allocated\\n");
@@ -290,7 +297,7 @@ int main(int argc, char** argv) {
     processor.loadFactoryPreset(0);
     {
         std::fprintf(stderr,"[Quick4] creating real editor\\n");
-        auto editorStorage=std::make_unique<SkellPresetAudioProcessorEditor>(processor);
+        auto editorStorage=std::make_unique<SkellPresetAudioProcessorEditor>(processor,libraryRoot);
         auto& editor=*editorStorage;
         std::fprintf(stderr,"[Quick4] real editor created\\n");
         if(processor.preparedAudioRate()!=48000.) {

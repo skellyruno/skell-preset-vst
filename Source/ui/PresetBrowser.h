@@ -14,7 +14,7 @@
 #include <vector>
 class PresetBrowser final:public juce::Component,public juce::SettableTooltipClient,private juce::Timer {
 public:
-    explicit PresetBrowser(SkellPresetAudioProcessor&);
+    explicit PresetBrowser(SkellPresetAudioProcessor&,const juce::File& libraryRoot={});
     ~PresetBrowser() override;
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -138,6 +138,7 @@ private:
     void saveUIPreferences() const;
     void paintPresetGrid(juce::Graphics&,const std::vector<int>&);
     SkellPresetAudioProcessor& processor;
+    const juce::File libraryRoot;
     juce::TextButton voiceButton{"VOICE COMMAND"};
     skellpreset::voice::Capture voiceCapture;
     bool voiceMode=false;

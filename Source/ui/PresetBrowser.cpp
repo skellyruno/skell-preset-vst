@@ -58,7 +58,7 @@ juce::String singlePreviewName(int entry) {
     return entry<0?"YOUR PRESET":"FACTORY PRESET";
 }
 }
-PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p):processor(p) {
+PresetBrowser::PresetBrowser(SkellPresetAudioProcessor& p,const juce::File& root):processor(p),libraryRoot(root) {
     setOpaque(true); // The docked page fully covers the workspace.
     loadUIPreferences();
     addAndMakeVisible(thumbnailView);addAndMakeVisible(listView);
@@ -327,6 +327,7 @@ void PresetBrowser::applyTheme() {
     syncVocalTabs();repaint();
 }
 juce::File PresetBrowser::libraryDirectory() const {
+    if(libraryRoot!=juce::File{})return libraryRoot.getChildFile("Presets");
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
         .getChildFile("Skell Audio").getChildFile("Skell-Preset")
         .getChildFile("Presets");

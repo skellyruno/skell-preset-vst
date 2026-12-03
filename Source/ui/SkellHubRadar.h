@@ -8,19 +8,17 @@
 class SkellHubRadar {
 public:
     SkellHubRadar(){
-        const auto& assets=sharedAssets();skull=assets.skull;ring=assets.ring;centre=assets.centre;
+        const auto& assets=shared->assets;skull=assets.skull;ring=assets.ring;centre=assets.centre;
     }
 private:
     struct Assets {juce::Image ring,centre,skull;};
-    static const Assets& sharedAssets(){
-        static const Assets assets=[] {
+    static Assets makeAssets(){
         Assets a;auto& skull=a.skull;auto& ring=a.ring;auto& centre=a.centre;
 #if defined(SKELL_MATCH_HUB_ART)
         const auto logo=juce::ImageFileFormat::loadFrom(SkellHubMatchArtData::skellyskull_png,SkellHubMatchArtData::skellyskull_pngSize);
         if(logo.isValid()){
-            // This cache outlives all editors and is destroyed during DLL unload.
-            // Keep CPU pixels only: native images can retain a Direct3D device,
-            // whose driver teardown may wait on threads under the loader lock.
+            // Retain CPU pixels only. Native images may hold a Direct3D device;
+            // driver teardown must never be deferred until DLL unload.
             skull=juce::Image(juce::Image::ARGB,logo.getWidth(),logo.getHeight(),true,juce::SoftwareImageType());
             for(int y=0;y<logo.getHeight();++y)for(int x=0;x<logo.getWidth();++x){const auto c=logo.getPixelAt(x,y);const float light=std::max({c.getFloatRed(),c.getFloatGreen(),c.getFloatBlue()});skull.setPixelAt(x,y,juce::Colours::white.withAlpha(light*c.getFloatAlpha()));}
         }
@@ -48,9 +46,11 @@ private:
         }
 #endif
         return a;
-        }();
-        return assets;
     }
+    struct SharedAssets {Assets assets=makeAssets();};
+    // Share preparation across concurrent editors, releasing it with the last
+    // editor rather than through a function-static DLL-exit destructor.
+    juce::SharedResourcePointer<SharedAssets> shared;
 public:
     bool usesOriginalArt() const noexcept {return ring.isValid()&&centre.isValid()&&skull.isValid();}
     bool hasCpuOnlyCacheForTest() const {
