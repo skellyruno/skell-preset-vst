@@ -11,11 +11,12 @@ New-Item -ItemType Directory -Path $scratch | Out-Null
 $previousCommon=$env:COMMONPROGRAMFILES
 $previousLocal=$env:LOCALAPPDATA
 try {
-    $plugins=Join-Path $scratch 'VST3'
+    $localRoot=Join-Path $scratch 'Local'
+    $plugins=Join-Path $localRoot 'Programs/Common/VST3'
     New-Item -ItemType Directory -Path $plugins | Out-Null
     Copy-Item -LiteralPath $fixturePath -Destination $plugins -Recurse
     $env:COMMONPROGRAMFILES=$scratch
-    $env:LOCALAPPDATA=Join-Path $scratch 'Local'
+    $env:LOCALAPPDATA=$localRoot
     & $Renderer --vstpreset-workflow-audit (Join-Path $plugins 'SkellHostFixture.vst3') (Join-Path $scratch 'result')
     if ($LASTEXITCODE -ne 0) { throw "Installed VST3 preset workflow failed: $LASTEXITCODE" }
 } finally {
