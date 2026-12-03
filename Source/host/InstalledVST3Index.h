@@ -18,7 +18,7 @@ struct InstalledVST3Bundle {
 class InstalledVST3Index final {
 public:
     static juce::var moduleMetadata(const juce::String& input){
-        auto parsed=juce::JSON::parse(input);if(parsed.isObject())return parsed;
+        juce::var parsed;if(juce::JSON::parse(input,parsed).wasOk()&&parsed.isObject())return parsed;
         // Vendor moduleinfo is commonly JSON with comments/trailing commas.
         // Normalize only outside strings; never rewrite the installed file.
         const auto source=input.toStdString();std::string clean;clean.reserve(source.size());bool quoted=false,escaped=false;
@@ -36,7 +36,8 @@ public:
             if(c==','){auto next=i+1;while(next<clean.size()&&(clean[next]==' '||clean[next]=='\t'||clean[next]=='\r'||clean[next]=='\n'))++next;if(next<clean.size()&&(clean[next]==']'||clean[next]=='}'))continue;}
             normalized.push_back(c);
         }
-        return juce::JSON::parse(juce::String::fromUTF8(normalized.data(),(int)normalized.size()));
+        parsed={};if(juce::JSON::parse(juce::String::fromUTF8(normalized.data(),(int)normalized.size()),parsed).wasOk()&&parsed.isObject())return parsed;
+        return {};
     }
     static constexpr std::size_t maxFolders=512;
     static constexpr std::size_t maxBundles=1024;

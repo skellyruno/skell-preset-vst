@@ -4,6 +4,7 @@
 inline int hostedPresetWorkflowAudit(const juce::File& bundle,const juce::File& folder){
     const auto metadata=skellpreset::host::InstalledVST3Index::moduleMetadata("{\"Name\":\"literal ,} /* text */\",// comment\n\"Classes\":[{\"CID\":\"1234\",},],}");
     if(metadata.getProperty("Name",{}).toString()!="literal ,} /* text */")return 11;
+    const auto classes=metadata.getProperty("Classes",{});if(!classes.isArray()||classes.getArray()->size()!=1||(*classes.getArray())[0].getProperty("CID",{}).toString()!="1234")return 12;
     if(folder.exists()||folder.createDirectory().failed())return 2;
     auto first=std::make_unique<SkellPresetAudioProcessor>();first->prepareToPlay(48000.,512);
     if(first->loadHostedVST3(0,bundle).failed())return 3;
