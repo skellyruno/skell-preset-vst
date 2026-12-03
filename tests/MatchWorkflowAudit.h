@@ -14,7 +14,16 @@ inline int hostedPresetWorkflowAudit(const juce::File& bundle,const juce::File& 
     const auto bytes=skellpreset::hostedPreset::decode(document.slots[0].hostState);if(!bytes)return 6;
     const auto file=folder.getChildFile("fixture.vstpreset");if(!file.replaceWithData(bytes->getData(),bytes->getSize()))return 7;
     auto second=std::make_unique<SkellPresetAudioProcessor>();second->prepareToPlay(48000.,512);
-    const auto imported=second->importPresetFile(file,4);if(imported.failed()){std::fprintf(stderr,"VST3 auto resolution: %s\n",imported.getErrorMessage().toRawUTF8());return 8;}
+    const auto imported=second->importPresetFile(file,4);if(imported.failed()){
+        std::fprintf(stderr,"VST3 auto resolution: %s\n",imported.getErrorMessage().toRawUTF8());
+        skellpreset::host::InstalledVST3Index index;const auto roots=skellpreset::host::InstalledVST3Index::defaultRoots();
+        for(const auto& root:roots)std::fprintf(stderr,"Index root: %s exists=%d\n",root.getFullPathName().toRawUTF8(),(int)root.isDirectory());
+        index.start(roots);while(!index.finished())index.step(16);std::fprintf(stderr,"Index bundles: %zu\n",index.entries().size());
+        for(const auto& entry:index.entries())if(entry.file.getFileName()==bundle.getFileName()){
+            const auto info=skellpreset::host::InstalledVST3Index::moduleMetadata(entry.file.getChildFile("Contents/Resources/moduleinfo.json").loadFileAsString());
+            std::fprintf(stderr,"Index metadata: %s\n",juce::JSON::toString(info).toRawUTF8());}
+        return 8;
+    }
     auto* restored=second->hostedVST3InstanceForUI(4);if(!restored||restored->getParameters().isEmpty()||std::abs(restored->getParameters()[0]->getValue()-.23f)>.00001f)return 9;
     auto wrong=*bytes;auto* data=(char*)wrong.getData();data[8]=data[8]=='0'?'1':'0';
     if(second->importHostedPreset(4,wrong).wasOk()||!second->hasHostedVST3(4)||std::abs(second->hostedVST3InstanceForUI(4)->getParameters()[0]->getValue()-.23f)>.00001f)return 10;

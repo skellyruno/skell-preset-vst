@@ -19,6 +19,14 @@ inline bool auditImportedControls(SkellPresetAudioProcessor& p,SkellPresetAudioP
             const auto shot=skellcore::ui::headless::capture(editor,scale==70?818:1168,scale==70?482:688);
             ok&=shot.image.isValid()&&skellcore::ui::headless::writePng(shot.image,folder.getChildFile("imported-controls-"+juce::String(type)+"-"+juce::String(scale)+".png"));
         }
+        if(type==55){
+            juce::TextButton* lastPage=nullptr;
+            auto findPage=[&](auto&& self,juce::Component& c)->void{if(auto* button=dynamic_cast<juce::TextButton*>(&c))if(button->isVisible()&&button->getButtonText()=="PAGE 6")lastPage=button;for(auto* child:c.getChildren())self(self,*child);};findPage(findPage,editor);
+            if(!lastPage)return false;lastPage->onClick();
+            auto* finalControl=dynamic_cast<juce::Slider*>(find(find,editor,"native-fl-control-58"));if(!finalControl||!finalControl->isVisible())return false;
+            const auto shot=skellcore::ui::headless::capture(editor,1168,688);
+            ok&=shot.image.isValid()&&skellcore::ui::headless::writePng(shot.image,folder.getChildFile("imported-maximus-page6-100.png"));
+        }
         const auto package=folder.getChildFile("control-recall-"+juce::String(type)+".skellpreset");
         if(p.exportPreset(package).failed()||p.importPreset(package).failed()||p.nativeFlControls(0)[0].value!=value)return false;
         if(!package.deleteFile())return false;

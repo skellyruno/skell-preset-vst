@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
         if(juce::String(argv[i])=="--fl-fixtures"&&i+1<argc)flFixtures=juce::String::fromUTF8(argv[++i]);
         if(juce::String(argv[i])=="--factory-slots"){factorySlots=true;quick4=false;}
     }
+    if(extras)matchFeedbackAudit=true;
      const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(argument);
     std::fprintf(stderr,"[Quick4] main entered; processor=%zu bytes editor=%zu bytes\\n",
                  sizeof(SkellPresetAudioProcessor),sizeof(SkellPresetAudioProcessorEditor));
@@ -831,6 +832,7 @@ int main(int argc, char** argv) {
                 const auto b=juce::AudioProcessor::getXmlFromBinary(after.getData(),static_cast<int>(after.getSize()));
                 if(!a||!b||!skellpreset::matchFeedback::equivalentSound(*a,*b)){std::fprintf(stderr,"Match animation changed sound state\n");++failures;}
             }
+            editor.advanceMatchFeedbackForScreenshot(3.f); // release the frozen trail before later scenes
             if(!editor.smartMatchForScreenshot(6)){std::fprintf(stderr,"Match real parameter-edit protection failed\n");++failures;}
             editor.setVisible(false);editor.removeFromDesktop();editor.setVisible(wasVisible);
             processor.loadFactoryPreset(0);
