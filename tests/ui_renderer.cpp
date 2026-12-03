@@ -933,6 +933,7 @@ int main(int argc, char** argv) {
         editor.configureForScreenshot(0,1,false);
         editor.selectRackSlotForScreenshot(0,0);
         const auto legendCheck=skellcore::ui::headless::capture(editor,818,482);
+        if(!legendCheck.image.isValid()||!skellcore::ui::headless::writePng(legendCheck.image,folder.getChildFile("radio-70.png")))++failures;
         int neonTextPixels=0;
         if(legendCheck.image.isValid())
             for(int y=267;y<302;++y)for(int x=400;x<575;++x){
@@ -943,7 +944,7 @@ int main(int argc, char** argv) {
                     ++neonTextPixels;
             }
         if(neonTextPixels<25) {
-            std::fprintf(stderr,"Radio hardware output readout is missing at 70%%\n");
+            std::fprintf(stderr,"Radio hardware output readout is missing at 70%% (pixels=%d)\n",neonTextPixels);
             ++failures;
         }
         if(!quick4)processor.loadFactoryPreset(0); // Full-matrix legacy baseline only.
