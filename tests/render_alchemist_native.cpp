@@ -3467,6 +3467,7 @@ int describeHostedEffect(const juce::File& path) {
 
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI initialiser;
+    if(argc==3&&juce::String(argv[1])=="--imported-workflow-audit")return importedWorkflowAudit(juce::File(juce::String(argv[2])));
     if(argc==5&&juce::String(argv[1])=="--match-workflow-audit")return matchWorkflowAudit(juce::File(juce::String(argv[2])),juce::File(juce::String(argv[3])),juce::File(juce::String(argv[4])));
     if(argc==8&&juce::String(argv[1])=="--paced-rack")return skellpreset::qa::pacedRackAudit(
         juce::File(juce::String::fromUTF8(argv[2])),juce::String(argv[3]).getIntValue(),juce::String(argv[4]).getIntValue(),

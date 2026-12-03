@@ -209,6 +209,11 @@ public:
         };
         chain.onDawPluginRequest=[this](int s){if(chain.onSelection)chain.onSelection(s);slot.openDawPluginBrowser();};
         chain.onFileDrop=[this](const juce::File& file,int target){
+            if(target<0){
+                const bool wholeRack=file.hasFileExtension("skellpreset")||(file.hasFileExtension("fst")&&skellpreset::flimport::readFile(file).mixer);
+                if(!wholeRack){skellpreset::flimport::warning("Drop an effect preset onto the rack row you want to replace.");return;}
+                target=processor.slotIdAt(0);
+            }
             if(file.hasFileExtension("fst")){
                 auto inventory=skellpreset::flimport::readFile(file);
                 if(inventory.error.empty()&&!inventory.mixer&&inventory.records.size()==1&&inventory.records.front().name.empty()&&skellpreset::flimport::effectForModule(processor.slotType(target))==skellpreset::flimport::Effect::unknown){

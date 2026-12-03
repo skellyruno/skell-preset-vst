@@ -2,6 +2,13 @@
 #include "../Source/chain/HostedPresetSerialization.h"
 static void hostedStateCases(const juce::File& dir){
     namespace P=skellpreset::package;namespace H=skellpreset::hostedPreset;
+    {
+        P::Document native,recalled;auto& slot=native.slots[0];slot.type=34;slot.importedFLName="Fruity Parametric EQ 2";slot.importedFLState=juce::MemoryBlock("source",6).toBase64Encoding();
+        const auto saved=testFile(dir,"mapped-original-source");
+        check(P::write(saved,native).wasOk()&&P::read(saved,recalled).wasOk()&&recalled.slots[0].importedFLState==slot.importedFLState,"Mapped original source survives package recall");
+        slot.importedFLName="arbitrary.dll";check(P::write(saved,native).failed(),"Reject unrelated original source identity");
+        slot.importedFLName="Fruity Parametric EQ 2";slot.importedFLState="2147483647.A";check(P::write(saved,native).failed(),"Reject oversized mapped source before decode");
+    }
     juce::MemoryOutputStream fixture;
     fixture.write("VST3",4);fixture.writeInt(1);fixture.write("0123456789ABCDEF0123456789ABCDEF",32);
     constexpr int payload=1024*1024;fixture.writeInt64(48+payload);

@@ -38,7 +38,10 @@ def rename_scope(text, signature, names):
 room = (source / 'Reeverb2.cpp').read_text(encoding='utf-8')
 marker = '} // namespace reeverb2'
 assert room.count(marker) == 1, 'Pinned Reeverb namespace boundary changed'
-room = room[:room.index(marker) + len(marker)] + '\n} // namespace lynx\n'
+formatter_signature = 'std::string reeverb2ParamText (int param, float value01)'
+assert room.count(formatter_signature) == 1, 'Pinned Reeverb formatter changed'
+formatter = room[room.index(formatter_signature):room.rindex('} // namespace lynx')]
+room = room[:room.index(marker) + len(marker)] + '\n' + formatter + '\n} // namespace lynx\n'
 if msvc:
     room = rename_scope(room, 'void update()', {'d': 'diffusionValue'})
     room = rename_scope(room, 'void reverb (const float* x, float* wetOut, float* erOut, int n)',

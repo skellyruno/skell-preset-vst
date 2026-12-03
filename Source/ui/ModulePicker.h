@@ -305,7 +305,7 @@ public:
         g.setColour(Theme::green.withAlpha(.12f));g.fillRoundedRectangle(dawRow,5.f);
         g.setColour(Theme::green.withAlpha(.72f));g.drawRoundedRectangle(dawRow.reduced(.6f),5.f,1.f);
         Theme::fittedText(g,"LOAD DAW PLUGIN...",{getWidth()/2+11,getHeight()-52,getWidth()/2-35,21},11,Theme::green,true);
-        Theme::text(g,"NATIVE FX  /  VST3 BELOW",{18,foot,getWidth()-160,17},
+        Theme::text(g,"NATIVE / VST3 / DAW",{18,foot,getWidth()-160,17},
                     9,Theme::muted);
         g.setColour(Theme::green.withAlpha(.76f));
         const float right=W-5.f,bottom=H-5.f;

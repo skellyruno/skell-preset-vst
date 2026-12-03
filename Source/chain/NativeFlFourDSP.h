@@ -24,7 +24,8 @@ public:
 // Control-thread construction only; an unsuccessful preparation never changes
 // an existing rack instance. The caller owns publication and retirement.
 bool validate(const State&,std::string& error);
-struct Control {std::string name,text;int minimum=0,maximum=1,value=0;};
+struct Control {std::string name,text;int minimum=0,maximum=1,value=0,formatterIndex=-1;};
+std::string controlText(Kind,int index,int value);
 std::vector<Control> controls(const State&);
 // Edits a copy and validates it before replacing the supplied state. Unknown
 // bytes and Maximus envelopes are retained. Bank changes require local data.

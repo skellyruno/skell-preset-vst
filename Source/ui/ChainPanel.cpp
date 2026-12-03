@@ -13,7 +13,7 @@ void ChainPanel::fileDragMove(const juce::StringArray& files,int,int y){
 void ChainPanel::fileDragExit(const juce::StringArray&){fileHover=false;fileTarget=-1;repaint();}
 void ChainPanel::filesDropped(const juce::StringArray& files,int x,int y){
     if(!isInterestedInFileDrag(files)){fileDragExit(files);return;}
-    fileDragMove(files,x,y);const int target=fileTarget>=0?fileTarget:(selected>=0?selected:processor.slotIdAt(0));
+    fileDragMove(files,x,y);const int target=fileTarget;
     fileDragExit(files);if(onFileDrop)onFileDrop(juce::File(files[0]),target);
 }
 void ChainPanel::paintOverChildren(juce::Graphics& g){

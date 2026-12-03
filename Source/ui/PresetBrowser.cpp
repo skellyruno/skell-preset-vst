@@ -805,6 +805,14 @@ void PresetBrowser::chooseFlImport() {
                 }
             };
             auto inventory=readFile(file);auto decision=directImport(inventory,installedSoundgoodizerBank);
+            const bool wrapped=std::any_of(inventory.records.begin(),inventory.records.end(),[](const auto& record){return record.name=="Fruity Wrapper";});
+            if(inventory.error.empty()&&(inventory.mixer||wrapped)){
+                release();if(safe->selectionRevision!=revision||safe->processor.getCurrentProgram()!=program){warning("The active preset changed. Import again.");return;}
+                if(safe->onBeforeLoad)safe->onBeforeLoad();const auto result=safe->processor.importPresetFile(file,0);
+                if(result.failed()){if(safe->onLoadFailed)safe->onLoadFailed();warning(result.getErrorMessage());return;}
+                ++safe->selectionRevision;safe->activeUserPreset=juce::File{};safe->refreshArtwork();safe->setSaveStatus("FL LOADED - SAVE COPY");safe->refreshSaveControls();
+                if(safe->onLoaded)safe->onLoaded();return;
+            }
             switch(decision.kind){
                 case DirectImport::Kind::rack: apply(nullptr,&decision.rack);break;
                 case DirectImport::Kind::standalone: apply(&decision.settings,nullptr);break;

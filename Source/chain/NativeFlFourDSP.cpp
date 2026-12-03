@@ -10,6 +10,7 @@
 #include <cmath>
 #include <exception>
 #include <cstring>
+#include <cstdio>
 
 namespace skellpreset::nativeFl {
 namespace {
@@ -191,6 +192,14 @@ std::unique_ptr<Engine> prepare(const State& state,double sampleRate,int maxBloc
         return result;
     } catch(const std::exception&){return fail("Native FL engine preparation failed.");}
 }
+std::string controlText(Kind kind,int index,int value){
+    if(kind==Kind::maximus)return lynx::maximusfx::stateParamText(index,value);
+    if(kind==Kind::limiter){if(index==18)return value?"On":"Off";if(index<0||index>=18)return {};
+        const auto k=(size_t)index;return lynx::fldyn::limiterParamText(index,float(value-skell::state::limiterMin[k])/float(skell::state::limiterMax[k]-skell::state::limiterMin[k]));}
+    if(kind==Kind::soundgoodizer){if(index==1)return std::string(1,char('A'+std::clamp(value,0,3)));char text[24];std::snprintf(text,sizeof(text),"%.1f%%",value/10.);return text;}
+    if(index>=15)return value?"On":"Off";
+    if(index<0)return {};const auto range=lynx::reeverb2::ranges[(size_t)index];return lynx::reeverb2ParamText(index,float(value-range.lo)/float(range.hi-range.lo));
+}
 std::vector<Control> controls(const State& s){
     std::string error;if(!validate(s,error))return {};
     std::vector<Control> out;
@@ -208,11 +217,11 @@ std::vector<Control> controls(const State& s){
         out.push_back({"Amount",std::to_string(amount/10.f)+"%",0,1000,amount});
         out.push_back({"Character",std::string(1,char('A'+preset)),0,3,preset});
     }else{
-        const char* names[]{"High cut","Low cut","Predelay","Room size","Diffusion","Color","Decay","Damping","Bass multiplier","Crossover","Dry","Early reflections","Wet","Modulation speed","Modulation depth"};
+        const char* names[]{"Low cut","High cut","Predelay","Room size","Diffusion","Decay","High damping","Bass multiplier","Crossover","Stereo separation","Dry","Early reflections","Wet","Modulation speed","Modulation depth"};
         const int version=skell::state::read32(s.original,0),offset=version<10000?0:4,count=version==10001?15:13;
         for(int i=0;i<count;++i){const auto r=lynx::reeverb2::ranges[(size_t)i];const int v=skell::state::read32(s.original,(size_t)(offset+4*i));
             out.push_back({names[i],lynx::reeverb2ParamText(i,float(v-r.lo)/float(r.hi-r.lo)),r.lo,r.hi,v});}
-        if(version>=10000)for(int i=0;i<2;++i){const int v=s.original[(size_t)(offset+4*count+i)];out.push_back({i?"Mid / side":"Tempo predelay",v?"On":"Off",0,1,v});}
+        if(version>=10000)for(int i=0;i<2;++i){const int v=s.original[(size_t)(offset+4*count+i)];out.push_back({i?"Mid / side":"Tempo predelay",v?"On":"Off",0,1,v,15+i});}
     }
     return out;
 }

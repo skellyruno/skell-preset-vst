@@ -1789,11 +1789,12 @@ void SlotEditor::refreshNativeDelayControls(int type){
         for(int i=0;i<10;++i){auto& c=nativeDelayControls[(size_t)i];auto& label=nativeDelayLabels[(size_t)i];const int index=nativeFlPage*10+i;
             const bool visible=index<(int)table.size();c.setVisible(visible);label.setVisible(visible);if(!visible)continue;
             const auto control=table[(size_t)index];nativeDelayIndices[(size_t)i]=index;
-            c.textFromValueFunction={};c.valueFromTextFunction={};c.setChangeNotificationOnlyOnRelease(true);
-            c.setTextBoxStyle(juce::Slider::TextBoxRight,false,90,28);c.setRange(control.minimum,control.maximum,1.);
+            const auto kind=skellpreset::nativeFl::kind(type);const int formatIndex=control.formatterIndex>=0?control.formatterIndex:index;
+            c.textFromValueFunction=[kind,formatIndex](double value){return juce::String(skellpreset::nativeFl::controlText(kind,formatIndex,juce::roundToInt(value)));};c.valueFromTextFunction={};c.setChangeNotificationOnlyOnRelease(true);
+            c.setTextBoxStyle(juce::Slider::TextBoxRight,true,112,28);c.setRange(control.minimum,control.maximum,1.);
             c.setValue(control.value,juce::dontSendNotification);c.setComponentID("native-fl-control-"+juce::String(index));
-            c.setTooltip(juce::String(control.name)+" / "+control.text+"; native stored units");
-            label.setText(juce::String(control.name)+"  /  "+control.text,juce::dontSendNotification);
+            c.setTooltip(juce::String(control.name)+" / drag or use arrow keys for precise steps");
+            label.setText(juce::String(control.name),juce::dontSendNotification);c.updateText();
         }
         layoutNativeDelayControls(type);repaint();return;
     }

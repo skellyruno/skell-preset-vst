@@ -1,5 +1,35 @@
 #pragma once
 #include "../Source/chain/MatchMixRefinement.h"
+inline int importedWorkflowAudit(const juce::File& source){
+    using namespace skellpreset;
+    auto processor=std::make_unique<SkellPresetAudioProcessor>();auto& p=*processor;p.prepareToPlay(48000.,512);
+    const auto imported=p.importPresetFile(source,0);if(imported.failed()){std::fprintf(stderr,"Import failed: %s\n",imported.getErrorMessage().toRawUTF8());return 1;}
+    package::Document initial;if(p.makePresetDocument(initial).failed())return 2;
+    int verified=0;
+    for(int type:{54,55,56,57}){
+        int slot=-1;for(int i=0;i<16;++i)if(p.slotType(i)==type){slot=i;break;}if(slot<0)return 3;
+        auto native=nativeFl::decode(type,p.state.state.getProperty("s"+juce::String(slot+1)+"_nativeFlState").toString());if(!native)return 4;
+        const auto expected=nativeFl::controls(*native);p.setSlotOn(slot,false);
+        const auto loaded=p.useImportedOriginalFL(slot);if(loaded.failed()){std::fprintf(stderr,"Original conversion: %s\n",loaded.getErrorMessage().toRawUTF8());return 5;}
+        const auto deadline=juce::Time::getMillisecondCounterHiRes()+15000.;
+        package::Document restored;bool ready=false;
+        while(juce::Time::getMillisecondCounterHiRes()<deadline){
+            p.refreshHostedLatency();
+            if(p.slotType(slot)==58&&p.makePresetDocument(restored).wasOk()){ready=true;break;}
+            juce::Thread::sleep(10);
+        }
+        if(!ready){std::fprintf(stderr,"Original conversion timeout: %s\n",p.originalFLStatus(slot).toRawUTF8());return 6;}
+        const package::Slot* original=nullptr;for(const auto& s:restored.slots)if(s.slotId==slot)original=&s;
+        if(!original||original->enabled)return 7;
+        const auto raw=host::HostedNativeFL::decodePayload(original->originalFLState);if(!raw)return 8;
+        const auto* begin=(const std::uint8_t*)raw->getData();native->original.assign(begin,begin+raw->getSize());
+        const auto actual=nativeFl::controls(*native);
+        for(const auto& control:expected){const auto found=std::find_if(actual.begin(),actual.end(),[&](const auto& c){return c.name==control.name;});
+            if(found==actual.end()||found->value!=control.value){std::fprintf(stderr,"Original setting mismatch type=%d control=%s restored_bytes=%zu\n",type,control.name.c_str(),raw->getSize());return 9;}}
+        ++verified;std::printf("PASS original conversion type=%d controls=%zu bypass retained\n",type,expected.size());std::fflush(stdout);
+    }
+    p.releaseResources();std::printf("PASS full mixer import and %d installed original conversions\n",verified);return verified==4?0:10;
+}
 inline int matchWorkflowAudit(const juce::File& dryFile,const juce::File& referenceFile,const juce::File& report){
     using namespace skellpreset::liveMatch;
     if(report.exists())return 2;

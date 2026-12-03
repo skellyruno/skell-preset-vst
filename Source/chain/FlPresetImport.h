@@ -176,7 +176,7 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown,
         }
         std::string error;if(!nativeFl::validate(state,error)){s.effect=Effect::unknown;s.error=error;return s;}
         s.nativeState=b;s.nativeBank=std::move(state.bank);
-        s.notes="Original FL state rendered by the native compatibility engine. Wet and bypass are editable; import FL presets to change saved engine settings. FL audio parity is not certified.";
+        s.notes="Imported settings are editable in the native controls panel and saved with the preset. Use Original FL opens the installed original plugin. Audio parity is not certified.";
 #else
         return fail("This build does not include the native FL compatibility engines.");
 #endif

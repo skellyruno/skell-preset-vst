@@ -1260,7 +1260,10 @@ void SkellPresetAudioProcessor::refreshHostedLatency() {
                 originalFL.detach(s);juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Original FL effect","The slot changed during loading. Its current settings were preserved.");continue;
             }
             if(beforeOriginalCommit)beforeOriginalCommit();
+            const char* routeNames[]{"rightFirst","dubDuckOn","duckSource","parallelReturn","duckExternal","duckEffect","duckRack","duckRackExtra"};
+            std::array<float,8> routing{};for(size_t i=0;i<routing.size();++i)routing[i]=state.getRawParameterValue(slotPrefix(s)+routeNames[i])->load();
             setSlotType(s,OriginalFLFX);setSlotOn(s,originalSelectionPower[(size_t)s]);
+            for(size_t i=0;i<routing.size();++i)setReal(slotPrefix(s)+routeNames[i],routing[i]);
             const auto saved=originalFL.saved(s);state.state.setProperty(slotPrefix(s)+"originalFLId",saved.identity,nullptr);state.state.setProperty(slotPrefix(s)+"originalFLInstall",saved.installation,nullptr);state.state.setProperty(slotPrefix(s)+"originalFLState",saved.payload,nullptr);
             if(afterOriginalCommit)afterOriginalCommit();
         }
