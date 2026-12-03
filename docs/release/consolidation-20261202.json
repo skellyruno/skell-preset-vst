@@ -1,7 +1,7 @@
 {
   "snapshot": "2026-12-02",
-  "candidate": "59fca4965ac286cb72ec4c3361c1424f50bc4523",
-  "main": "339bbd9d3996b7ac55f2783cd152ba0ba7af2b66",
+  "candidate": "1ebd80ac0aad5bbefe6849d5796d96026be3bee9",
+  "main": "5964a54d719af338b9b2687f99a10c0dae7e0694",
   "retained_branches": [
     "feature/sound-match-r132-native-presets-20261202",
     "main"
@@ -2217,11 +2217,15 @@
     }
   ],
   "observed_remote_heads": {
-    "feature/sound-match-r132-native-presets-20261202": "8c43382e1ec3f22b081530c495d365cde2e533ed",
-    "main": "339bbd9d3996b7ac55f2783cd152ba0ba7af2b66"
+    "feature/sound-match-r132-native-presets-20261202": "1ebd80ac0aad5bbefe6849d5796d96026be3bee9",
+    "main": "5964a54d719af338b9b2687f99a10c0dae7e0694"
   },
   "legacy_catalog_compatibility_tag": {
     "tag": "artist-presets",
     "commit": "11a78e49936880c6a61b2ce6203e2c6c577a5f2c"
+  },
+  "main_integration": {
+    "commit": "d0ed129266ec38edc3a5d44afeae5807d9db64a2",
+    "resolution": "Integrated main history; retained license notices required by the bundled DSP and native worker. Production main was not modified."
   }
 }

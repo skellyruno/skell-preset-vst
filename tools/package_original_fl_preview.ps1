@@ -20,6 +20,9 @@ $workerPath=(Resolve-Path -LiteralPath $Worker).Path
 $destination=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $destination) { throw 'Choose a new output folder; previews are preserved' }
 Assert-X64 $workerPath
+$workerMetadata=Join-Path (Split-Path -Parent $workerPath) 'WORKER_PROVENANCE.json'
+& $Python (Join-Path $source 'tools/verify_native_worker.py') --worker $workerPath --metadata $workerMetadata
+if ($LASTEXITCODE -ne 0) { throw 'Native worker does not match this source, SDK or protocol' }
 New-Item -ItemType Directory -Path $destination | Out-Null
 $stage=Join-Path $destination 'Skell-Preset-Original-FL-PREVIEW'
 New-Item -ItemType Directory -Path $stage | Out-Null
@@ -31,6 +34,8 @@ Assert-X64 $binary.FullName
 $helpers=Join-Path $binary.DirectoryName 'SkellNativeWorkers'
 New-Item -ItemType Directory -Force $helpers | Out-Null
 Copy-Item -LiteralPath $workerPath -Destination $helpers -Force
+if ((Get-FileHash -LiteralPath (Join-Path $helpers (Split-Path $workerPath -Leaf))).Hash -ne (Get-FileHash -LiteralPath $workerPath).Hash) { throw 'Packaged worker identity differs' }
+Copy-Item -LiteralPath $workerMetadata -Destination $stage
 & $Python (Join-Path $source 'tools/normalize_vst3_moduleinfo.py') (Join-Path $staged 'Contents/Resources/moduleinfo.json')
 if ($LASTEXITCODE -ne 0) { throw 'Invalid VST3 metadata' }
 Copy-Item -LiteralPath (Join-Path $source 'licenses') -Destination $stage -Recurse
@@ -45,7 +50,7 @@ Copy-Item -LiteralPath (Join-Path $source 'docs/ORIGINAL_FL_COMPATIBILITY.md') -
     'Requires the matching locally installed original FL effects and Microsoft Visual C++ x64 runtime. No Image-Line DLLs or banks are included.',
     'In an empty slot choose FL Studio, then an installed effect. Its real editor opens inside the selected slot; DETACH UI opens a separate window.',
     'Original hosting adds 1024 samples plus vendor PDC. Original FL offline rendering uses the matching worker; export speed depends on the song and effects. Physical DAW export remains a validation gate.',
-    'Immediate saves after editing, full transport/automation, sidechains, long stress and physical DAW validation remain release gates.',
+    'Preset-browser saves request fresh original-FL state. Immediate DAW project saves after editing, full native transport/automation, sidechains, long stress and physical DAW validation remain release gates.',
     'GPL-3.0-or-later worker corresponding upstream source: https://github.com/skellyruno/skell-studio/tree/e215efa9845b8eb07c59801ce68472d20df443cf',
     "Worker additions and complete Skell Preset source: https://github.com/skellyruno/skell-preset-vst/tree/$revision"
 ) | Set-Content -LiteralPath (Join-Path $stage 'READ-ME-FIRST.txt') -Encoding utf8

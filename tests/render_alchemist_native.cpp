@@ -12,6 +12,7 @@
 #include "NativeVocalPreview.h"
 #include "NativeVocalAudition.h"
 #include "../Source/chain/VocalStarterChains.h"
+#include "PacedRackAudit.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -3213,12 +3214,12 @@ int stereoSeparationSmoke() {
                 }
                 return std::make_pair(l, r);
             };
-            const auto small = renderAt(127);
+            const auto smallBlock = renderAt(127);
             const auto large = renderAt(512);
             double diff = 0.;
             for (size_t i = 0; i < total; ++i) {
-                diff = std::max(diff, (double)std::abs(small.first[i] - large.first[i]));
-                diff = std::max(diff, (double)std::abs(small.second[i] - large.second[i]));
+                diff = std::max(diff, (double)std::abs(smallBlock.first[i] - large.first[i]));
+                diff = std::max(diff, (double)std::abs(smallBlock.second[i] - large.second[i]));
             }
             if (diff != 0.) fail("block-size change altered the separation result");
         }
@@ -3426,6 +3427,9 @@ int describeHostedEffect(const juce::File& path) {
 
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI initialiser;
+    if(argc==8&&juce::String(argv[1])=="--paced-rack")return skellpreset::qa::pacedRackAudit(
+        juce::File(juce::String::fromUTF8(argv[2])),juce::String(argv[3]).getIntValue(),juce::String(argv[4]).getIntValue(),
+        juce::String(argv[5]).getIntValue(),juce::String(argv[6]).getIntValue(),juce::String(argv[7]).getIntValue());
     if(argc==5 && juce::String(argv[1])=="--intelligence-package")
         return renderIntelligencePackage(juce::File(juce::String::fromUTF8(argv[2])),
                                          juce::File(juce::String::fromUTF8(argv[3])),
