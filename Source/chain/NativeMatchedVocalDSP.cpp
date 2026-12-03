@@ -12,7 +12,8 @@ struct Mod {
 struct Room {
     gl::fullrev::StudioReverb effect;gl::fullrev::StudioKnobs knobs;
     bool prepare(double rate,const std::array<int,15>& v){
-        if(std::floor(rate)!=rate)return false;effect.init(rate);
+        if(std::floor(rate)!=rate)return false;
+        effect.init(rate);
         knobs.lowCut=v[0];knobs.highCut=v[1];knobs.predelay=v[2];knobs.room=v[3];knobs.diffusion=v[4];knobs.decay=v[5];knobs.damp=v[6];knobs.bass=v[7];knobs.cross=v[8];knobs.sep=v[9];knobs.dry=v[10];knobs.er=v[11];knobs.wet=v[12];knobs.modSpeed=v[13];knobs.modDepth=v[14];return true;
     }
     void reset()noexcept{effect.reset();}

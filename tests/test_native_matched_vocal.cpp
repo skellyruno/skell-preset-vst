@@ -15,7 +15,7 @@ static juce::String recipe(){return R"JSON({"schema":"skell.native-vocal-style.v
 int main(){
     using namespace skellpreset;auto state=nativeMatch::decode(59,recipe());if(!state||nativeMatch::decode(58,recipe()))return 1;
     if(nativeMatch::decode(59,juce::String::repeatedString("[",20)+"0"+juce::String::repeatedString("]",20)))return 2;
-    for(int rate:{32000,44100,48000,96000,192000}){
+    for(int rate:{32000,44100,48000,88200,96000,192000}){
         std::string error;auto a=nativeMatch::prepare(*state,rate,512,error),b=nativeMatch::prepare(*state,rate,127,error);if(!a||!b||a->latency()!=20)return 3;
         const int n=rate/2;std::vector<float> l(n),r(n);for(int i=0;i<n;++i){l[i]=float(.08*std::sin(i*.13));r[i]=float(.07*std::cos(i*.17));}auto u=l,v=r;std::array<float,16> p{};p.fill(.5f);
         callbackAllocations=0;trackAllocations=true;

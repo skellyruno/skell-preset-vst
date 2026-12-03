@@ -27,6 +27,12 @@ if(NOT EXISTS "${SKELL_MATCH_CORE_SOURCE_DIR}/SkellCore/include/SkellCore/backen
     message(FATAL_ERROR "Shared matched vocal headers are missing")
 endif()
 add_library(SkellMatchedVocalNative STATIC "${CMAKE_CURRENT_LIST_DIR}/../Source/chain/NativeMatchedVocalDSP.cpp")
+include("${CMAKE_CURRENT_LIST_DIR}/MatchedVocalCompilerCompat.cmake")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_include_directories(SkellMatchedVocalNative BEFORE PUBLIC
+        "${CMAKE_CURRENT_BINARY_DIR}/matched-vocal-compat"
+        "${SKELL_MATCH_CORE_SOURCE_DIR}/SkellCore/include/SkellCore/backends/vocal")
+endif()
 target_include_directories(SkellMatchedVocalNative PUBLIC "${SKELL_MATCH_CORE_SOURCE_DIR}/SkellCore/include")
 target_include_directories(SkellMatchedVocalNative PRIVATE "${SKELL_MATCH_GRIDLINE_SOURCE_DIR}/src/engine")
 target_link_libraries(SkellMatchedVocalNative PUBLIC SkellNativeFlangus)

@@ -1,0 +1,26 @@
+# Preserve the frozen DSP revision while spelling out statement boundaries
+# required by strict GCC builds. Build-tree overlay only: no upstream edits,
+# warning suppression, reordered operations or arithmetic substitutions.
+include("${CMAKE_CURRENT_LIST_DIR}/VerifySourceIdentity.cmake")
+set(_matched_headers "${SKELL_MATCH_CORE_SOURCE_DIR}/SkellCore/include/SkellCore/backends/vocal")
+set(_matched_compat "${CMAKE_CURRENT_BINARY_DIR}/matched-vocal-compat/SkellCore/backends/vocal")
+file(MAKE_DIRECTORY "${_matched_compat}")
+foreach(_header IN ITEMS MatchedVocalDirect NativeVocalStyleChain)
+    if(_header STREQUAL "MatchedVocalDirect")
+        set(_expected "23473eed7756b8ee9c13f1f64704f2b6d91f27d8163abe79fa11fbefca6b2d23")
+    else()
+        set(_expected "21a384d40d891da429148427bec08b1401ee640bda58b28ee83bf57d8da3f15f")
+    endif()
+    skell_verify_source_identity("${_matched_headers}/${_header}.h" "${_expected}" "Matched vocal ${_header}")
+    file(READ "${_matched_headers}/${_header}.h" _header_source)
+    string(REPLACE "\r\n" "\n" _header_source "${_header_source}")
+    if(_header STREQUAL "MatchedVocalDirect")
+        string(REPLACE "if(std::abs(z1[c])<1e-30)z1[c]=0;if(std::abs(z2[c])<1e-30)z2[c]=0;"
+            "if(std::abs(z1[c])<1e-30)z1[c]=0;\n        if(std::abs(z2[c])<1e-30)z2[c]=0;" _header_source "${_header_source}")
+        string(REPLACE "for(auto& v:h)v/=sum;reset();" "for(auto& v:h)v/=sum;\n        reset();" _header_source "${_header_source}")
+        string(REPLACE "if(!valid(settings,rate))return false;s=settings;" "if(!valid(settings,rate))return false;\n        s=settings;" _header_source "${_header_source}")
+    else()
+        string(REPLACE "if(!ready)return;mixGain=" "if(!ready)return;\n        mixGain=" _header_source "${_header_source}")
+    endif()
+    file(CONFIGURE OUTPUT "${_matched_compat}/${_header}.h" CONTENT "@_header_source@" @ONLY)
+endforeach()
