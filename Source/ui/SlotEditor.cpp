@@ -4,6 +4,7 @@
 #include "HardwareLayout.h"
 #include "PhysicalReadouts.h"
 #include "../chain/EffectRegistry.h"
+#include <Delay.h>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -1772,7 +1773,7 @@ void SlotEditor::refreshNativeDelayControls(int type){
             auto& c=nativeDelayControls[i];auto& l=nativeDelayLabels[i];
             if(i<6){
                 nativeDelayIndices[i]=static_cast<int>(i);
-                if(changed){c.setComponentID("native-comp-control-"+juce::String(static_cast<int>(i)));c.setRange(skell::state::compressorMin[i],skell::state::compressorMax[i],1.);c.setTooltip("Native FL compressor control in raw units.");l.setText(compressorControlNames[i],juce::dontSendNotification);}
+                if(changed){c.textFromValueFunction={};c.valueFromTextFunction={};c.setTextBoxStyle(juce::Slider::TextBoxRight,false,72,28);c.setComponentID("native-comp-control-"+juce::String(static_cast<int>(i)));c.setRange(skell::state::compressorMin[i],skell::state::compressorMax[i],1.);c.setTooltip("Native FL compressor control in raw units.");l.setText(compressorControlNames[i],juce::dontSendNotification);c.updateText();}
                 if(!c.isMouseButtonDown())c.setValue(FC::raw(static_cast<int>(i),processor.getSlotParam(slot,static_cast<int>(i))),juce::dontSendNotification);
             }
             c.setColour(juce::Slider::trackColourId,Theme::green.withAlpha(.45f));c.setColour(juce::Slider::thumbColourId,Theme::green);
@@ -1804,8 +1805,21 @@ void SlotEditor::refreshNativeDelayControls(int type){
             auto& c=nativeDelayControls[k];auto& label=nativeDelayLabels[k];
             c.setComponentID("native-delay-control-"+juce::String(i));
             c.setName(type==50?classic[i]:type==51?modern[i]:bank[i]);
-            c.setRange(skellay::liveControlMin(m,i),skellay::liveControlMax(m,i),1.);
+            const double low=skellay::liveControlMin(m,i),high=skellay::liveControlMax(m,i),span=high-low;
+            c.textFromValueFunction={};c.valueFromTextFunction={};
+            c.setTextBoxStyle(juce::Slider::TextBoxRight,type==51&&i==4,type==51&&i==4?160:72,28);
+            c.setRange(low,high,1.);
+            if(type==51){
+                // Use the pinned engine's presentation, retaining exact raw
+                // state words. Timing has two representations and is read-only;
+                // its slider remains editable without inventing a text parser.
+                c.textFromValueFunction=[i,low,span](double value){return juce::String(SKELLdelay::delay3ParamText(i,static_cast<float>((value-low)/span),120.));};
+                if(i!=4)c.valueFromTextFunction=[low,span](const juce::String& text){return low+std::round(juce::jlimit(0.,100.,text.getDoubleValue())*.01*span);};
+                else c.valueFromTextFunction=[value=values.values[static_cast<std::size_t>(i)]](const juce::String&){return static_cast<double>(value);};
+                c.setTooltip("Skellay delay control. Settings are saved with this effect.");
+            }else c.setTooltip("Native integer setting. Stored in the original delay payload.");
             c.setValue(values.values[static_cast<std::size_t>(i)],juce::dontSendNotification);
+            c.updateText();
             label.setText(type==50?classic[i]:type==51?modern[i]:bank[i],juce::dontSendNotification);
             ++k;
         }
@@ -2330,10 +2344,10 @@ void SlotEditor::paint(juce::Graphics&g) {
     if(skellpreset::nativeDelay::isType(type)){
         const bool ready=processor.nativeDelayReady(slot);
         Theme::panelBox(g,{35.f,100.f,836.f,ready&&type==52?310.f:365.f},8.f);
-        Theme::text(g,ready?"NATIVE SKELLAY ENGINE":"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
+        Theme::text(g,ready?(type==51?"DELAY CONTROLS":"NATIVE SKELLAY ENGINE"):"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
         if(ready){
-            Theme::fittedText(g,type==52?"Global controls / original bank routing retained":"Native controls / original routing retained",{58,156,780,20},12.f,Theme::muted);
-            Theme::fittedText(g,"Native values / All settings are saved with this effect",{58,type==52?380:438,780,20},12.f,Theme::muted);
+            Theme::fittedText(g,type==51?"Stereo delay":type==52?"Global controls / original bank routing retained":"Native controls / original routing retained",{58,156,780,20},12.f,Theme::muted);
+            Theme::fittedText(g,type==51?"Settings saved with this effect":"Native values / All settings are saved with this effect",{58,type==52?380:438,780,20},12.f,Theme::muted);
         }else Theme::fittedText(g,"Import a matching FL Studio preset using the top-right icon.",{58,192,780,66},19.f,Theme::white);
         return;
     }

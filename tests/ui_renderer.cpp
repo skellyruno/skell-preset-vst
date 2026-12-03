@@ -1314,6 +1314,17 @@ int main(int argc, char** argv) {
             else{
                 pickers.front()->chooseForTest(SkellPresetAudioProcessor::NativeDelay3FX);
                 if(processor.slotType(0)!=SkellPresetAudioProcessor::NativeDelay3FX||!processor.nativeDelayReady(0))++failures;
+                juce::Slider* send=nullptr;juce::Slider* time=nullptr;
+                std::function<void(juce::Component&)> findControls=[&](juce::Component& component){
+                    if(auto* slider=dynamic_cast<juce::Slider*>(&component)){
+                        if(slider->getComponentID()=="native-delay-control-0")send=slider;
+                        if(slider->getComponentID()=="native-delay-control-4")time=slider;
+                    }
+                    for(int i=0;i<component.getNumChildComponents();++i)findControls(*component.getChildComponent(i));
+                };
+                findControls(editor);
+                if(!send||send->getTextFromValue(6000)!="100%"||std::abs(send->getValueFromText("50%")-3000.)>.001||
+                   !time||time->isTextBoxEditable()||!time->getTextFromValue(192).contains("ms"))++failures;
                 for(int scale:{70,100}){
                     const auto capture=skellcore::ui::headless::capture(editor,scale==70?818:1168,scale==70?482:688);
                     if(!capture.image.isValid()||!skellcore::ui::headless::writePng(capture.image,folder.getChildFile("skellay-"+juce::String(scale)+".png")))++failures;
