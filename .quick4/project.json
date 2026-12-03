@@ -2,7 +2,7 @@
   "schema": 1,
   "repository": "skellyruno/skell-preset-vst",
   "quick4_commit": "da1ce7221fc81e6d1bd4658cb220a0a4a0ae81a5",
-  "inspected_cmake_blob": "6da65000f66a634fe9fa8edfc63437ee2a4c44a0",
+  "inspected_cmake_blob": "10cd08a1188dd5317fd0170dfd7961e116c4190d",
   "mode": "native-audit",
   "profile": "skell-preset-vst",
   "target": "SkellPresetUIRenderer",

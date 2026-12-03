@@ -17,6 +17,27 @@ struct InstalledVST3Bundle {
 
 class InstalledVST3Index final {
 public:
+    static juce::var moduleMetadata(const juce::String& input){
+        auto parsed=juce::JSON::parse(input);if(parsed.isObject())return parsed;
+        // Vendor moduleinfo is commonly JSON with comments/trailing commas.
+        // Normalize only outside strings; never rewrite the installed file.
+        const auto source=input.toStdString();std::string clean;clean.reserve(source.size());bool quoted=false,escaped=false;
+        for(size_t i=0;i<source.size();++i){const char c=source[i];
+            if(quoted){clean.push_back(c);if(escaped)escaped=false;else if(c=='\\')escaped=true;else if(c=='"')quoted=false;continue;}
+            if(c=='"'){quoted=true;clean.push_back(c);continue;}
+            if(c=='/'&&i+1<source.size()&&source[i+1]=='/'){while(i+1<source.size()&&source[i+1]!='\n')++i;clean.push_back(' ');continue;}
+            if(c=='/'&&i+1<source.size()&&source[i+1]=='*'){i+=2;while(i+1<source.size()&&!(source[i]=='*'&&source[i+1]=='/'))++i;if(i+1>=source.size())return {}; ++i;clean.push_back(' ');continue;}
+            clean.push_back(c);
+        }
+        std::string normalized;normalized.reserve(clean.size());quoted=false;escaped=false;
+        for(size_t i=0;i<clean.size();++i){const char c=clean[i];
+            if(quoted){normalized.push_back(c);if(escaped)escaped=false;else if(c=='\\')escaped=true;else if(c=='"')quoted=false;continue;}
+            if(c=='"')quoted=true;
+            if(c==','){auto next=i+1;while(next<clean.size()&&(clean[next]==' '||clean[next]=='\t'||clean[next]=='\r'||clean[next]=='\n'))++next;if(next<clean.size()&&(clean[next]==']'||clean[next]=='}'))continue;}
+            normalized.push_back(c);
+        }
+        return juce::JSON::parse(juce::String::fromUTF8(normalized.data(),(int)normalized.size()));
+    }
     static constexpr std::size_t maxFolders=512;
     static constexpr std::size_t maxBundles=1024;
     static constexpr int maxDepth=5;
@@ -109,7 +130,7 @@ public:
         for(const auto& bundle:index.entries()){
             const auto info=bundle.file.getChildFile("Contents/Resources/moduleinfo.json");
             if(!info.existsAsFile()||info.getSize()>1024*1024)continue;
-            const auto document=juce::JSON::parse(info.loadFileAsString());
+            const auto document=moduleMetadata(info.loadFileAsString());
             const auto classValues=document.getProperty("Classes",{});
             if(const auto* classes=classValues.getArray())for(const auto& entry:*classes)
                 if(entry.getProperty("CID",{}).toString().equalsIgnoreCase(cid)){

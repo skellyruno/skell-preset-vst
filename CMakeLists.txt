@@ -399,6 +399,13 @@ if(WIN32 AND SKELL_PRESET_HOST_TESTS)
     target_compile_definitions(SkellHostFixture PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(SkellHostFixture PRIVATE juce::juce_audio_utils)
+    if(WIN32 AND TARGET SkellPresetAlchemistRender)
+        find_program(SKELL_PWSH_EXECUTABLE NAMES pwsh powershell REQUIRED)
+        add_test(NAME SkellInstalledVstPresetWorkflow COMMAND "${SKELL_PWSH_EXECUTABLE}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_installed_vstpreset.ps1"
+            -Fixture "${CMAKE_CURRENT_BINARY_DIR}/SkellHostFixture_artefacts/$<CONFIG>/VST3/SkellHostFixture.vst3"
+            -Renderer "$<TARGET_FILE:SkellPresetAlchemistRender>")
+    endif()
 
     add_executable(SkellPresetHostProbe
         Source/host/HostedVST3.h tests/test_hosted_vst3.cpp)

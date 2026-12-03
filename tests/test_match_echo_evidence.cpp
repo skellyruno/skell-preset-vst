@@ -14,6 +14,9 @@ std::atomic<bool> cancel{true};if(estimateEchoEvidence(a,b,a.frames()/2,&cancel)
 // Evidence must not depend on holdout PCM.
 for(size_t i=a.stereo.size()/2;i<b.stereo.size();++i)b.stereo[i]=0;
 if(estimateEchoEvidence(a,b,a.frames()/2).seconds!=e.seconds)return 5;
+{EchoMeasureScope memo;const auto first=estimateEchoEvidence(a,b,a.frames()/2),second=estimateEchoEvidence(a,b,a.frames()/2);
+if(first.seconds!=e.seconds||second.seconds!=first.seconds||second.strength!=first.strength||memo.memo.hits!=1)return 9;
+std::atomic<bool> stop{true};if(estimateEchoEvidence(a,b,a.frames()/2,&stop).paired||memo.memo.hits!=1)return 10;}
 }
 // Known native rack render: old fixed grid misses this long echo. Search
 // must recover the actual period without selecting from the held-out phrase.

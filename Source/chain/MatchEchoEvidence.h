@@ -6,7 +6,7 @@ namespace skellpreset::liveMatch {
 // Skell Sound Match's isolated_echo_period / pairing_audit research, without
 // the offline Python dependencies or any target-dependent replay filter.
 struct EchoEvidence { bool paired=false; float seconds=0.f, strength=0.f; };
-inline EchoEvidence estimateEchoEvidence(const Audio& dry,const Audio& ref,size_t trainEnd,
+inline EchoEvidence computeEchoEvidence(const Audio& dry,const Audio& ref,size_t trainEnd,
                                        const std::atomic<bool>* cancel=nullptr) {
     EchoEvidence result;
     if(!std::isfinite(dry.rate)||dry.rate<8000.||dry.rate>192000.||dry.rate!=ref.rate||
@@ -72,5 +72,25 @@ inline float pairedEchoRatio(const Audio& dry,const float* target,size_t begin,s
 inline float echoRatioError(float actual,float target) noexcept {
     if(actual<0.f||target<0.f||!std::isfinite(actual)||!std::isfinite(target))return 1.e6f;
     return (float)std::abs(std::log((actual+.01f)/(target+.01f)));
+}
+struct EchoMeasureMemo {
+    struct Entry {const Audio* dry=nullptr;const Audio* ref=nullptr;const float* a=nullptr;const float* b=nullptr;size_t framesA=0,framesB=0,end=0;double rateA=0,rateB=0;EchoEvidence result;};
+    std::array<Entry,8> entries{};size_t count=0,next=0;unsigned hits=0;
+};
+inline thread_local EchoMeasureMemo* echoMeasureMemo=nullptr;
+struct EchoMeasureScope {
+    EchoMeasureMemo memo;EchoMeasureMemo* previous;
+    explicit EchoMeasureScope(bool enabled=true):previous(echoMeasureMemo){echoMeasureMemo=enabled?&memo:nullptr;}
+    ~EchoMeasureScope(){echoMeasureMemo=previous;}
+};
+inline EchoEvidence estimateEchoEvidence(const Audio& dry,const Audio& ref,size_t trainEnd,const std::atomic<bool>* cancel=nullptr){
+    if(cancel&&cancel->load(std::memory_order_relaxed))return {};
+    if(echoMeasureMemo)for(size_t i=0;i<echoMeasureMemo->count;++i){const auto& entry=echoMeasureMemo->entries[i];
+        if(entry.dry==&dry&&entry.ref==&ref&&entry.a==dry.stereo.data()&&entry.b==ref.stereo.data()&&entry.framesA==dry.frames()&&entry.framesB==ref.frames()&&entry.rateA==dry.rate&&entry.rateB==ref.rate&&entry.end==trainEnd){++echoMeasureMemo->hits;return entry.result;}}
+    const auto result=computeEchoEvidence(dry,ref,trainEnd,cancel);
+    if(echoMeasureMemo&&!(cancel&&cancel->load(std::memory_order_relaxed))){auto& memo=*echoMeasureMemo;
+        memo.entries[memo.next]={&dry,&ref,dry.stereo.data(),ref.stereo.data(),dry.frames(),ref.frames(),trainEnd,dry.rate,ref.rate,result};
+        memo.next=(memo.next+1)%memo.entries.size();memo.count=std::min(memo.count+1,memo.entries.size());}
+    return result;
 }
 }

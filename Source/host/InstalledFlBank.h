@@ -1,12 +1,14 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../chain/FlMixerInventory.h"
+#include "NativeHostPaths.h"
 namespace skellpreset::flimport {
 inline Bytes installedSoundgoodizerBank(int index){
     if(index<0||index>3)return {};
    #if JUCE_WINDOWS
     const auto imageLine=juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getChildFile("Image-Line");
     auto roots=imageLine.findChildFiles(juce::File::findDirectories,false,"FL Studio*");
+    for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)=="Soundgoodizer")roots.addIfNotAlreadyThere(juce::File(skellpreset::nativecatalog::displayPath(effect.root)));
     roots.sort();
     // Studio's explicit factory root supports non-default FL installations.
     // This is a local environment choice, never a path from a preset.

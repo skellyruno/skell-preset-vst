@@ -1,5 +1,24 @@
 #pragma once
 #include "../Source/chain/MatchMixRefinement.h"
+#include "../Source/host/InstalledVST3Index.h"
+inline int hostedPresetWorkflowAudit(const juce::File& bundle,const juce::File& folder){
+    const auto metadata=skellpreset::host::InstalledVST3Index::moduleMetadata("{\"Name\":\"literal ,} /* text */\",// comment\n\"Classes\":[{\"CID\":\"1234\",},],}");
+    if(metadata.getProperty("Name",{}).toString()!="literal ,} /* text */")return 11;
+    if(folder.exists()||folder.createDirectory().failed())return 2;
+    auto first=std::make_unique<SkellPresetAudioProcessor>();first->prepareToPlay(48000.,512);
+    if(first->loadHostedVST3(0,bundle).failed())return 3;
+    auto* instance=first->hostedVST3InstanceForUI(0);if(!instance||instance->getParameters().isEmpty())return 4;
+    instance->getParameters()[0]->setValueNotifyingHost(.23f);
+    skellpreset::package::Document document;if(first->makePresetDocument(document).failed())return 5;
+    const auto bytes=skellpreset::hostedPreset::decode(document.slots[0].hostState);if(!bytes)return 6;
+    const auto file=folder.getChildFile("fixture.vstpreset");if(!file.replaceWithData(bytes->getData(),bytes->getSize()))return 7;
+    auto second=std::make_unique<SkellPresetAudioProcessor>();second->prepareToPlay(48000.,512);
+    const auto imported=second->importPresetFile(file,4);if(imported.failed()){std::fprintf(stderr,"VST3 auto resolution: %s\n",imported.getErrorMessage().toRawUTF8());return 8;}
+    auto* restored=second->hostedVST3InstanceForUI(4);if(!restored||restored->getParameters().isEmpty()||std::abs(restored->getParameters()[0]->getValue()-.23f)>.00001f)return 9;
+    auto wrong=*bytes;auto* data=(char*)wrong.getData();data[8]=data[8]=='0'?'1':'0';
+    if(second->importHostedPreset(4,wrong).wasOk()||!second->hasHostedVST3(4)||std::abs(second->hostedVST3InstanceForUI(4)->getParameters()[0]->getValue()-.23f)>.00001f)return 10;
+    std::puts("PASS installed VST3 full-FUID auto resolution, parameter recall, wrong-class rejection and existing-instance preservation");return 0;
+}
 inline int importedWorkflowAudit(const juce::File& source){
     using namespace skellpreset;
     auto processor=std::make_unique<SkellPresetAudioProcessor>();auto& p=*processor;p.prepareToPlay(48000.,512);

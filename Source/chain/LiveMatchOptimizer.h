@@ -130,8 +130,8 @@ struct SourceMeasureMemo {
 };
 inline thread_local SourceMeasureMemo* sourceMeasureMemo=nullptr;
 struct SourceMeasureScope {
-    SourceMeasureMemo memo;SourceMeasureMemo* previous;
-    explicit SourceMeasureScope(bool enabled=true):previous(sourceMeasureMemo){sourceMeasureMemo=enabled?&memo:nullptr;}
+    SourceMeasureMemo memo;EchoMeasureScope echo;SourceMeasureMemo* previous;
+    explicit SourceMeasureScope(bool enabled=true):echo(enabled),previous(sourceMeasureMemo){sourceMeasureMemo=enabled?&memo:nullptr;}
     ~SourceMeasureScope(){sourceMeasureMemo=previous;}
 };
 // One bounded worker-local intermediate render, never shared across sessions.
