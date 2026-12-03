@@ -936,7 +936,10 @@ int main(int argc, char** argv) {
         if(!legendCheck.image.isValid()||!skellcore::ui::headless::writePng(legendCheck.image,folder.getChildFile("radio-70.png")))++failures;
         int neonTextPixels=0;
         if(legendCheck.image.isValid())
-            for(int y=267;y<302;++y)for(int x=400;x<575;++x){
+            // The readout is below the instrument, at y=340 in this
+            // 818px capture. The old region sampled the live ring instead:
+            // it passed or failed according to the preceding audio level.
+            for(int y=332;y<350;++y)for(int x=450;x<550;++x){
                 const auto colour=legendCheck.image.getPixelAt(x,y);
                 if(colour.getGreen()>120
                     && colour.getGreen()>colour.getRed()*1.35f
