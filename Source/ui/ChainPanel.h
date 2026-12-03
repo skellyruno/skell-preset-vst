@@ -3,14 +3,22 @@
 #include "../PluginProcessor.h"
 #include <functional>
 #include <array>
-class ChainPanel final:public juce::Component,public juce::SettableTooltipClient {
+class ChainPanel final:public juce::Component,public juce::SettableTooltipClient,public juce::FileDragAndDropTarget {
 public:
-    static constexpr int contextWidth=174,contextHeight=208,contextHeader=25,contextStep=22,contextRowHeight=20;
+    static constexpr int contextWidth=190,contextHeight=230,contextHeader=25,contextStep=22,contextRowHeight=20;
+    static constexpr std::array<int,9> contextOrder{0,1,8,2,3,4,5,6,7};
     static constexpr int visibleRows=8; // Two offscreen rows so the wheel can scroll a default ten-slot rack.
     explicit ChainPanel(SkellPresetAudioProcessor& p);
     ~ChainPanel() override;
     void visibilityChanged() override;
     void paint(juce::Graphics&) override;
+    bool isInterestedInFileDrag(const juce::StringArray&)override;
+    void fileDragEnter(const juce::StringArray& f,int x,int y)override{fileDragMove(f,x,y);}
+    void fileDragMove(const juce::StringArray&,int,int)override;
+    void fileDragExit(const juce::StringArray&)override;
+    void filesDropped(const juce::StringArray&,int,int)override;
+    void paintOverChildren(juce::Graphics&)override;
+    std::function<void(const juce::File&,int)> onFileDrop;
     void refreshIfChanged(); // avoid painting unchanged effect rows
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
@@ -68,6 +76,7 @@ public:
     std::function<void()> onClearSelection; // click empty rack to show idle visual
     // Double-clicking an effect opens the searchable replacement overlay.
     std::function<void(int)> onReplaceRequest;
+    std::function<void(int)> onDawPluginRequest;
     std::function<void()> onBeforeRemove,onAfterRemove;
     void removeEffectAt(int position);
     std::function<void()> onMicRequest;
@@ -88,6 +97,8 @@ public:
 private:
     SkellPresetAudioProcessor& processor;
     int selected=0,dragFrom=-1,dragTo=-1,pendingFrom=-1;
+    bool fileHover=false;
+    int fileTarget=-1;
     int pendingPhysical=-1;
     int wetDragSlot=-1;
     int hoveredWetSlot=-1; // physical ID under a wet dial; readout hidden elsewhere

@@ -9,7 +9,7 @@
 class SkellMatchFeedback final:public juce::Component,private juce::Timer {
     using P=juce::Point<float>;using Rect=juce::Rectangle<float>;
     struct Dust {P spread,jitter;float delay=0,travel=0,radius=1;int target=0;};
-    std::array<Dust,64> dust{};std::array<int,16> targets{};std::array<float,16> arrival{};
+    std::array<Dust,72> dust{};std::array<int,16> targets{};std::array<float,16> arrival{};
     int targetCount=0,particleCount=0;P origin;juce::Colour accent;double started=0,forcedElapsed=-1;float duration=0;Rect dirty;
     std::function<Rect(int)> resolve;
     double elapsed()const{return forcedElapsed>=0?forcedElapsed:juce::Time::getMillisecondCounterHiRes()-started;}
@@ -36,12 +36,12 @@ public:
         // A global-level-only change lands in the rack header, never in a
         // row whose effect/settings did not change.
         if(targetCount==0){if(resolve(-1).isEmpty())return;targets[0]=-1;targetCount=1;}
-        juce::Random random(0x534b454c4cull);particleCount=juce::jmin(64,juce::jmax(48,targetCount*6));duration=0;
+        juce::Random random(0x534b454c4cull);particleCount=juce::jmin(static_cast<int>(dust.size()),juce::jmax(56,targetCount*7));duration=0;
         for(int i=0;i<particleCount;++i){auto& p=dust[static_cast<size_t>(i)];p.target=i%targetCount;const float angle=random.nextFloat()*juce::MathConstants<float>::twoPi,radius=spread*(.30f+.65f*std::sqrt(random.nextFloat()));
-            p.spread={std::cos(angle)*radius,std::sin(angle)*radius*.8f};p.jitter={random.nextFloat()*2.f-1.f,random.nextFloat()*2.f-1.f};p.delay=random.nextFloat()*190.f;p.travel=650.f+random.nextFloat()*260.f;p.radius=.65f+random.nextFloat()*1.05f;
+            p.spread={std::cos(angle)*radius,std::sin(angle)*radius*.8f};p.jitter={random.nextFloat()*2.f-1.f,random.nextFloat()*2.f-1.f};p.delay=random.nextFloat()*210.f;p.travel=800.f+random.nextFloat()*260.f;p.radius=.70f+random.nextFloat()*1.05f;
             arrival[static_cast<size_t>(p.target)]=juce::jmin(arrival[static_cast<size_t>(p.target)],p.delay+p.travel);duration=juce::jmax(duration,p.delay+p.travel+650.f);
         }
-        started=juce::Time::getMillisecondCounterHiRes();forcedElapsed=-1;dirty={};setVisible(true);toFront(false);startTimerHz(30);timerCallback();
+        started=juce::Time::getMillisecondCounterHiRes();forcedElapsed=-1;dirty={};setVisible(true);toFront(false);startTimerHz(45);timerCallback();
     }
     bool advanceForScreenshot(float seconds){if(!active())return false;forcedElapsed=juce::jlimit(0.,static_cast<double>(duration),static_cast<double>(seconds)*1000.);timerCallback();return active();}
     void paint(juce::Graphics& g)override{

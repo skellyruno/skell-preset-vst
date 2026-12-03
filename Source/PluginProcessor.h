@@ -69,6 +69,8 @@ public:
         return type==Delay || type==VoxRackRoom || type==AdlibDoubler;
     }
     bool nativeFlReady(int slot) {return nativeFlEffects.ready(slot,slotType(slot));}
+    std::vector<skellpreset::nativeFl::Control> nativeFlControls(int slot)const;
+    juce::Result editNativeFlControl(int slot,int index,int value,const std::vector<std::uint8_t>& bank={});
     bool nativeDelayReady(int slot) const noexcept {return nativeDelays.ready(slot);}
     juce::String nativeDelayStateForUI(int slot) const;
     bool editNativeDelayControl(int slot,int index,int value);
@@ -138,7 +140,7 @@ public:
     juce::Result pollPresetStateCapture(const PresetCaptureTicket&,skellpreset::package::Document&,bool& ready);
     juce::Result importPreset(const juce::File& file);
     // Message-thread only: replace one effect or create a new standalone rack.
-    juce::Result importFlEffect(int physicalSlot,const skellpreset::flimport::Settings&);
+    juce::Result importFlEffect(int physicalSlot,const skellpreset::flimport::Settings&,bool replace=false);
     juce::Result importFlStandalone(const skellpreset::flimport::Settings&,const juce::String& name);
     juce::Result importFlRack(const skellpreset::flimport::RackPlan&,const juce::String& name);
     void reorderSlot(int from,int to);
@@ -179,6 +181,9 @@ public:
     juce::Result loadHostedVST3(int slot,const juce::File& path,const juce::String& identifier={},
                                 const juce::PluginDescription* scanned=nullptr);
     juce::Result importHostedFlVst3(int slot,const skellpreset::flimport::Record& record);
+    juce::Result importHostedPreset(int slot,const juce::MemoryBlock&);
+    juce::Result importPresetFile(const juce::File&,int targetSlot);
+    juce::Result useImportedOriginalFL(int slot);
     void openHostedVST3Editor(int slot);
     void closeHostedVST3Editors();
     juce::String hostedVST3Name(int slot) const {
@@ -197,7 +202,7 @@ public:
             return "Saved VST3 is unavailable. Choose its installed bundle to restore the retained settings.";
         return hosted.latencySupported(slot)?juce::String{}:juce::String("Hosted latency exceeds the rack budget. Dry fallback; choose a lower-latency mode.");
     }
-    juce::Result loadOriginalFL(int slot,const skellpreset::nativecatalog::Effect& effect);
+    juce::Result loadOriginalFL(int slot,const skellpreset::nativecatalog::Effect& effect,const juce::String& payload={});
     std::function<void()> beforeOriginalCommit,afterOriginalCommit;
     juce::String originalFLStatus(int slot){return originalFL.status(slot);}
     void openOriginalFLEditor(int slot){originalFL.openEditor(slot);}
@@ -352,6 +357,9 @@ private:
     skellpreset::host::HostedNativeFL originalFL;
     std::atomic<bool> originalRestore{false},hostTransportPlaying{false};
     std::array<std::atomic<bool>,16> originalSelections;
+    std::array<juce::String,16> originalSelectionStamps;
+    std::array<bool,16> originalSelectionPower{};
+    juce::String originalSelectionStamp(int slot)const;
     // Destroy floating native editors before their hosted processors.
     std::array<std::unique_ptr<juce::DialogWindow>,slotCount> hostedEditorWindows;
     juce::AudioBuffer<float> rackWork,hostWork,dryWork,sidechainWork,rawDetectorWork,parallelWork;

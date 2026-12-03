@@ -818,7 +818,7 @@ void PresetBrowser::chooseFlImport() {
 void PresetBrowser::chooseImport() {
     if(chooserActive || saveInFlight || loadInFlight || coverWriteInFlight)return;
     setChooserActive(true);
-    fileChooser=std::make_unique<juce::FileChooser>("Import native Skell-Preset", juce::File{}, "*.skellpreset");
+    fileChooser=std::make_unique<juce::FileChooser>("Import preset", juce::File{}, "*.skellpreset;*.fst;*.vstpreset");
     juce::Component::SafePointer<PresetBrowser> safe(this);
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe](const juce::FileChooser& chooser) {
@@ -826,7 +826,11 @@ void PresetBrowser::chooseImport() {
             safe->setChooserActive(false);
             const auto file=chooser.getResult();
             if(file==juce::File{})return;
-            safe->startPresetRead(file,true);
+            if(file.hasFileExtension("skellpreset")){safe->startPresetRead(file,true);return;}
+            if(safe->onBeforeLoad)safe->onBeforeLoad();
+            const auto result=safe->processor.importPresetFile(file,0);
+            if(result.failed()){if(safe->onLoadFailed)safe->onLoadFailed();skellpreset::flimport::warning(result.getErrorMessage());}
+            else {++safe->selectionRevision;safe->activeUserPreset=juce::File{};if(safe->onLoaded)safe->onLoaded();safe->refreshArtwork();}
         });
 }
 void PresetBrowser::startPresetRead(const juce::File& file,bool external) {

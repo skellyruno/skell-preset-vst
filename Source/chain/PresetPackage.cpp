@@ -97,6 +97,11 @@ juce::Result validate(const Document& d) {
         if(slot.type==58){
             if(!host::HostedNativeFL::valid({slot.originalFLId,slot.originalFLInstall,slot.originalFLState})||slot.originalFLState.isEmpty())return juce::Result::fail("Invalid original FL identity or state");
         }else if(slot.originalFLId.isNotEmpty()||slot.originalFLInstall.isNotEmpty()||slot.originalFLState.isNotEmpty())return juce::Result::fail("Original FL state on wrong effect");
+        if(slot.importedFLName.isNotEmpty()||slot.importedFLState.isNotEmpty()){
+            const juce::String name=slot.type==34?"Fruity Parametric EQ 2":slot.type==47?"Fruity Flangus":slot.type==49?"Fruity Chorus":slot.type==53?"Fruity Compressor":"";
+            juce::MemoryBlock raw;
+            if(name.isEmpty()||slot.importedFLName!=name||!stateEncoding::declaredSize(slot.importedFLState.toRawUTF8(),1,4096)||!raw.fromBase64Encoding(slot.importedFLState)||raw.getSize()>4096||raw.toBase64Encoding()!=slot.importedFLState)return juce::Result::fail("Invalid imported original FL source");
+        }
         if(nativeFl::isType(slot.type)){
             if(!nativeFl::decode(slot.type,slot.nativeFlState))return juce::Result::fail("Invalid native FL state");
         }else if(slot.nativeFlState.isNotEmpty())return juce::Result::fail("Native FL state on wrong effect");
@@ -185,6 +190,7 @@ juce::var toJson(const Document& d) {
         item->setProperty("params", juce::var(params));
         if(slot.flangusPrecise)item->setProperty("flangusPrecise",true);
         if(slot.type==58){item->setProperty("originalFLId",slot.originalFLId);item->setProperty("originalFLInstall",slot.originalFLInstall);item->setProperty("originalFLState",slot.originalFLState);}
+        if(slot.importedFLState.isNotEmpty()){item->setProperty("importedFLName",slot.importedFLName);item->setProperty("importedFLState",slot.importedFLState);}
         if(slot.nativeFlState.isNotEmpty())item->setProperty("nativeFlState",slot.nativeFlState);
         if(slot.nativeMatchState.isNotEmpty())item->setProperty("nativeMatchState",slot.nativeMatchState);
         if(slot.nativeDelayState.isNotEmpty())item->setProperty("nativeDelayState",slot.nativeDelayState);
@@ -371,6 +377,8 @@ juce::Result fromJson(const juce::var& root, Document& out) {
         slot.hostBundle=item.getProperty("hostBundle",{}).toString();slot.hostClass=item.getProperty("hostClass",{}).toString();slot.hostState=item.getProperty("hostState",{}).toString();
         for(const auto* key:{"originalFLId","originalFLInstall","originalFLState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid original FL metadata encoding");
         slot.originalFLId=item.getProperty("originalFLId",{}).toString();slot.originalFLInstall=item.getProperty("originalFLInstall",{}).toString();slot.originalFLState=item.getProperty("originalFLState",{}).toString();
+        for(const auto* key:{"importedFLName","importedFLState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid imported FL source encoding");
+        slot.importedFLName=item.getProperty("importedFLName",{}).toString();slot.importedFLState=item.getProperty("importedFLState",{}).toString();
         if(hasJsonProperty(item,"nativeMatchState")){
             const auto text=item.getProperty("nativeMatchState",{});
             if(!text.isString())return juce::Result::fail("Invalid shared vocal chain encoding");

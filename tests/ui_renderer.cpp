@@ -21,6 +21,7 @@
 #include <algorithm>
 #include "NativeWindowCapture.h"
 #include "ThemeSwitchAudit.h"
+#include "ImportedControlsAudit.h"
 
 namespace {
 struct View {
@@ -1075,7 +1076,7 @@ int main(int argc, char** argv) {
             };
             processor.clearRackToEmpty();editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("original-sources");
             auto nativeEntries=skellpreset::nativecatalog::installedEffects();for(const auto& e:nativeEntries)if(skellpreset::nativecatalog::displayPath(e.name)=="Fruity Limiter"){check(processor.loadOriginalFL(1,e).wasOk(),"original load requested");break;}
-            auto* original=button(button,editor,"FL STUDIO");check(original!=nullptr,"original source action");
+            auto* original=button(button,editor,"DAW PLUGINS");check(original!=nullptr,"original source action");
             if(original){original->triggerClick();check(pump([&]{const auto findList=[&](auto&& self,juce::Component& c)->bool{if(auto* list=dynamic_cast<juce::ListBox*>(&c))if(list->getName()=="Installed VST3 bundles"&&list->isVisible()&&list->getModel()&&list->getModel()->getNumRows()>0)return true;for(auto* child:c.getChildren())if(self(self,*child))return true;return false;};return findList(findList,editor)&&processor.slotType(1)==SkellPresetAudioProcessor::OriginalFLFX;}),"installed original catalog rows");shot("original-installed-browser");}
             editor.selectRackSlotForScreenshot(1,0);shot("original-loaded");
             // A real missing-plugin state, without executing a serialized path.
@@ -1306,6 +1307,7 @@ int main(int argc, char** argv) {
             }
         }
         if(quick4 && extras) {
+            if(!auditImportedControls(processor,editor,folder)){std::fprintf(stderr,"Imported controls/drop workflow audit failed\n");++failures;}
             // Inspect the real palette changes at each supported audit scale.
             for(int theme:{Theme::Crimson,Theme::Chrome})for(int scale:{70,100,125})for(int mode:{0,1}){
                 editor.configureForScreenshot(theme,mode,false);

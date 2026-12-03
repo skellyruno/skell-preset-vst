@@ -101,6 +101,24 @@ public:
         }
         return match;
     }
+    static juce::File resolvePreset(const juce::MemoryBlock& preset,juce::String& className){
+        className.clear();if(!hostedPreset::validBytes(preset))return {};
+        const auto cid=juce::String::fromUTF8(static_cast<const char*>(preset.getData())+8,32);
+        InstalledVST3Index index;index.start(defaultRoots());while(!index.finished())index.step(16);
+        juce::File match;
+        for(const auto& bundle:index.entries()){
+            const auto info=bundle.file.getChildFile("Contents/Resources/moduleinfo.json");
+            if(!info.existsAsFile()||info.getSize()>1024*1024)continue;
+            const auto document=juce::JSON::parse(info.loadFileAsString());
+            const auto classValues=document.getProperty("Classes",{});
+            if(const auto* classes=classValues.getArray())for(const auto& entry:*classes)
+                if(entry.getProperty("CID",{}).toString().equalsIgnoreCase(cid)){
+                    if(match!=juce::File{})return {}; // ambiguity requires explicit relink
+                    match=bundle.file;className=entry.getProperty("Name",{}).toString();
+                }
+        }
+        return match;
+    }
 
     std::vector<int> filter(juce::String query) const {
         query=query.trim();

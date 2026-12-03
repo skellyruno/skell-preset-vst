@@ -106,7 +106,8 @@ inline MixRefinement refineReferenceMix(const Audio& a,const Audio& b,const Reci
 // Reference mode dispatch. Direct identity is a prerequisite for paired
 // reconstruction; unrelated performances are never aligned or pitch-corrected.
 struct ReferenceMixResult {Optimization result;bool paired=false;};
-inline ReferenceMixResult optimizeReferenceMix(const Audio& a,const Profile& dry,const Audio& b,const Profile& target,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr){
+inline ReferenceMixResult optimizeReferenceMix(const Audio& a,const Profile& dry,const Audio& b,const Profile& target,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,bool reuseSourceMeasurements=true){
+    SourceMeasureScope measurements(reuseSourceMeasurements);
     ReferenceMixResult out;
     if(!dry.valid()||!target.valid()||!validMatchAudio(a,cancel)||!validMatchAudio(b,cancel))return out;
     // A same-take print may contain an extra tail. Crop only a longer
@@ -117,12 +118,13 @@ inline ReferenceMixResult optimizeReferenceMix(const Audio& a,const Profile& dry
         cropped.emplace();cropped->rate=b.rate;cropped->stereo.assign(b.stereo.begin(),b.stereo.begin()+a.stereo.size());
         if(estimateEchoEvidence(a,*cropped,a.frames()/2,cancel).paired)use=&*cropped;
     }
-    out.paired=estimateEchoEvidence(a,*use,a.frames()/2,cancel).paired;
+    const auto echo=estimateEchoEvidence(a,*use,a.frames()/2,cancel);
+    out.paired=echo.paired;
     if(!out.paired)use=&b;
     auto& o=out.result;
-    o=out.paired?optimize(a,dry,&target,cancel,progress,use):optimizeStyleTransfer(a,b,cancel,progress);
+    o=out.paired?optimize(a,dry,&target,cancel,progress,use,true,&echo):optimizeStyleTransfer(a,b,cancel,progress);
     if(!o.valid||(cancel&&cancel->load(std::memory_order_relaxed)))return out;
-    const bool delayAllowed=out.paired&&estimateEchoEvidence(a,*use,a.frames()/2,cancel).seconds>0.f;
+    const bool delayAllowed=out.paired&&echo.seconds>0.f;
     if(!delayAllowed&&o.recipe.delay.wet>0.f){
         auto clean=o.recipe;clean.delay.wet=0.f;
         const auto tr=selectReferenceSegment(a,0,a.frames()/2),held=selectReferenceSegment(a,a.frames()/2,a.frames());

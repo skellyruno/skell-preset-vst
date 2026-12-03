@@ -55,6 +55,18 @@ int main(int argc,char** argv){
     for(std::size_t k=0;k<15;++k)skell::state::put32(room.original,4+4*k,rv[k]);
     for(double rate:{44100.,48000.,96000.,192000.})if(!exercise(limiter,rate)||!exercise(room,rate))return 2;
     for(int type:{55,56})for(double rate:{44100.,48000.,96000.,192000.})if(!exercise(nativeFlFixture::make(type),rate))return 14;
+    // Editing must expose every stored control, reject invalid writes and
+    // preserve every unrelated byte/curve when a setting is restored.
+    for(const auto& initial:{limiter,room,nativeFlFixture::make(55),nativeFlFixture::make(56)}){
+        const auto table=nativeFl::controls(initial);if(table.empty())return 17;
+        if(initial.kind==Kind::maximus&&table.size()!=59)return 18;
+        for(int i=0;i<(int)table.size();++i){auto edited=initial;const auto& c=table[(size_t)i];
+            if(nativeFl::editControl(edited,i,c.maximum+1,{},error)||edited.original!=initial.original)return 19;
+            const int value=c.value==c.maximum?c.minimum:c.value+1;
+            if(!nativeFl::editControl(edited,i,value,initial.bank,error)||!nativeFl::validate(edited,error))return 20;
+            if(!nativeFl::editControl(edited,i,c.value,initial.bank,error)||edited.original!=initial.original||edited.bank!=initial.bank)return 21;
+        }
+    }
     {
         auto state=nativeFlFixture::make(55);
         auto bad=state;bad.original.resize(522);skell::state::put32(bad.original,0,14);

@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Bundle,
     [Parameter(Mandatory=$true)][string]$Worker,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
-    [Parameter(Mandatory=$true)][string]$Python
+    [Parameter(Mandatory=$true)][string]$Python,
+    [string]$Screenshots=''
 )
 $ErrorActionPreference='Stop'
 $source=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -23,6 +24,25 @@ Assert-X64 $workerPath
 $workerMetadata=Join-Path (Split-Path -Parent $workerPath) 'WORKER_PROVENANCE.json'
 & $Python (Join-Path $source 'tools/verify_native_worker.py') --worker $workerPath --metadata $workerMetadata
 if ($LASTEXITCODE -ne 0) { throw 'Native worker does not match this source, SDK or protocol' }
+$verifiedImages=@()
+if ($Screenshots) {
+    $screenshotRoot=(Resolve-Path -LiteralPath $Screenshots).Path
+    $captureReport=Join-Path $screenshotRoot 'quick4-report.json'
+    if (-not (Test-Path -LiteralPath $captureReport) -or (Get-Item -LiteralPath $captureReport).Length -gt 1MB) { throw 'Quick4 report missing or oversized' }
+    $capture=Get-Content -LiteralPath $captureReport -Raw | ConvertFrom-Json -ErrorAction Stop
+    if ($capture.passed -isnot [bool] -or -not $capture.passed -or $capture.source_commit -ne $revision -or $capture.plugin -ne 'skell-preset-vst') { throw 'Quick4 captures do not match the packaged source commit' }
+    $images=@($capture.scenes)+@($capture.auxiliary_scenes)
+    if ($images.Count -lt 4 -or $images.Count -gt 2000) { throw 'Invalid capture inventory bounds' }
+    $seen=@{}
+    foreach ($entry in $images) {
+        if ($entry.file -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*\.png$' -or $seen.ContainsKey($entry.file)) { throw 'Unsafe or duplicate capture name' }
+        $seen[$entry.file]=$true
+        $file=Join-Path $screenshotRoot $entry.file
+        $info=Get-Item -LiteralPath $file -ErrorAction Stop
+        if ($info.LinkType -or $info.Length -le 0 -or $info.Length -gt 16MB -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) { throw 'Capture identity mismatch' }
+        $verifiedImages+=,$file
+    }
+}
 New-Item -ItemType Directory -Path $destination | Out-Null
 $stage=Join-Path $destination 'Skell-Preset-Original-FL-PREVIEW'
 New-Item -ItemType Directory -Path $stage | Out-Null
@@ -43,9 +63,16 @@ $workerSource=Join-Path $stage 'worker-source'
 New-Item -ItemType Directory -Path $workerSource | Out-Null
 foreach ($name in @('skell-preset-native-worker.rs','build-studio-worker.ps1')) { Copy-Item -LiteralPath (Join-Path $source "tools/isolated-host/$name") -Destination $workerSource }
 Copy-Item -LiteralPath (Join-Path $source 'docs/ORIGINAL_FL_COMPATIBILITY.md') -Destination $stage
+if ($Screenshots) {
+    $ui=Join-Path $stage 'current-ui'
+    New-Item -ItemType Directory -Path $ui | Out-Null
+    foreach ($file in $verifiedImages) { Copy-Item -LiteralPath $file -Destination $ui }
+    Copy-Item -LiteralPath $captureReport -Destination $ui
+}
 @(
     'DEVELOPMENT PREVIEW - Windows x64; not a stable release.',
     "Source commit: $revision",
+    'The optional current-ui folder contains actual compiled-editor Quick4 captures from this source commit.',
     'Copy the complete Skell-Preset.vst3 bundle, including SkellNativeWorkers, into your VST3 folder; rescan in FL Studio.',
     'Requires the matching locally installed original FL effects and Microsoft Visual C++ x64 runtime. No Image-Line DLLs or banks are included.',
     'In an empty slot choose FL Studio, then an installed effect. Its real editor opens inside the selected slot; DETACH UI opens a separate window.',

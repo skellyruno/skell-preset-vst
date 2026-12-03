@@ -1,0 +1,38 @@
+#pragma once
+#include "fixtures/NativeFlStates.h"
+#include "../Source/ui/ChainPanel.h"
+inline bool auditImportedControls(SkellPresetAudioProcessor& p,SkellPresetAudioProcessorEditor& editor,const juce::File& folder){
+    bool ok=true;
+    for(int type:{54,55,56,57}){
+        const auto native=nativeFlFixture::make(type);
+        skellpreset::flimport::Settings settings;
+        settings.effect=static_cast<skellpreset::flimport::Effect>(8+type-54);settings.nativeState=native.original;settings.nativeBank=native.bank;
+        const auto result=p.importFlEffect(0,settings,true);if(result.failed()){std::fprintf(stderr,"Native controls import: %s\n",result.getErrorMessage().toRawUTF8());return false;}
+        p.setSlotOn(0,true);editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
+        auto find=[&](auto&& self,juce::Component& c,const juce::String& id)->juce::Component*{if(c.getComponentID()==id)return &c;for(auto* child:c.getChildren())if(auto* match=self(self,*child,id))return match;return nullptr;};
+        const auto initial=p.nativeFlControls(0);auto* slider=dynamic_cast<juce::Slider*>(find(find,editor,"native-fl-control-0"));
+        if(initial.empty()||!slider||!slider->isVisible())return false;
+        const int value=initial[0].value==initial[0].maximum?initial[0].minimum:initial[0].value+1;
+        slider->setValue(value,juce::sendNotificationSync);
+        const auto changed=p.nativeFlControls(0);if(changed.empty()||changed[0].value!=value)return false;
+        for(int scale:{70,100}){
+            const auto shot=skellcore::ui::headless::capture(editor,scale==70?818:1168,scale==70?482:688);
+            ok&=shot.image.isValid()&&skellcore::ui::headless::writePng(shot.image,folder.getChildFile("imported-controls-"+juce::String(type)+"-"+juce::String(scale)+".png"));
+        }
+        const auto package=folder.getChildFile("control-recall-"+juce::String(type)+".skellpreset");
+        if(p.exportPreset(package).failed()||p.importPreset(package).failed()||p.nativeFlControls(0)[0].value!=value)return false;
+        if(!package.deleteFile())return false;
+    }
+    ChainPanel* rack=nullptr;
+    auto findRack=[&](auto&& self,juce::Component& c)->void{if(auto* r=dynamic_cast<ChainPanel*>(&c))rack=r;for(auto* child:c.getChildren())self(self,*child);};findRack(findRack,editor);
+    if(!rack)return false;
+    const juce::StringArray files{folder.getChildFile("single-effect.fst").getFullPathName()};
+    if(!rack->isInterestedInFileDrag(files)||rack->isInterestedInFileDrag({"test.exe"})||rack->isInterestedInFileDrag({"a.fst","b.fst"}))return false;
+    editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
+    const auto target=rack->matchFeedbackBounds(0).getCentre();rack->fileDragEnter(files,target.x,target.y);
+    const auto drop=skellcore::ui::headless::capture(editor,1168,688);
+    ok&=drop.image.isValid()&&skellcore::ui::headless::writePng(drop.image,folder.getChildFile("rack-preset-drop-100.png"));
+    auto original=rack->onFileDrop;int received=-1;rack->onFileDrop=[&](const auto&,int slot){received=slot;};
+    rack->filesDropped(files,target.x,target.y);rack->onFileDrop=std::move(original);
+    return ok&&received==0;
+}

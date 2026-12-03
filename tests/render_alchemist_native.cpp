@@ -13,6 +13,7 @@
 #include "NativeVocalAudition.h"
 #include "../Source/chain/VocalStarterChains.h"
 #include "PacedRackAudit.h"
+#include "MatchWorkflowAudit.h"
 #include "../Source/chain/NativeDelaySerialization.h"
 #include <algorithm>
 #include <array>
@@ -3466,6 +3467,7 @@ int describeHostedEffect(const juce::File& path) {
 
 int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI initialiser;
+    if(argc==5&&juce::String(argv[1])=="--match-workflow-audit")return matchWorkflowAudit(juce::File(juce::String(argv[2])),juce::File(juce::String(argv[3])),juce::File(juce::String(argv[4])));
     if(argc==8&&juce::String(argv[1])=="--paced-rack")return skellpreset::qa::pacedRackAudit(
         juce::File(juce::String::fromUTF8(argv[2])),juce::String(argv[3]).getIntValue(),juce::String(argv[4]).getIntValue(),
         juce::String(argv[5]).getIntValue(),juce::String(argv[6]).getIntValue(),juce::String(argv[7]).getIntValue());

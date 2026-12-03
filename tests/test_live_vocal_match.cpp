@@ -171,4 +171,14 @@ int main(){
     const auto steadyLearn=learnPresence(steady,{0,steady.frames()});if(steadyLearn.harshHz!=0.f||steadyLearn.sibilantHz!=0.f)return 60;
     std::atomic<bool> canceled{true};if(optimizeAutoMix(audio,dry,MixStyle::Pop,&canceled).valid)return 35;if(optimize(audio,dry,nullptr,&canceled).valid)return 12;
     std::cout<<"Live vocal match capture and bounded profile decisions passed at four sample rates\n";
+    {
+        const Segment segment{0,audio.frames()/2};const auto uncached=measure(audio,segment,nullptr,nullptr,true);
+        SourceMeasureScope scope;
+        const auto initial=measure(audio,segment,nullptr,nullptr,true),again=measure(audio,segment,nullptr,nullptr,true);
+        if(scope.memo.hits!=1||again.rmsDb!=uncached.rmsDb||again.bands!=uncached.bands||again.envelopeLag!=uncached.envelopeLag||again.peak!=initial.peak)return 61;
+        const auto basic=measure(audio,segment,nullptr,nullptr,false);if(basic.detailed||scope.memo.hits!=1)return 62;
+        if(measure(audio,segment,nullptr,&canceled,true).valid()||scope.memo.hits!=1)return 63;
+        for(size_t i=0;i<80;++i)scope.memo.save(SourceMeasureMemo::key(audio,{i,i+1},true),initial);
+        if(scope.memo.count!=64)return 64;
+    }
 }

@@ -2,32 +2,10 @@
 #include <JuceHeader.h>
 #include "../chain/FlPresetImport.h"
 #include "Theme.h"
+#include "../host/InstalledFlBank.h"
 namespace skellpreset::flimport {
 // Read data only from known local FL installations, never execute a DLL or
 // follow a path embedded in an imported preset. This runs before publication.
-inline Bytes installedSoundgoodizerBank(int index){
-    if(index<0||index>3)return {};
-   #if JUCE_WINDOWS
-    const auto imageLine=juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory).getChildFile("Image-Line");
-    auto roots=imageLine.findChildFiles(juce::File::findDirectories,false,"FL Studio*");
-    roots.sort();
-    // Studio's explicit factory root supports non-default FL installations.
-    // This is a local environment choice, never a path from a preset.
-    const auto custom=juce::SystemStats::getEnvironmentVariable("OPENSTUDIO_FACTORY",{});
-    if(custom.isNotEmpty()&&juce::File::isAbsolutePath(custom)){
-        const juce::File root(custom);
-        if(root.getChildFile("Plugins/Fruity").isDirectory())roots.addIfNotAlreadyThere(root);
-    }
-    for(int i=roots.size();--i>=0;){
-        const auto file=roots[i].getChildFile("Plugins/Fruity/Effects/Soundgoodizer/Data/Presets/"+juce::String::charToString(static_cast<juce::juce_wchar>('a'+index))+".dat");
-        juce::FileInputStream stream(file);const auto length=stream.getTotalLength();
-        if(!stream.openedOk()||length<1||length>65536)continue;
-        Bytes bank(static_cast<std::size_t>(length));
-        if(stream.read(bank.data(),static_cast<int>(length))==length&&stream.isExhausted())return bank;
-    }
-   #endif
-    return {};
-}
 inline Inventory readFile(const juce::File& file) {
     if(file.getSize()<22||file.getSize()>static_cast<juce::int64>(maxFileBytes)){Inventory bad;bad.error="Invalid or oversized FL preset.";return bad;}
     juce::FileInputStream stream(file);const auto size=stream.getTotalLength();

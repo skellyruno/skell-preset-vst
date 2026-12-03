@@ -151,6 +151,8 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     slotPower.setWantsKeyboardFocus(true);
     addAndMakeVisible(slotPower);
     addChildComponent(flImport);flImport.onClick=[this]{chooseFlImport();};
+    addChildComponent(useOriginal);useOriginal.setTooltip("Open this effect's installed original FL plugin using imported settings. Undo retains the native version.");
+    useOriginal.onClick=[this]{const auto result=processor.useImportedOriginalFL(slot);if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());};
     nativeDelayIndices.fill(-1);
     for(std::size_t k=0;k<nativeDelayControls.size();++k){
         auto& control=nativeDelayControls[k];auto& label=nativeDelayLabels[k];
@@ -165,6 +167,12 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
             if(!gesture&&onBeforeNativeEdit)onBeforeNativeEdit();
             if(nativeDelayUiType==SkellPresetAudioProcessor::NativeCompressorFX)
                 processor.setSlotParam(slot,nativeDelayIndices[k],skellpreset::dsp::FlCompressor::normalized(nativeDelayIndices[k],juce::roundToInt(nativeDelayControls[k].getValue())));
+            else if(skellpreset::nativeFl::isType(nativeDelayUiType)){
+                const int value=juce::roundToInt(nativeDelayControls[k].getValue());
+                const auto bank=nativeDelayUiType==SkellPresetAudioProcessor::NativeSoundgoodizerFX&&nativeDelayIndices[k]==1?skellpreset::flimport::installedSoundgoodizerBank(value):skellpreset::flimport::Bytes{};
+                const auto result=processor.editNativeFlControl(slot,nativeDelayIndices[k],value,bank);
+                nativeDelayUiState.clear();if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());
+            }
             else if(!processor.editNativeDelayControl(slot,nativeDelayIndices[k],juce::roundToInt(nativeDelayControls[k].getValue())))nativeDelayUiState.clear();
             if(!gesture&&onAfterNativeEdit)onAfterNativeEdit();
         };
@@ -172,6 +180,7 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
         label.setFont(juce::Font(juce::FontOptions(14.f)));
         addChildComponent(control);addChildComponent(label);
     }
+    for(int i=0;i<(int)nativeFlPages.size();++i){auto& b=nativeFlPages[(size_t)i];b.setButtonText("PAGE "+juce::String(i+1));addChildComponent(b);b.onClick=[this,i]{nativeFlPage=i;nativeDelayUiState.clear();refreshNativeDelayControls(processor.slotType(slot));};}
     modulePicker.onSelect=[this](int type){
         if(onBeforeNativeEdit)onBeforeNativeEdit();
         const bool wasEmpty=processor.slotType(slot)==SkellPresetAudioProcessor::Empty;
@@ -211,6 +220,9 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     browseEffects.setButtonText("SKELLY EFFECTS");
     browseOriginal.setTooltip("Browse installed original FL Studio effects in isolated workers");
     browseOriginal.onClick=[this]{modulePicker.hide();externalBrowsePending=true;hideEmbeddedEditor();installedBrowser.openOriginal();syncEmptyActions();repaint();};
+    modulePicker.onDaw=[this]{openDawPluginBrowser();};
+    browseOriginal.setButtonText("DAW PLUGINS");
+    browseOriginal.setTooltip("Load a DAW plugin / FL Studio is currently supported");
     browseEffects.setTooltip("Search the complete native effect library");
     browseEffects.onClick=[this]{openEffectCategory({});};
     browseExternal.setTooltip("Search installed third-party VST3 effects");
@@ -1763,6 +1775,29 @@ void SlotEditor::chooseFlImport(){
 void SlotEditor::refreshNativeDelayControls(int type){
     namespace D=skellpreset::nativeDelay;
     juce::ScopedValueSetter<bool> updating(nativeDelayUpdating,true);
+    const bool nativeFl=skellpreset::nativeFl::isType(type);
+    if(!nativeFl)for(auto& b:nativeFlPages)b.setVisible(false);
+    if(nativeFl){
+        const auto encoded=processor.state.state.getProperty("s"+juce::String(slot+1)+"_nativeFlState").toString();
+        const bool changed=nativeDelayUiSlot!=slot||nativeDelayUiType!=type;
+        if(changed)nativeFlPage=0;
+        if(!changed&&encoded==nativeDelayUiState)return;
+        nativeDelayUiSlot=slot;nativeDelayUiType=type;nativeDelayUiState=encoded;nativeDelayIndices.fill(-1);
+        const auto table=processor.nativeFlControls(slot);const int pages=((int)table.size()+9)/10;
+        nativeFlPage=juce::jlimit(0,juce::jmax(0,pages-1),nativeFlPage);
+        for(int i=0;i<(int)nativeFlPages.size();++i){auto& b=nativeFlPages[(size_t)i];b.setVisible(pages>1&&i<pages);b.setBounds(58+i*124,136,115,26);b.setColour(juce::TextButton::buttonColourId,i==nativeFlPage?Theme::green.withAlpha(.22f):Theme::panelAlt);b.setColour(juce::TextButton::textColourOffId,Theme::white);}
+        for(int i=0;i<10;++i){auto& c=nativeDelayControls[(size_t)i];auto& label=nativeDelayLabels[(size_t)i];const int index=nativeFlPage*10+i;
+            const bool visible=index<(int)table.size();c.setVisible(visible);label.setVisible(visible);if(!visible)continue;
+            const auto control=table[(size_t)index];nativeDelayIndices[(size_t)i]=index;
+            c.textFromValueFunction={};c.valueFromTextFunction={};c.setChangeNotificationOnlyOnRelease(true);
+            c.setTextBoxStyle(juce::Slider::TextBoxRight,false,90,28);c.setRange(control.minimum,control.maximum,1.);
+            c.setValue(control.value,juce::dontSendNotification);c.setComponentID("native-fl-control-"+juce::String(index));
+            c.setTooltip(juce::String(control.name)+" / "+control.text+"; native stored units");
+            label.setText(juce::String(control.name)+"  /  "+control.text,juce::dontSendNotification);
+        }
+        layoutNativeDelayControls(type);repaint();return;
+    }
+    for(auto& c:nativeDelayControls)c.setChangeNotificationOnlyOnRelease(false);
     if(type==SkellPresetAudioProcessor::NativeCompressorFX){
         using FC=skellpreset::dsp::FlCompressor;
         const bool changed=nativeDelayUiSlot!=slot||nativeDelayUiType!=type;
@@ -1853,6 +1888,7 @@ void SlotEditor::refreshIfChanged() {
     slotPower.setVisible(type!=SkellPresetAudioProcessor::Empty);
     if(type==SkellPresetAudioProcessor::ExternalVST3)slotPower.setTooltip(processor.hostedVST3AudioStatus(slot));
     flImport.setVisible(type==SkellPresetAudioProcessor::ExternalVST3 || skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
+    useOriginal.setVisible(skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     refreshNativeDelayControls(type);
     const bool preciseFlangus=processor.usesPreciseFlangus(slot);
     bool changed=!graphSnapshotValid || type!=lastType || powerOn!=lastPowerOn || preciseFlangus!=lastPreciseFlangus;
@@ -2165,6 +2201,7 @@ void SlotEditor::resized() {
     // family treatments are painted behind these real APVTS controls.
     slotPower.setBounds(843,22,40,40);
     flImport.setBounds(792,27,46,31);
+    useOriginal.setBounds(630,27,152,31);
     layoutNativeDelayControls(processor.slotType(slot));
     layoutParameterControls(processor.slotType(slot));
 }
@@ -2320,18 +2357,10 @@ void SlotEditor::paint(juce::Graphics&g) {
         return;
     }
     if(skellpreset::nativeFl::isType(type)){
-        const bool ready=processor.nativeFlReady(slot);
-        Theme::panelBox(g,{19.f,100.f,868.f,420.f},8.f);
-        Theme::text(g,"FL PRESET ENGINE",{43,119,560,22},12.f,Theme::muted,true);
-        Theme::text(g,ready?"PLAYBACK READY":"IMPORT REQUIRED",{43,145,820,38},25.f,ready?Theme::green:Theme::amber,true);
-        Theme::fittedText(g,ready?"Processed inside Skell Preset. FL Studio is not needed for saved-state playback.":"Choose a matching FL preset with the import button in the upper right.",{43,193,820,48},17.f,Theme::white);
-        g.setColour(Theme::stroke.withAlpha(.65f));
-        g.drawHorizontalLine(254,43.f,863.f);
-        Theme::text(g,"SETTINGS",{43,272,780,20},11.f,Theme::muted,true);
-        Theme::fittedText(g,ready?"Original imported controls are saved with this effect.":"No matching engine state loaded yet.",{43,296,820,39},17.f,Theme::white);
-        Theme::text(g,"EDITING",{43,350,780,20},11.f,Theme::muted,true);
-        Theme::fittedText(g,"Adjust wet and bypass in the rack. Import another FL preset to change the engine settings.",{43,374,820,56},16.f,Theme::white);
-        Theme::fittedText(g,"Compatibility engine  /  Exact FL audio parity not yet verified",{43,470,820,25},12.f,Theme::muted);
+        Theme::panelBox(g,{35.f,100.f,836.f,390.f},8.f);
+        Theme::text(g,processor.moduleDisplayName(type)+" CONTROLS",{58,106,770,26},17.f,Theme::green,true);
+        if(!processor.nativeFlReady(slot))Theme::text(g,"Import matching FL settings to activate this effect",{58,220,770,40},16.f,Theme::muted);
+        Theme::text(g,"Native settings saved with this effect",{58,460,770,20},12.f,Theme::muted);
         return;
     }
     if(type==SkellPresetAudioProcessor::NativeCompressorFX){

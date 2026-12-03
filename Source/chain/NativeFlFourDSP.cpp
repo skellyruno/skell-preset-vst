@@ -4,6 +4,7 @@
 #include "core/FruityDynamics.h"
 #include "core/HarmlessFx.h"
 #include "core/Reeverb2.h"
+#include "core/MaximusFx.h"
 #include "core/CpuFeatures.h"
 #include <algorithm>
 #include <cmath>
@@ -189,5 +190,51 @@ std::unique_ptr<Engine> prepare(const State& state,double sampleRate,int maxBloc
         if(result->latency()<0||result->latency()>65536)return fail("Native FL effect exceeds the PDC budget.");
         return result;
     } catch(const std::exception&){return fail("Native FL engine preparation failed.");}
+}
+std::vector<Control> controls(const State& s){
+    std::string error;if(!validate(s,error))return {};
+    std::vector<Control> out;
+    if(s.kind==Kind::maximus){
+        const auto blob=lynx::maximusfx::pack({lynx::hlfx::MaximusBuild::shared,-1,s.original});
+        const auto& table=lynx::maximusfx::stateParams();
+        for(int i=0;i<(int)table.size();++i)if(const auto v=lynx::maximusfx::stateParam(blob,i))
+            out.push_back({table[(size_t)i].name,lynx::maximusfx::stateParamText(i,*v),table[(size_t)i].minimum,table[(size_t)i].maximum,*v});
+    }else if(s.kind==Kind::limiter){
+        for(int i=0;i<18;++i){const int v=skell::state::read32(s.original,4+4*(size_t)i),lo=skell::state::limiterMin[(size_t)i],hi=skell::state::limiterMax[(size_t)i];
+            out.push_back({lynx::fldyn::limiterParamName(i),lynx::fldyn::limiterParamText(i,float(v-lo)/float(hi-lo)),lo,hi,v});}
+        out.push_back({"Exact ceiling",(s.original[168]&1)?"On":"Off",0,1,s.original[168]&1});
+    }else if(s.kind==Kind::soundgoodizer){
+        const int amount=skell::state::read32(s.original,8),preset=skell::state::read32(s.original,4);
+        out.push_back({"Amount",std::to_string(amount/10.f)+"%",0,1000,amount});
+        out.push_back({"Character",std::string(1,char('A'+preset)),0,3,preset});
+    }else{
+        const char* names[]{"High cut","Low cut","Predelay","Room size","Diffusion","Color","Decay","Damping","Bass multiplier","Crossover","Dry","Early reflections","Wet","Modulation speed","Modulation depth"};
+        const int version=skell::state::read32(s.original,0),offset=version<10000?0:4,count=version==10001?15:13;
+        for(int i=0;i<count;++i){const auto r=lynx::reeverb2::ranges[(size_t)i];const int v=skell::state::read32(s.original,(size_t)(offset+4*i));
+            out.push_back({names[i],lynx::reeverb2ParamText(i,float(v-r.lo)/float(r.hi-r.lo)),r.lo,r.hi,v});}
+        if(version>=10000)for(int i=0;i<2;++i){const int v=s.original[(size_t)(offset+4*count+i)];out.push_back({i?"Mid / side":"Tempo predelay",v?"On":"Off",0,1,v});}
+    }
+    return out;
+}
+bool editControl(State& s,int index,int value,const std::vector<std::uint8_t>& bank,std::string& error){
+    const auto table=controls(s);
+    if(index<0||index>=(int)table.size()||value<table[(size_t)index].minimum||value>table[(size_t)index].maximum){error="Control outside the native range.";return false;}
+    auto next=s;
+    if(s.kind==Kind::maximus){
+        const auto packed=lynx::maximusfx::pack({lynx::hlfx::MaximusBuild::shared,-1,s.original});
+        const auto changed=lynx::maximusfx::unpack(lynx::maximusfx::withStateParam(packed,index,value));
+        if(!changed){error="Unsupported Maximus edit.";return false;}next.original=changed->state;
+    }else if(s.kind==Kind::limiter){
+        if(index==18)next.original[168]=(next.original[168]&~1u)|(unsigned)value;
+        else skell::state::put32(next.original,4+4*(size_t)index,value);
+    }else if(s.kind==Kind::soundgoodizer){
+        skell::state::put32(next.original,index?4:8,value);
+        if(index&&value!=table[1].value){if(bank.empty()){error="Selected Soundgoodizer bank is not installed.";return false;}next.bank=bank;}
+    }else{
+        const int version=skell::state::read32(s.original,0),offset=version<10000?0:4,count=version==10001?15:13;
+        if(index<count)skell::state::put32(next.original,(size_t)(offset+4*index),value);
+        else next.original[(size_t)(offset+4*count+index-count)]=(std::uint8_t)value;
+    }
+    if(!validate(next,error))return false;s=std::move(next);return true;
 }
 }

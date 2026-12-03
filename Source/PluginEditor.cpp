@@ -207,6 +207,24 @@ public:
             chain.setSelectedSlot(s);
             refresh();slot.openModulePicker();
         };
+        chain.onDawPluginRequest=[this](int s){if(chain.onSelection)chain.onSelection(s);slot.openDawPluginBrowser();};
+        chain.onFileDrop=[this](const juce::File& file,int target){
+            if(file.hasFileExtension("fst")){
+                auto inventory=skellpreset::flimport::readFile(file);
+                if(inventory.error.empty()&&!inventory.mixer&&inventory.records.size()==1&&inventory.records.front().name.empty()&&skellpreset::flimport::effectForModule(processor.slotType(target))==skellpreset::flimport::Effect::unknown){
+                    juce::Component::SafePointer<Canvas> safe(this);
+                    skellpreset::flimport::chooseRecord(std::move(inventory),skellpreset::flimport::Effect::unknown,chain,[safe,target](skellpreset::flimport::Settings settings,bool){
+                        if(!safe)return;safe->prepareHistory();const bool empty=safe->processor.slotType(target)==SkellPresetAudioProcessor::Empty;
+                        const auto result=safe->processor.importFlEffect(target,settings,true);
+                        if(result.failed()){safe->pendingHistory.reset();skellpreset::flimport::warning(result.getErrorMessage());return;}
+                        if(empty)safe->processor.setSlotOn(target,true);safe->commitHistory();if(safe->chain.onSelection)safe->chain.onSelection(target);safe->refresh();
+                    });return;
+                }
+            }
+            prepareHistory();const auto result=processor.importPresetFile(file,target);
+            if(result.failed()){pendingHistory.reset();juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Preset could not load",result.getErrorMessage());return;}
+            commitHistory();if(chain.onSelection)chain.onSelection(target);refresh();
+        };
 
         undo.setButtonText(juce::String::charToString(0x21B6));
         redo.setButtonText(juce::String::charToString(0x21B7));
@@ -2339,13 +2357,17 @@ private:
                 if(reader&&reader->numChannels>=1&&reader->numChannels<=2&&reader->sampleRate>=8000.&&reader->sampleRate<=192000.){
                     skellpreset::liveMatch::Analyzer analyzer;analyzer.prepare(reader->sampleRate,task->beat);juce::AudioBuffer<float> chunk((int)reader->numChannels,4096);
                     if(!task->beat){task->audio=std::make_shared<skellpreset::liveMatch::Audio>();task->audio->rate=reader->sampleRate;task->audio->stereo.reserve((size_t)std::min<juce::int64>(reader->lengthInSamples,(juce::int64)(reader->sampleRate*20))*2);}
-                    const auto limit=std::min<juce::int64>(reader->lengthInSamples,(juce::int64)(reader->sampleRate*(task->reference||task->beat?20.:60.)));
+                    const auto limit=std::min<juce::int64>(reader->lengthInSamples,(juce::int64)(reader->sampleRate*(task->beat?20.:60.)));
                     for(juce::int64 offset=0;offset<limit&&(!task->beat||!analyzer.finished())&&!task->cancel.load(std::memory_order_relaxed);){
                         const int n=(int)std::min<juce::int64>(4096,limit-offset);
                         if(!reader->read(&chunk,0,n,offset,true,reader->numChannels>1)){profile={};task->audio.reset();break;}
                         analyzer.push(chunk.getReadPointer(0),reader->numChannels>1?chunk.getReadPointer(1):nullptr,n);profile=analyzer.result();
                         if(task->audio){for(int i=0;i<n;++i){const float l=chunk.getSample(0,i);task->audio->stereo.push_back(l);task->audio->stereo.push_back(reader->numChannels>1?chunk.getSample(1,i):l);}}
                         offset+=n;
+                        // Ordinary files need only the original first 20 s.
+                        // Continue to 60 s only to recover a silent/insufficient
+                        // intro, for references as well as dry recordings.
+                        if(!task->beat&&offset>=reader->sampleRate*20.&&profile.valid())break;
                     }
                     if(task->audio&&!task->cancel.load(std::memory_order_relaxed)){
                         using namespace skellpreset::liveMatch;

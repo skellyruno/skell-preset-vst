@@ -65,6 +65,7 @@ public:
     std::function<void(int)> onSelect;
     // External VST3 belongs to a dedicated footer action, never the DSP list.
     std::function<void()> onExternal;
+    std::function<void()> onDaw;
     std::function<void()> onDismiss;
     // The double-click effect library floats within the editor. Reopening
     // preserves its last dragged position; editor resize clamps it onscreen.
@@ -78,8 +79,9 @@ public:
             y<108+rows*37 && (y-108)%37<34;
     }
     static bool externalHitForTest(int x,int y,int width,int height) noexcept {
-        return x>=17 && x<width-17 && y>=height-55 && y<height-29;
+        return x>=17 && x<width/2-4 && y>=height-55 && y<height-29;
     }
+    static bool dawHitForTest(int x,int y,int width,int height)noexcept{return x>=width/2+4&&x<width-17&&y>=height-55&&y<height-29;}
     static bool closeHitForTest(int x,int y,int width) noexcept {
         return x>=width-42 && x<width-10 && y>=8 && y<38;
     }
@@ -148,7 +150,7 @@ public:
             resultHitForTest(18,108,getWidth(),visibleRows()) &&
             !resultHitForTest(18,142,getWidth(),visibleRows()) &&
             !resultHitForTest(5,115,getWidth(),visibleRows()) &&
-            externalHitForTest(getWidth()/2,getHeight()-40,getWidth(),getHeight()) &&
+            externalHitForTest(getWidth()/4,getHeight()-40,getWidth(),getHeight()) &&
             !externalHitForTest(getWidth()/2,getHeight()-27,getWidth(),getHeight()) &&
             closeHitForTest(getWidth()-42,8,getWidth()) &&
             !closeHitForTest(getWidth()-10,8,getWidth()) &&
@@ -293,13 +295,16 @@ public:
         g.setColour(Theme::stroke);
         g.drawLine(18.f,(float)(foot-7),W-18.f,(float)(foot-7),1.f);
         // Dedicated external-insert action, separated from native DSP results.
-        const auto externalRow=juce::Rectangle<float>(17.f,H-55.f,W-34.f,26.f);
+        const auto externalRow=juce::Rectangle<float>(17.f,H-55.f,W*.5f-21.f,26.f);
         g.setColour(Theme::green.withAlpha(hoveredExternal?.20f:.12f));
         g.fillRoundedRectangle(externalRow,5.f);
         g.setColour(Theme::green.withAlpha(hoveredExternal?.94f:.72f));
         g.drawRoundedRectangle(externalRow.reduced(.6f),5.f,1.f);
-        Theme::text(g,"+ LOAD EXTERNAL VST3 PLUGIN",
-                    {28,getHeight()-52,getWidth()-58,21},12,Theme::green,true);
+        Theme::text(g,"LOAD VST3...",{24,getHeight()-52,getWidth()/2-42,21},11,Theme::green,true);
+        const auto dawRow=juce::Rectangle<float>(W*.5f+4.f,H-55.f,W*.5f-21.f,26.f);
+        g.setColour(Theme::green.withAlpha(.12f));g.fillRoundedRectangle(dawRow,5.f);
+        g.setColour(Theme::green.withAlpha(.72f));g.drawRoundedRectangle(dawRow.reduced(.6f),5.f,1.f);
+        Theme::fittedText(g,"LOAD DAW PLUGIN...",{getWidth()/2+11,getHeight()-52,getWidth()/2-35,21},11,Theme::green,true);
         Theme::text(g,"NATIVE FX  /  VST3 BELOW",{18,foot,getWidth()-160,17},
                     9,Theme::muted);
         g.setColour(Theme::green.withAlpha(.76f));
@@ -342,6 +347,7 @@ public:
             if(onExternal)onExternal();
             return;
         }
+        if(dawHitForTest(e.x,e.y,getWidth(),getHeight())){hide();if(onDaw)onDaw();return;}
         constexpr int rowY=108,rowHeight=37;
         const int visible=visibleRows();
         if(!resultHitForTest(e.x,e.y,getWidth(),visible))return;
@@ -401,7 +407,7 @@ public:
             juce::MouseCursor::BottomRightCornerResizeCursor:
             !inlineMode && e.y>=0 && e.y<42 && e.x<getWidth()-45?
             juce::MouseCursor::DraggingHandCursor:
-            nextClose || nextExternal || onResult?
+            nextClose || nextExternal || dawHitForTest(e.x,e.y,getWidth(),getHeight()) || onResult?
             juce::MouseCursor::PointingHandCursor:
             juce::MouseCursor::NormalCursor;
         setMouseCursor(juce::MouseCursor(shape));

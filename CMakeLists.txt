@@ -182,7 +182,7 @@ endif()
 
 target_sources(SkellPreset PRIVATE
     Source/chain/ArtistBank.h Source/chain/ArtistBank.cpp
-    Source/PluginProcessor.h Source/PluginProcessor.cpp Source/host/HostedNativeFL.cpp Source/host/NativeHostedEditorView.cpp
+    Source/PluginProcessor.h Source/PluginProcessor.cpp Source/PresetFileLoading.cpp Source/host/HostedNativeFL.cpp Source/host/NativeHostedEditorView.cpp
     Source/PluginEditor.h Source/PluginEditor.cpp
     Source/chain/BasicDSP.h Source/chain/StudioChorusDSP.h Source/chain/StudioNativeDSP.h Source/chain/VocalFeelOptoDSP.h Source/chain/VocalFeelSuiteDSP.h Source/chain/ModulationFX.h Source/chain/ImportedVocalFX.h Source/chain/AdvancedVocalDSP.h Source/chain/SpectralPitchFormant.h Source/chain/EffectRegistry.h Source/chain/LiveAudioScope.h Source/chain/LiveSpectrum.h Source/chain/ClipRecorder.h Source/chain/VocalEffects.h Source/chain/VoxRackFX.h Source/chain/FactoryPresets.h Source/chain/AlchemistNativePreset.h Source/chain/AlchemistMatchDSP.h Source/chain/AlchemistReferenceContour.h Source/chain/MicModelDSP.h
     Source/chain/PresetPackage.h Source/chain/PresetPackage.cpp

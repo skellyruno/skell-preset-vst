@@ -112,6 +112,7 @@ public:
     void select(int newSlot);
     bool updateLiveVisualForScreenshot(){livePanel.update(processor,slot);return livePanel.hasSignal();}
     void applyTheme();
+    void openDawPluginBrowser(){browseOriginal.onClick();}
     void refreshIfChanged(); // only redraw when DSP controls or type change
     int selectedSlot()const noexcept{return slot;}
     bool moduleSelectorMatchesAudio() const noexcept {
@@ -219,6 +220,9 @@ private:
     SkellSlotPowerDot slotPower;
     skellpreset::flimport::ImportIcon flImport;
     std::array<juce::Slider,10> nativeDelayControls;
+    std::array<juce::TextButton,6> nativeFlPages;
+    juce::TextButton useOriginal{"USE ORIGINAL FL"};
+    int nativeFlPage=0;
     std::array<juce::Label,10> nativeDelayLabels;
     std::array<int,10> nativeDelayIndices{};
     juce::String nativeDelayUiState;

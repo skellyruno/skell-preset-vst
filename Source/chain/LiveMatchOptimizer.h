@@ -114,6 +114,26 @@ private:
     Recipe recipe;studio::ParametricEQ eq;dsp::Gate gate;dsp::Compressor comp;dsp::SplitDeEsser deess;PolishDSP selective;float out=1.f;
 };
 struct Segment {size_t begin=0,end=0;};
+// Request-local memoization of immutable source analysis only. Candidate DSP,
+// held-out vetoes and full-render peak checks are still evaluated normally.
+// Never used by processBlock; bounded storage is owned by the analysis worker.
+struct SourceMeasureMemo {
+    struct Key {
+        const Audio* audio=nullptr;const float* data=nullptr;size_t frames=0,begin=0,end=0;double rate=0;bool detailed=false;
+        bool operator==(const Key& b)const noexcept{return audio==b.audio&&data==b.data&&frames==b.frames&&begin==b.begin&&end==b.end&&rate==b.rate&&detailed==b.detailed;}
+    };
+    struct Entry {Key key;Profile profile;};
+    std::array<Entry,64> entries{};size_t count=0,next=0;unsigned hits=0;
+    static Key key(const Audio& a,Segment s,bool detailed){return {&a,a.stereo.data(),a.frames(),s.begin,s.end,a.rate,detailed};}
+    const Profile* find(const Key& k){for(size_t i=0;i<count;++i)if(entries[i].key==k){++hits;return &entries[i].profile;}return nullptr;}
+    void save(const Key& k,const Profile& p){entries[next]={k,p};next=(next+1)%entries.size();count=std::min(count+1,entries.size());}
+};
+inline thread_local SourceMeasureMemo* sourceMeasureMemo=nullptr;
+struct SourceMeasureScope {
+    SourceMeasureMemo memo;SourceMeasureMemo* previous;
+    explicit SourceMeasureScope(bool enabled=true):previous(sourceMeasureMemo){sourceMeasureMemo=enabled?&memo:nullptr;}
+    ~SourceMeasureScope(){sourceMeasureMemo=previous;}
+};
 // One bounded worker-local intermediate render, never shared across sessions.
 // Include warm-up samples and exact upstream parameters, not object padding.
 struct PrefixCache {
@@ -155,6 +175,10 @@ inline Segment selectReferenceSegment(const Audio& a,size_t lo,size_t hi) noexce
 }
 inline Profile measure(const Audio& a,Segment s,const Recipe* r,const std::atomic<bool>* cancel=nullptr,bool detailed=false,std::vector<float>* rendered=nullptr,PrefixCache* prefix=nullptr) {
     if(!std::isfinite(a.rate)||a.rate<8000.||a.rate>192000.||a.stereo.size()%2||s.begin>=s.end||s.end>a.frames()){if(rendered)rendered->clear();return {};}
+    if(cancel&&cancel->load(std::memory_order_relaxed))return {};
+    const bool memoize=sourceMeasureMemo&&!r&&!rendered;
+    const auto memoKey=SourceMeasureMemo::key(a,s,detailed);
+    if(memoize)if(const auto* cached=sourceMeasureMemo->find(memoKey))return *cached;
     Analyzer analyzer;analyzer.prepare(a.rate,detailed);
     if(rendered)rendered->resize((s.end-s.begin)*2);
     // Warm up the exact native kernels before measuring the chosen phrase.
@@ -177,7 +201,7 @@ inline Profile measure(const Audio& a,Segment s,const Recipe* r,const std::atomi
         if(i>=s.begin){analyzer.push(&l,&rr,1);if(rendered){const auto k=(i-s.begin)*2;(*rendered)[k]=l;(*rendered)[k+1]=rr;}}
     }
     if(prefix&&r&&!reuse){prefix->key=key;prefix->source=&a;prefix->rate=a.rate;prefix->begin=start;prefix->end=s.end;prefix->valid=true;}
-    return analyzer.result();
+    const auto result=analyzer.result();if(memoize)sourceMeasureMemo->save(memoKey,result);return result;
 }
 // Output trim is the final linear operation in NativeCandidate. Reanalyse the
 // same rendered phrase after calibration, including its activity and peak gates,
@@ -299,7 +323,7 @@ inline bool fullRenderSafe(const Audio& a,const Recipe& recipe,const std::atomic
     }
     return !(cancel&&cancel->load(std::memory_order_relaxed));
 }
-inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* ref=nullptr,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,const Audio* referenceAudio=nullptr,bool reuseIdentical=true) {
+inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* ref=nullptr,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,const Audio* referenceAudio=nullptr,bool reuseIdentical=true,const EchoEvidence* knownEcho=nullptr) {
     Optimization o;
     if(!dry.valid()||(ref&&!ref->valid())||!validMatchAudio(a,cancel))return o;
     const auto train=ref?selectReferenceSegment(a,0,a.frames()/2):selectSegment(a,0,a.frames()/2),hold=ref?selectReferenceSegment(a,a.frames()/2,a.frames()):selectSegment(a,a.frames()/2,a.frames());
@@ -310,7 +334,7 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
     if(ref&&referenceAudio){const auto& b=*referenceAudio;if(!validMatchAudio(b,cancel))return o;
         // Verify aligned direct identity using TRAIN only, then compare matching
         // time intervals instead of unrelated loudest phrases of a paired take.
-        pairedEcho=estimateEchoEvidence(a,b,a.frames()/2,cancel);
+        pairedEcho=knownEcho?*knownEcho:estimateEchoEvidence(a,b,a.frames()/2,cancel);
         bt=pairedEcho.paired?train:selectReferenceSegment(b,0,b.frames()/2);
         bh=pairedEcho.paired?hold:selectReferenceSegment(b,b.frames()/2,b.frames());
         refTrain=measure(b,bt,nullptr,cancel,true);refHold=measure(b,bh,nullptr,cancel,true);

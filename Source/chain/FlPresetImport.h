@@ -153,6 +153,7 @@ struct Settings {
     std::string notes,error;
     Bytes nativeBank; // owner-installed Soundgoodizer bank; captured at import
     Bytes nativeState; // original validated FL payload, not sixteen normalized controls
+    Bytes importedOriginal; // small mapped-engine source, retained for explicit original-plugin conversion
 };
 using BankLoader=std::function<Bytes(int)>;
 inline Settings translate(const Record& record,Effect requested=Effect::unknown,const BankLoader& bankLoader={}) {
@@ -164,6 +165,7 @@ inline Settings translate(const Record& record,Effect requested=Effect::unknown,
     s.effect=named!=Effect::unknown?named:requested;
     if(s.effect==Effect::unknown)return fail("Unnamed FL state: explicitly choose the corresponding native effect.");
     const auto& b=record.payload;
+    if(b.size()<=4096)s.importedOriginal=b;
     if(module(s.effect)>=54&&module(s.effect)<=57){
 #if SKELL_PRESET_NATIVE_FL_FOUR
         nativeFl::State state{static_cast<nativeFl::Kind>(module(s.effect)-54),b,{}};

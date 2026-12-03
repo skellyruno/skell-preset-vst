@@ -29,6 +29,7 @@ add_library(SkellNativeFlFour STATIC
     "${CMAKE_CURRENT_LIST_DIR}/../Source/chain/NativeFlFourDSP.cpp"
     "${_native_fl_dynamics}"
     "${_native_fl_maximus}"
+    "${_native_fl_core}/MaximusFx.cpp"
     "${_native_fl_compat}/Reeverb2.cpp")
 target_include_directories(SkellNativeFlFour PRIVATE "${SKELL_NATIVE_FL_SOURCE_DIR}/src")
 if(_native_fl_compat)

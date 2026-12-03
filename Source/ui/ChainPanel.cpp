@@ -3,6 +3,29 @@
 #include <cmath>
 #include <memory>
 
+bool ChainPanel::isInterestedInFileDrag(const juce::StringArray& files){
+    return files.size()==1&&juce::File(files[0]).hasFileExtension("skellpreset;fst;vstpreset;vst3");
+}
+void ChainPanel::fileDragMove(const juce::StringArray& files,int,int y){
+    fileHover=isInterestedInFileDrag(files);const int row=rowAt(y);
+    fileTarget=fileHover&&row>=0&&row<mainSlotCount()?mainSlotIdAt(row):-1;repaint();
+}
+void ChainPanel::fileDragExit(const juce::StringArray&){fileHover=false;fileTarget=-1;repaint();}
+void ChainPanel::filesDropped(const juce::StringArray& files,int x,int y){
+    if(!isInterestedInFileDrag(files)){fileDragExit(files);return;}
+    fileDragMove(files,x,y);const int target=fileTarget>=0?fileTarget:(selected>=0?selected:processor.slotIdAt(0));
+    fileDragExit(files);if(onFileDrop)onFileDrop(juce::File(files[0]),target);
+}
+void ChainPanel::paintOverChildren(juce::Graphics& g){
+    if(!fileHover)return;
+    Theme::selectFor(processor.state);g.setColour(Theme::green.withAlpha(.8f));
+    g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f),8.f,2.f);
+    const auto row=matchFeedbackBounds(fileTarget);if(fileTarget>=0&&!row.isEmpty()){
+        g.setColour(Theme::green.withAlpha(.16f));g.fillRoundedRectangle(row.toFloat(),6.f);
+        g.setColour(Theme::green);g.drawRoundedRectangle(row.toFloat().reduced(1.f),6.f,1.5f);
+    }
+}
+
 // A sibling of the rack, not a clipped child of it. Same theme-native
 // menu and action mapping at every host scale, with an outside-click dismissal.
 struct ChainPanel::ContextOverlay final : juce::Component {
@@ -431,9 +454,10 @@ void ChainPanel::paintContextMenu(juce::Graphics& g) {
                           {17,contextTop+3,contextWidth-20,19},11,Theme::green,true);
         const juce::StringArray choices{
             "EDIT EFFECT","REPLACE EFFECT","MOVE UP","MOVE DOWN",
-            "BYPASS / ENABLE","CLEAR EFFECT","REMOVE FROM RACK",sidechainLinked(contextSlot)?"REMOVE SIDECHAIN":"ADD SIDECHAIN"};
-        for(int i=0;i<choices.size();++i) {
-            const int y=contextTop+contextHeader+i*contextStep;
+            "BYPASS / ENABLE","CLEAR EFFECT","REMOVE FROM RACK",sidechainLinked(contextSlot)?"REMOVE SIDECHAIN":"ADD SIDECHAIN","LOAD DAW PLUGIN..."};
+        for(int row=0;row<(int)contextOrder.size();++row) {
+            const int i=contextOrder[(size_t)row];
+            const int y=contextTop+contextHeader+row*contextStep;
             const bool enabled=contextActionEnabled(i);
             const auto accent=(i==5||i==6)?Theme::red:Theme::green;
             g.setColour(i==contextHover&&enabled?accent.withAlpha(.19f):
@@ -483,12 +507,12 @@ int ChainPanel::contextPosition() const noexcept {
 }
 int ChainPanel::contextActionAt(int x,int y,int top) noexcept {
     const int relative=y-top-contextHeader;
-    return x>=13 && x<7+contextWidth-6 && relative>=0 && relative<8*contextStep &&
-           relative%contextStep<contextRowHeight?relative/contextStep:-1;
+    return x>=13 && x<7+contextWidth-6 && relative>=0 && relative<(int)contextOrder.size()*contextStep &&
+           relative%contextStep<contextRowHeight?contextOrder[(size_t)(relative/contextStep)]:-1;
 }
 bool ChainPanel::contextActionEnabled(int index) const noexcept {
     const int pos=contextPosition();
-    if(index<0 || index>7 || pos<0)return false;
+    if(index<0 || index>8 || pos<0)return false;
     if(index==7)return sidechainParameter(contextSlot)!=nullptr;
     const bool nonEmpty=processor.slotType(contextSlot)!=SkellPresetAudioProcessor::Empty;
     if(index==2)return pos>0 && nonEmpty;
@@ -543,6 +567,7 @@ void ChainPanel::selectContextAction(int index) {
     selected=physical;
     if(onSelection)onSelection(physical);
     if(index==1 && onReplaceRequest)onReplaceRequest(physical);
+    if(index==8 && onDawPluginRequest)onDawPluginRequest(physical);
     visualSnapshotValid=false;
     repaint();
 }
@@ -900,10 +925,12 @@ bool ChainPanel::keyPressed(const juce::KeyPress& key){
         if(code==juce::KeyPress::upKey||code==juce::KeyPress::downKey||
            code==juce::KeyPress::homeKey||code==juce::KeyPress::endKey){
             const int delta=code==juce::KeyPress::upKey||code==juce::KeyPress::endKey?-1:1;
-            int next=code==juce::KeyPress::homeKey?0:code==juce::KeyPress::endKey?7:
-                contextHover<0?(delta>0?0:7):juce::jlimit(0,7,contextHover+delta);
-            while(next>=0 && next<8 && !contextActionEnabled(next))next+=delta;
-            if(next>=0 && next<8)contextHover=next;
+            const auto found=std::find(contextOrder.begin(),contextOrder.end(),contextHover);
+            const int current=found==contextOrder.end()?-1:(int)(found-contextOrder.begin());
+            int next=code==juce::KeyPress::homeKey?0:code==juce::KeyPress::endKey?8:
+                current<0?(delta>0?0:8):juce::jlimit(0,8,current+delta);
+            while(next>=0 && next<9 && !contextActionEnabled(contextOrder[(size_t)next]))next+=delta;
+            if(next>=0 && next<9)contextHover=contextOrder[(size_t)next];
             if(contextOverlay)contextOverlay->repaint();
             repaint();return true;
         }
@@ -1049,9 +1076,9 @@ bool ChainPanel::testWheelRegions(){
            contextActionAt(contextWidth,50+contextHeader+contextRowHeight-1,50)==0 &&
            contextActionAt(contextWidth,50+contextHeader+contextRowHeight,50)==-1 &&
            contextActionAt(contextWidth+1,50+contextHeader,50)==-1 &&
-           contextActionAt(13,50+contextHeader+6*contextStep+contextRowHeight-1,50)==6 &&
+           contextActionAt(13,50+contextHeader+6*contextStep+contextRowHeight-1,50)==5 &&
            contextActionAt(13,50+contextHeader+6*contextStep+contextRowHeight,50)==-1 &&
-           contextActionAt(13,50+contextHeader+7*contextStep+contextRowHeight-1,50)==7 &&
+           contextActionAt(13,50+contextHeader+7*contextStep+contextRowHeight-1,50)==6 &&
            contextActionAt(13,50+contextHeader+7*contextStep+contextRowHeight,50)==-1;
 }
 bool ChainPanel::testProgrammaticSelectionReveal(){
