@@ -36,7 +36,7 @@ public:
             if(c==','){auto next=i+1;while(next<clean.size()&&(clean[next]==' '||clean[next]=='\t'||clean[next]=='\r'||clean[next]=='\n'))++next;if(next<clean.size()&&(clean[next]==']'||clean[next]=='}'))continue;}
             normalized.push_back(c);
         }
-        parsed={};if(juce::JSON::parse(juce::String::fromUTF8(normalized.data(),(int)normalized.size()),parsed).wasOk()&&parsed.isObject())return parsed;
+        parsed=juce::var{};if(juce::JSON::parse(juce::String::fromUTF8(normalized.data(),(int)normalized.size()),parsed).wasOk()&&parsed.isObject())return parsed;
         return {};
     }
     static constexpr std::size_t maxFolders=512;
