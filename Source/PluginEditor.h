@@ -11,6 +11,7 @@ public:
     // Deterministic editor capture hooks used by the headless screenshot test.
     // They exercise the actual editor and controls without a separate mock UI.
     void configureForScreenshot(int themeVariant, int workspaceMode, bool showPresetBrowser);
+    void setThemeForScreenshot(int themeVariant);
     void selectRackSlotForScreenshot(int physicalSlot,int scrollOffset);
     void setMatchPageForScreenshot(int page);
     bool smartMatchForScreenshot(int scene);

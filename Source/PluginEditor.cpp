@@ -2514,6 +2514,7 @@ juce::AudioProcessorEditor* SkellPresetAudioProcessor::createEditor(){return new
 void SkellPresetAudioProcessorEditor::configureForScreenshot(int theme,int mode,bool browserOpen){
     canvas->configureForScreenshot(theme,mode,browserOpen);
 }
+void SkellPresetAudioProcessorEditor::setThemeForScreenshot(int theme){canvas->setTheme(theme);}
 juce::StringArray SkellPresetAudioProcessorEditor::getScreenshotLayoutIssues() const {
     return canvas->getScreenshotLayoutIssues();
 }

@@ -20,6 +20,7 @@
 #include <chrono>
 #include <algorithm>
 #include "NativeWindowCapture.h"
+#include "ThemeSwitchAudit.h"
 
 namespace {
 struct View {
@@ -43,7 +44,9 @@ int main(int argc, char** argv) {
     bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,originalAudit=false,auxRackAudit=false,matchFeedbackAudit=false;
     juce::String argument="ui-screenshots",flFixtures;
     juce::String matchedPreset;
+    bool themeSwitchAudit=false;
     for(int i=1;i<argc;++i) {
+        if(juce::String(argv[i])=="--theme-switch-audit")themeSwitchAudit=true;
         if(juce::String(argv[i])=="--output"){
             if(i+1>=argc || juce::String(argv[i+1]).startsWith("--")){
                 std::fprintf(stderr,"--output requires a directory\n");return 2;
@@ -322,6 +325,7 @@ int main(int argc, char** argv) {
         }
         processor.loadFactoryPreset(0);
         editor.dismissGuidedTourForScreenshot(); // no first-launch overlay in normal UI baselines
+        if(themeSwitchAudit)return auditThemeSwitch(processor,editor,folder)?0:1;
         std::fprintf(stderr,"[Quick4] running real-editor interaction checks\\n");
         for (const auto& issue : editor.runScreenshotInteractionTests()) {
             std::fprintf(stderr, "UI interaction: %s\n", issue.toRawUTF8());
