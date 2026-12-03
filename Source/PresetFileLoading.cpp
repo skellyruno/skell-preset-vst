@@ -3,6 +3,7 @@
 #include "host/InstalledVST3Index.h"
 #include "host/InstalledFlBank.h"
 #include "chain/NativeDelaySerialization.h"
+#include "chain/FlMixerArchive.h"
 
 namespace {
 juce::String slotPrefix(int slot){return "s"+juce::String(slot+1)+"_";}
@@ -46,8 +47,8 @@ juce::Result SkellPresetAudioProcessor::useImportedOriginalFL(int slot){
     const auto effect=skellpreset::flimport::effectForModule(slotType(slot));
     if(effect==skellpreset::flimport::Effect::unknown)return juce::Result::fail("This effect has no imported FL original.");
     std::vector<std::uint8_t> bytes;
-    if(auto s=skellpreset::nativeFl::decode(slotType(slot),state.state.getProperty(slotPrefix(slot)+"nativeFlState").toString()))bytes=s->original;
-    else if(auto s=skellpreset::nativeDelay::decode(slotType(slot),nativeDelayStateForUI(slot)))bytes=s->bytes;
+    if(auto nativeState=skellpreset::nativeFl::decode(slotType(slot),state.state.getProperty(slotPrefix(slot)+"nativeFlState").toString()))bytes=nativeState->original;
+    else if(auto delayState=skellpreset::nativeDelay::decode(slotType(slot),nativeDelayStateForUI(slot)))bytes=delayState->bytes;
     else if(state.state.getProperty(slotPrefix(slot)+"importedFLName").toString()==skellpreset::flimport::label(effect)){
         juce::MemoryBlock raw;const auto text=state.state.getProperty(slotPrefix(slot)+"importedFLState").toString();
         if(skellpreset::stateEncoding::declaredSize(text.toRawUTF8(),1,4096)&&raw.fromBase64Encoding(text)&&raw.toBase64Encoding()==text){const auto* p=(const std::uint8_t*)raw.getData();bytes.assign(p,p+raw.getSize());}
@@ -85,7 +86,7 @@ juce::Result SkellPresetAudioProcessor::importPresetFile(const juce::File& file,
         const auto wanted=record.name.empty()?skellpreset::flimport::effectForModule(slotType(target)):skellpreset::flimport::namedEffect(record.name);
         auto settings=skellpreset::flimport::translate(record,wanted,skellpreset::flimport::installedSoundgoodizerBank);
         if(!settings.error.empty()){
-            for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==record.name)
+            for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==juce::String(record.name))
                 return loadOriginalFL(target,effect,juce::MemoryBlock(record.payload.data(),record.payload.size()).toBase64Encoding());
             return juce::Result::fail(settings.error);
         }
@@ -111,7 +112,7 @@ juce::Result SkellPresetAudioProcessor::importPresetFile(const juce::File& file,
         }else{
             const auto settings=skellpreset::flimport::translate(record,skellpreset::flimport::namedEffect(record.name),skellpreset::flimport::installedSoundgoodizerBank);
             if(!settings.error.empty()){
-                bool found=false;for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==record.name){
+                bool found=false;for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==juce::String(record.name)){
                     dst.type=OriginalFLFX;dst.originalFLId=record.name;dst.originalFLInstall=skellpreset::nativecatalog::displayPath(effect.root.filename());dst.originalFLState=juce::MemoryBlock(record.payload.data(),record.payload.size()).toBase64Encoding();found=true;break;}
                 if(!found)return juce::Result::fail(juce::String(record.name)+": "+settings.error);
             }else{

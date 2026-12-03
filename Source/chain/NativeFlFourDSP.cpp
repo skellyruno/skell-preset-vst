@@ -225,7 +225,7 @@ bool editControl(State& s,int index,int value,const std::vector<std::uint8_t>& b
         const auto changed=lynx::maximusfx::unpack(lynx::maximusfx::withStateParam(packed,index,value));
         if(!changed){error="Unsupported Maximus edit.";return false;}next.original=changed->state;
     }else if(s.kind==Kind::limiter){
-        if(index==18)next.original[168]=(next.original[168]&~1u)|(unsigned)value;
+        if(index==18)next.original[168]=static_cast<std::uint8_t>((next.original[168]&~1u)|(unsigned)value);
         else skell::state::put32(next.original,4+4*(size_t)index,value);
     }else if(s.kind==Kind::soundgoodizer){
         skell::state::put32(next.original,index?4:8,value);
