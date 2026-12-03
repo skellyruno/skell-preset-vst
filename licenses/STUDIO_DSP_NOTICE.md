@@ -4,7 +4,7 @@
 
 - Source: `skellyruno/skell-studio`, commit `bc857c1808378410420cdd40d8585b0be6fbfbb4`, `plugins/ml-plasma/vendor/gridline/src/engine/FullReverbRef.h`.
 - Uses the upstream Gridline Studio-variant room implementation under GPL-3.0. The complete GPL v3 text accompanies this notice.
-- The source body is fetched externally and SHA-256 verified after line-ending normalization: `31445add1155aac3f2ffb88486873ac8a12c5dc084e7ae203aabd592dade8e1b`.
+- The source body is fetched externally and SHA-256 verified after line-ending normalization: `04f44ad634fcf6965f01d9e1862e64d4453ef6540f3198fc2a4341c120f425c7`.
 - Skell's adapter supplies frozen controls, native send routing and host-rate initialization. This is a native behavioral implementation; it does not load original vendor plugins.
 
 ## Studio Chorus (direct C++ port)
