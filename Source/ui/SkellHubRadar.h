@@ -8,11 +8,12 @@
 class SkellHubRadar {
 public:
     SkellHubRadar(){
-        const auto& assets=shared->assets;skull=assets.skull;ring=assets.ring;centre=assets.centre;
+        const auto& assets=sharedAssets();skull=assets.skull;ring=assets.ring;centre=assets.centre;
     }
 private:
     struct Assets {juce::Image ring,centre,skull;};
-    static Assets makeAssets(){
+    static const Assets& sharedAssets(){
+        static const Assets assets=[] {
         Assets a;auto& skull=a.skull;auto& ring=a.ring;auto& centre=a.centre;
 #if defined(SKELL_MATCH_HUB_ART)
         const auto logo=juce::ImageFileFormat::loadFrom(SkellHubMatchArtData::skellyskull_png,SkellHubMatchArtData::skellyskull_pngSize);
@@ -46,11 +47,9 @@ private:
         }
 #endif
         return a;
+        }();
+        return assets;
     }
-    struct SharedAssets {Assets assets=makeAssets();};
-    // Share preparation across concurrent editors, releasing it with the last
-    // editor rather than through a function-static DLL-exit destructor.
-    juce::SharedResourcePointer<SharedAssets> shared;
 public:
     bool usesOriginalArt() const noexcept {return ring.isValid()&&centre.isValid()&&skull.isValid();}
     bool hasCpuOnlyCacheForTest() const {

@@ -129,7 +129,9 @@ class Performer {
     }
     static void cache(juce::Image& image,juce::Rectangle<int> area,const std::function<void(juce::Graphics&)>& paint){
         if(image.isValid())return;
-        image=juce::Image(juce::Image::ARGB,area.getWidth()*2,area.getHeight()*2,true);
+        // Shared pose layers survive editor destruction. Retain CPU pixels so
+        // DLL-exit destructors never tear down a GPU driver under loader lock.
+        image=juce::Image(juce::Image::ARGB,area.getWidth()*2,area.getHeight()*2,true,juce::SoftwareImageType());
         {juce::Graphics art(image);art.addTransform(juce::AffineTransform::translation(-(float)area.getX(),-(float)area.getY()).scaled(2.f));paint(art);}
         // Fine deterministic grain, baked once into the pose layers, never
         // regenerated on the timer or audio thread. Preserve alpha/ink cuts.
@@ -137,6 +139,13 @@ class Performer {
     }
     static void blit(juce::Graphics& g,const juce::Image& image,float x,float y){g.setOpacity(1.f);g.drawImageTransformed(image,juce::AffineTransform::scale(.5f).translated(x,y));}
 public:
+    static bool hasCpuOnlyCacheForTest(){
+        const auto& a=sharedLayers();
+        const auto software=juce::SoftwareImageType().getTypeID();
+        for(const auto* image:{&a.body,&a.arm,&a.head,&a.jaw,&a.mic,&a.grip})
+            if(!image->isValid()||image->getPixelData()->createType()->getTypeID()!=software)return false;
+        return true;
+    }
     static juce::AffineTransform bodyLean(float activity,float phase) noexcept {const float lean=(.012f*std::sin(phase*.41f)+.028f*std::sin(phase*.71f))*juce::jlimit(0.f,1.f,activity);return juce::AffineTransform::rotation(lean,151.f,365.f);}
     static juce::Rectangle<int> microphoneHitBounds(float x,float y,float scale,float activity,float phase) noexcept {return juce::Rectangle<float>(230,42,23,50).transformedBy(bodyLean(activity,phase).followedBy(juce::AffineTransform::scale(scale).translated(x,y))).expanded(5.f).toNearestInt();}
     void draw(juce::Graphics& g,float x,float y,float scale,float activity,float phase,float vocal=-1.f)const{

@@ -5,6 +5,7 @@
 #include "../Source/ui/FlPresetImportUI.h"
 #include "../Source/ui/SkellAuxRacksPage.h"
 #include "../Source/ui/MatchFeedbackState.h"
+#include "../Source/ui/SkellPerformer.h"
 #include "../Source/chain/AlchemistNativePreset.h"
 #include "../Source/chain/NativeSoundMatchTrials.h"
 #include "../Source/chain/VocalFeelRecipes.h"
@@ -80,6 +81,10 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,"[Quick4] processor allocated\\n");
     processor.prepareToPlay(48000.0, 512);
     int failures = 0;
+    if(!skellpreset::stage::Performer::hasCpuOnlyCacheForTest()){
+        std::fprintf(stderr,"Static performer cache retains native GPU images\n");
+        ++failures;
+    }
     // Verify filesystem-only VST3 browsing independently of installed plugin
     // binaries. This runs in the actual JUCE UI harness on Linux as well.
     {
