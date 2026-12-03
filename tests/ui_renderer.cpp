@@ -34,9 +34,9 @@ constexpr std::array<View, 4> views {{
     {"simple", 0, false},
     {"bypass", 3, false}
 }};
-constexpr std::array<const char*, 2> themes {{"obsidian", "crimson"}};
+constexpr std::array<const char*, 3> themes {{"obsidian", "crimson", "chrome"}};
 // Keep the persistent numeric IDs stable (0/2; retired 1 remains reserved).
-constexpr std::array<int,2> themeIds {{0,2}};
+constexpr std::array<int,3> themeIds {{0,2,3}};
 constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 } // namespace
 
@@ -501,7 +501,7 @@ int main(int argc, char** argv) {
             processor.loadFactoryPreset(0);
         }
         if(quick4) {
-            // Four actual-editor views; the complete current two-theme
+            // Four actual-editor views; the complete current three-theme
             // matrix and its independent regressions remain available.
             options.scenes={
                 {"obsidian-simple-100",1168,688,0,0,false},
@@ -596,7 +596,8 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr,"Alchemist factory stage 7 missing or unexpected latency in screenshot fixture\\n");
                     ++failures;
                 }
-            } else if(scene.id.startsWith("obsidian-effect-") || scene.id.startsWith("crimson-effect-")) {
+            } else if(scene.id.contains("-effect-") &&
+                      (scene.id.startsWith("obsidian-") || scene.id.startsWith("crimson-") || scene.id.startsWith("chrome-"))) {
                 processor.loadFactoryPreset(0);
                 const auto requested=scene.id.fromFirstOccurrenceOf("-effect-",false,false)
                     .upToLastOccurrenceOf("-",false,false);
@@ -1305,6 +1306,15 @@ int main(int argc, char** argv) {
             }
         }
         if(quick4 && extras) {
+            // Inspect the real palette changes at each supported audit scale.
+            for(int theme:{Theme::Crimson,Theme::Chrome})for(int scale:{70,100,125})for(int mode:{0,1}){
+                editor.configureForScreenshot(theme,mode,false);
+                const auto shot=skellcore::ui::headless::capture(editor,
+                    juce::roundToInt(1168.f*scale/100.f),juce::roundToInt(688.f*scale/100.f));
+                const auto name=juce::String(theme==Theme::Chrome?"chrome":"crimson")+
+                    (mode==0?"-stage-":"-editor-")+juce::String(scale)+".png";
+                if(!shot.image.isValid()||!skellcore::ui::headless::writePng(shot.image,folder.getChildFile(name)))++failures;
+            }
             // Exercise the real picker callback: standalone Skellay starts with
             // the shared native engine, without requiring an imported FL file.
             processor.clearRackToEmpty();editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);

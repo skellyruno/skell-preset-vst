@@ -8,7 +8,8 @@ namespace Theme {
 constexpr int width=1168, height=688;
 // Keep saved numeric IDs stable. Cream=1 remains a legacy read value,
  // but is no longer an offered theme. Existing projects render in Obsidian.
-enum Variant { Obsidian=0, Cream=1, Crimson=2 };
+enum Variant { Obsidian=0, Cream=1, Crimson=2, Chrome=3 };
+constexpr int paletteCount=3;
 inline thread_local int current = Obsidian;
 inline thread_local juce::Colour bg       {0xff000000};
 inline thread_local juce::Colour panel    {0xff0a0b0b};
@@ -24,10 +25,15 @@ inline thread_local juce::Colour red      {0xfff67878};
 inline thread_local juce::Colour plot     {0xff050606};
 
 inline int clampVariant(int v) noexcept {
-    return v==Crimson ? Crimson : Obsidian; // legacy Cream=1 -> Obsidian
+    return v==Crimson || v==Chrome ? v : Obsidian; // legacy Cream=1 -> Obsidian
 }
+inline int cacheIndex(int v) noexcept {return v==Crimson?1:v==Chrome?2:0;}
 inline int nextVariant(int currentVariant) noexcept {
-    return clampVariant(currentVariant)==Obsidian ? Crimson : Obsidian;
+    switch(clampVariant(currentVariant)){
+        case Obsidian:return Crimson;
+        case Crimson:return Chrome;
+        default:return Obsidian;
+    }
 }
 inline void select(int v) {
     v=clampVariant(v);
@@ -40,6 +46,13 @@ inline void select(int v) {
         pink=juce::Colour(0xfff59ab1); white=juce::Colour(0xfff7eff3);
         muted=juce::Colour(0xffc4aab6); amber=juce::Colour(0xffe8b983);
         red=juce::Colour(0xffff647b); plot=juce::Colour(0xff110d11);
+    } else if(v==Chrome) {
+        bg=juce::Colour(0xff101419); panel=juce::Colour(0xff1c222a);
+        panelAlt=juce::Colour(0xff303943); stroke=juce::Colour(0xff697887);
+        green=juce::Colour(0xffd5e3ee); blue=juce::Colour(0xff99c4e4);
+        pink=juce::Colour(0xffc6bbdf); white=juce::Colour(0xfff3f6f9);
+        muted=juce::Colour(0xffb5c1cc); amber=juce::Colour(0xffe4c393);
+        red=juce::Colour(0xfffa858b); plot=juce::Colour(0xff0d1116);
     } else {
         bg=juce::Colour(0xff000000); panel=juce::Colour(0xff0a0b0b);
         panelAlt=juce::Colour(0xff17191a); stroke=juce::Colour(0xff353c39);

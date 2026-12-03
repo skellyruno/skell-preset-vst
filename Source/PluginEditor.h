@@ -12,6 +12,7 @@ public:
     // They exercise the actual editor and controls without a separate mock UI.
     void configureForScreenshot(int themeVariant, int workspaceMode, bool showPresetBrowser);
     void setThemeForScreenshot(int themeVariant);
+    unsigned stageCacheBuildsForScreenshot()const;
     void selectRackSlotForScreenshot(int physicalSlot,int scrollOffset);
     void setMatchPageForScreenshot(int page);
     bool smartMatchForScreenshot(int scene);

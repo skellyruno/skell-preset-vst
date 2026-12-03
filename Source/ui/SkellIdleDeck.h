@@ -26,6 +26,7 @@ public:
     }
     std::function<void()> onMicrophoneMatch;
     void resized() override {updateMicMatchBounds();}
+    unsigned cacheBuildsForTest()const noexcept{return imageBuilds+backdrop.cacheBuildsForTest();}
     bool testMicrophoneMatchTarget(){
         updateMicMatchBounds();
         const auto b=micMatch.getBounds();
@@ -336,9 +337,14 @@ public:
             const float back=feetY-39.f*u,front=feetY+5.f*u;
             const juce::Rectangle<float> geometry(centreX-half,back,2.f*half,front-back);
             const auto imageBounds=geometry.expanded(2.f*u,2.f*u).withBottom(front+10.f*u).getSmallestIntegerContainer();
-            if(!floorPlate.isValid()||floorGeometry!=geometry||floorScale!=u||floorTheme!=Theme::current){
-                floorGeometry=geometry;floorScale=u;floorTheme=Theme::current;
-                floorPlate=juce::Image(juce::Image::ARGB,imageBounds.getWidth(),imageBounds.getHeight(),true);
+            if(floorGeometry!=geometry||floorScale!=u){
+                for(auto& plate:floorPlates)plate=juce::Image{};
+                floorGeometry=geometry;floorScale=u;
+            }
+            auto& floorPlate=floorPlates[(size_t)Theme::cacheIndex(Theme::current)];
+            if(!floorPlate.isValid()){
+                ++imageBuilds;
+                floorPlate=juce::Image(juce::Image::ARGB,imageBounds.getWidth(),imageBounds.getHeight(),true,juce::SoftwareImageType());
                 juce::Graphics art(floorPlate);
                 art.addTransform(juce::AffineTransform::translation(-(float)imageBounds.getX(),-(float)imageBounds.getY()));
                 juce::Path deck;deck.startNewSubPath(centreX-half*.74f,back);deck.lineTo(centreX+half*.74f,back);
@@ -451,10 +457,11 @@ public:
                     Theme::bg.withAlpha(0.f),centreX,pitTop+depth*.55f,true));
                 g.fillRect(stageBounds.getX(),pitTop,stageBounds.getWidth(),depth*.6f);
                 ensureCrowd();
-                if(crowdCacheTheme!=Theme::current || std::abs(crowdCacheDepth-depth)>.05f){
-                    for(auto& sprite:crowdSprites)sprite=juce::Image{};
-                    crowdCacheTheme=Theme::current;crowdCacheDepth=depth;
+                if(std::abs(crowdCacheDepth-depth)>.05f){
+                    for(auto& palette:crowdPalettes)for(auto& sprite:palette)sprite=juce::Image{};
+                    crowdCacheDepth=depth;
                 }
+                auto& crowdSprites=crowdPalettes[(size_t)Theme::cacheIndex(Theme::current)];
                 const float idleSway=.23f+.77f*activity;
                 for(int row=0;row<crowdLayers;++row) {
                     const float t=crowdLayers>1?(float)row/(float)(crowdLayers-1):0.f;
@@ -500,7 +507,8 @@ public:
                             const int sw=juce::jmax(8,(int)std::ceil(ry*10.f+8.f));
                             const int sh=juce::jmax(8,(int)std::ceil(hgt+ry*5.f+8.f));
                             if(!sprite.isValid()){
-                                sprite=juce::Image(juce::Image::ARGB,sw,sh,true);
+                                ++imageBuilds;
+                                sprite=juce::Image(juce::Image::ARGB,sw,sh,true,juce::SoftwareImageType());
                                 juce::Graphics art(sprite);
                                 const float localX=sw*.5f,localHeadY=ry*3.f+3.f,localBase=localHeadY+hgt;
                                 const float localShoulderY=localHeadY+ry*1.35f;
@@ -609,7 +617,8 @@ public:
                         const int sw=juce::jmax(12,(int)std::ceil(ry*6.f+8.f));
                         const int sh=juce::jmax(12,(int)std::ceil(ry*8.f+8.f));
                         if(!sprite.isValid()){
-                            sprite=juce::Image(juce::Image::ARGB,sw,sh,true);
+                            ++imageBuilds;
+                            sprite=juce::Image(juce::Image::ARGB,sw,sh,true,juce::SoftwareImageType());
                             juce::Graphics art(sprite);
                             const float localX=sw*.5f,localHeadY=ry*1.5f+3.f,localShoulderY=localHeadY+ry*1.35f;
                         // Back, shoulders and neck as one silhouette; only the
@@ -814,10 +823,10 @@ private:
     };
     MistPlate lowMist;std::array<MistPlate,9> floorMist;
     SkellStageBeam softBeam;
-    juce::Image floorPlate;
+    std::array<juce::Image,Theme::paletteCount> floorPlates;
+    unsigned imageBuilds=0;
     juce::Rectangle<float> floorGeometry;
     float floorScale=-1.f;
-    int floorTheme=-1;
     skellpreset::stage::Backdrop backdrop;
     skellpreset::stage::Performer performer;
     SkellPresetAudioProcessor& processor;
@@ -844,9 +853,8 @@ private:
     static constexpr int crowdCount=136;
     std::array<CrowdFigure,crowdCount> crowd{};
     bool crowdBuilt=false;
-    std::array<juce::Image,crowdCount> crowdSprites{};
+    std::array<std::array<juce::Image,crowdCount>,Theme::paletteCount> crowdPalettes{};
     float crowdCacheDepth=-1.f;
-    int crowdCacheTheme=-1;
     void ensureCrowd() {
         if(crowdBuilt)return;
         crowdBuilt=true;

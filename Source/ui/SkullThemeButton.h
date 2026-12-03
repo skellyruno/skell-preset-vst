@@ -8,7 +8,7 @@
 class SkullThemeButton final : public juce::Button, private juce::Timer {
 public:
     SkullThemeButton():juce::Button("Cycle Skell colour theme") {
-        setTooltip("Skeleton vocalist / switch Obsidian and Crimson themes");
+        setTooltip("Switch theme: Obsidian / Crimson / Chrome");
         setWantsKeyboardFocus(true);
     }
     ~SkullThemeButton() override {stopTimer();}
@@ -23,7 +23,13 @@ public:
     void visibilityChanged() override {
         if(!isShowing()){stopTimer();phase=0.f;}
     }
-    void setVariant(int id) {variant=Theme::clampVariant(id);repaint();}
+    void setVariant(int id) {
+        variant=Theme::clampVariant(id);
+        const auto name=variant==Theme::Crimson?"Crimson":variant==Theme::Chrome?"Chrome":"Obsidian";
+        setTooltip(juce::String(name)+" theme / click for "+
+            (variant==Theme::Obsidian?"Crimson":variant==Theme::Crimson?"Chrome":"Obsidian"));
+        repaint();
+    }
     void paintButton(juce::Graphics& g,bool hovered,bool pressed) override {
         Theme::select(variant);
         const auto r=getLocalBounds().toFloat().reduced(.75f);

@@ -570,13 +570,19 @@ public:
             Theme::text(g,"CLICK POWER TO RESTORE",{centre.x-220,centre.y+15,440,23},12,Theme::muted,true,juce::Justification::centred);
         }
     };
+    unsigned stageCacheBuildsForScreenshot()const{return idle.cacheBuildsForTest();}
     void setTheme(int v,bool persist=true){
-        selectedTheme=Theme::clampVariant(v);
-        if(persist)processor.state.state.setProperty("uiTheme",selectedTheme,nullptr);
+        const auto requested=Theme::clampVariant(v);
+        if(persist)processor.state.state.setProperty("uiTheme",requested,nullptr);
+        if(themeStyled && selectedTheme==requested){Theme::select(requested);return;}
+        selectedTheme=requested;themeStyled=true;
         Theme::select(selectedTheme);
         themeButton.setVariant(selectedTheme);
         micPanel.refresh();
-        setLookAndFeel(nullptr);
+        // Keep the previous style alive until JUCE has notified every child.
+        // Detaching first applied the default style to the entire component
+        // tree, then immediately did the same work again for the new palette.
+        auto previousSkin=std::move(skin);
         skin=std::make_unique<skellcore::ui::LookAndFeel>(skellcore::ui::Theme{
             Theme::bg,Theme::panel,Theme::green,Theme::white,Theme::muted});
         setLookAndFeel(skin.get());
@@ -1324,8 +1330,9 @@ public:
         if(selectedTheme!=Theme::nextVariant(beforeTheme))
             issues.add("Microphone skeleton theme button did not advance to the other dark skin");
         themeButton.onClick();
+        themeButton.onClick();
         if(selectedTheme!=beforeTheme)
-            issues.add("Theme button did not round-trip Obsidian/Crimson");
+            issues.add("Theme button did not round-trip Obsidian/Crimson/Chrome");
         if(Theme::clampVariant(Theme::Cream)!=Theme::Obsidian)
             issues.add("Removed cream skin must load old theme=1 states as Obsidian");
         setTheme(beforeTheme);
@@ -2420,6 +2427,7 @@ private:
     SkullThemeButton themeButton;
     BypassShade bypassShade;
     std::unique_ptr<skellcore::ui::LookAndFeel> skin;
+    bool themeStyled=false;
     int selectedTheme=Theme::Obsidian,previousMode=1;
     bool rackOnRight=false,editingIdle=true,macroOpen=false,rackHidden=false,routingReturnIdle=true;
     int lastInputMeter=-1,lastOutputMeter=-1;
@@ -2515,6 +2523,7 @@ void SkellPresetAudioProcessorEditor::configureForScreenshot(int theme,int mode,
     canvas->configureForScreenshot(theme,mode,browserOpen);
 }
 void SkellPresetAudioProcessorEditor::setThemeForScreenshot(int theme){canvas->setTheme(theme);}
+unsigned SkellPresetAudioProcessorEditor::stageCacheBuildsForScreenshot()const{return canvas->stageCacheBuildsForScreenshot();}
 juce::StringArray SkellPresetAudioProcessorEditor::getScreenshotLayoutIssues() const {
     return canvas->getScreenshotLayoutIssues();
 }

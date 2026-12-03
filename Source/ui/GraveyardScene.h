@@ -28,6 +28,7 @@ inline float hash01(int n) noexcept {
 // real depth instead of squeezing them into a strip under the crowd pit.
 class Backdrop {
 public:
+    unsigned cacheBuildsForTest()const noexcept{return cacheBuilds;}
     // One shared moon rectangle drives both the cached artwork and live hit target.
     static juce::Rectangle<float> moonDisc(float width,float horizon) noexcept {
         const float radius=juce::jmax(18.f,juce::jmin(64.f,width*.054f));
@@ -53,10 +54,17 @@ public:
     void draw(juce::Graphics& target,juce::Rectangle<float> bounds,float horizon) {
         const int w=juce::jmax(1,(int)bounds.getWidth()),h=juce::jmax(1,(int)bounds.getHeight());
         const float skyline=localSkyline(bounds,horizon);
-        if(image.getWidth()!=w || image.getHeight()!=h || lastTheme!=Theme::current
-           || lastHorizon!=skyline) {
-            image=juce::Image(juce::Image::ARGB,w,h,true);
-            lastTheme=Theme::current;lastHorizon=skyline;
+        // Retain one plate per supported palette at the current geometry.
+        // Switching back must not rerasterize the entire cemetery. Resizing
+        // releases the old set, bounding memory independently of switch count.
+        if(lastWidth!=w || lastHeight!=h || lastHorizon!=skyline){
+            for(auto& plate:plates)plate=juce::Image{};
+            lastWidth=w;lastHeight=h;lastHorizon=skyline;
+        }
+        auto& image=plates[(size_t)Theme::cacheIndex(Theme::current)];
+        if(!image.isValid()) {
+            ++cacheBuilds;
+            image=juce::Image(juce::Image::ARGB,w,h,true,juce::SoftwareImageType());
             juce::Graphics g(image);const float width=(float)w,height=(float)h;
             const float horizonY=skyline;
             const auto sky=juce::Colour(0xff192b39),stone=juce::Colour(0xff64766f);
@@ -644,8 +652,9 @@ public:
         }
     }
 private:
-    juce::Image image;
+    std::array<juce::Image,Theme::paletteCount> plates;
     std::array<juce::Image,3> liveMist;
-    int lastTheme=-1;float lastHorizon=-1.f;
+    int lastWidth=0,lastHeight=0;float lastHorizon=-1.f;
+    unsigned cacheBuilds=0;
 };
 }
