@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 #if JUCE_WINDOWS
@@ -15,7 +16,9 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#include <avrt.h>
 #pragma comment(lib,"psapi.lib")
+#pragma comment(lib,"avrt.lib")
 #elif JUCE_LINUX
 #include <time.h>
 #endif
@@ -36,6 +39,22 @@ inline double auditThreadSeconds(){
 #endif
     return -1.;
 }
+inline double auditThreadCycles(){
+#if JUCE_WINDOWS
+    ULONG64 cycles=0;if(QueryThreadCycleTime(GetCurrentThread(),&cycles))return static_cast<double>(cycles);
+#endif
+    return -1.;
+}
+struct AuditAudioPriority {
+#if JUCE_WINDOWS
+    DWORD index=0;
+    HANDLE task=AvSetMmThreadCharacteristicsW(L"Pro Audio",&index);
+    bool registered=task&&AvSetMmThreadPriority(task,AVRT_PRIORITY_HIGH);
+    ~AuditAudioPriority(){if(task)AvRevertMmThreadCharacteristics(task);}
+#else
+    bool registered=false;
+#endif
+};
 struct AuditMemory {juce::int64 resident=0,privateBytes=0;};
 inline AuditMemory auditMemory(){
     AuditMemory result;
@@ -94,14 +113,19 @@ inline int pacedRackAudit(const juce::File& output,int rate,int block,int second
     const double prepareMs=std::chrono::duration<double,std::milli>(AuditClock::now()-prepareStart).count();
     const int planned=(seconds*rate+block-1)/block,warm=(rate+block-1)/block;
     const double budget=double(block)/rate;
-    std::vector<double> wall,cpu;wall.reserve(static_cast<size_t>(planned));cpu.reserve(static_cast<size_t>(planned));
-    struct Miss {int index;double wallUs,cpuUs;};std::vector<Miss> details;details.reserve(static_cast<size_t>(planned));
+    std::vector<double> wall,cpu,cycles;wall.reserve(static_cast<size_t>(planned));cpu.reserve(static_cast<size_t>(planned));cycles.reserve(static_cast<size_t>(planned));
+    struct Miss {int index;double wallUs,cpuUs,cycles;};std::vector<Miss> details;details.reserve(static_cast<size_t>(planned));
     std::atomic<bool> done{false};int misses=0,late=0,reanchors=0,completed=0;juce::int64 bad=0,clipped=0;
     bool workerOk=true;double peak=0,energy=0,cpuTotal=0,elapsedSeconds=0;
+    bool audioPriority=false;
     AuditMemory memoryStart{},memoryEnd{},memoryPeak{};
     const int latency=processors.front()->getLatencySamples();
     std::thread worker([&]{
         try{
+            AuditAudioPriority priority;audioPriority=priority.registered;
+#if JUCE_WINDOWS
+            if(!audioPriority)throw std::runtime_error("Could not register MMCSS Pro Audio thread");
+#endif
             AuditPacer pacer;juce::MidiBuffer midi;midi.ensureSize(4096);
             auto next=AuditClock::now();const auto period=std::chrono::duration_cast<AuditClock::duration>(std::chrono::duration<double>(budget));
             auto measuredStart=next;
@@ -113,15 +137,17 @@ inline int pacedRackAudit(const juce::File& output,int rate,int block,int second
                 }
                 if(b==0){memoryStart=memoryPeak=auditMemory();measuredStart=AuditClock::now();}
                 if(AuditClock::now()>next+period)++late;
-                const double cpuStart=auditThreadSeconds();const auto start=AuditClock::now();
+                const double cpuStart=auditThreadSeconds(),cyclesStart=auditThreadCycles();const auto start=AuditClock::now();
                 for(int i=0;i<instances;++i)processors[static_cast<size_t>(i)]->processBlock(audio[static_cast<size_t>(i)],midi);
                 const auto elapsed=std::chrono::duration<double>(AuditClock::now()-start).count();
-                const double cpuEnd=auditThreadSeconds();
+                const double cyclesEnd=auditThreadCycles(),cpuEnd=auditThreadSeconds();
                 if(cpuStart<0||cpuEnd<cpuStart){workerOk=false;break;}
                 if(b>=0){
                     const double cpuElapsed=cpuEnd-cpuStart;cpuTotal+=cpuElapsed;
                     wall.push_back(elapsed);cpu.push_back(cpuElapsed);++completed;
-                    if(elapsed>budget){++misses;details.push_back({b,elapsed*1.e6,cpuElapsed*1.e6});}
+                    const double cycleElapsed=cyclesStart>=0&&cyclesEnd>=cyclesStart?cyclesEnd-cyclesStart:-1.;
+                    if(cycleElapsed>=0)cycles.push_back(cycleElapsed);
+                    if(elapsed>budget){++misses;details.push_back({b,elapsed*1.e6,cpuElapsed*1.e6,cycleElapsed});}
                     for(const auto& buffer:audio)for(int ch=0;ch<2;++ch)for(int n=0;n<block;++n){
                         const float sample=buffer.getSample(ch,n);
                         if(!std::isfinite(sample)){++bad;continue;}
@@ -142,7 +168,7 @@ inline int pacedRackAudit(const juce::File& output,int rate,int block,int second
         void timerCallback()override{if(done.load(std::memory_order_acquire))juce::MessageManager::getInstance()->stopDispatchLoop();}
     } pump(done);
     pump.startTimer(20);juce::MessageManager::getInstance()->runDispatchLoop();pump.stopTimer();worker.join();
-    std::sort(wall.begin(),wall.end());std::sort(cpu.begin(),cpu.end());
+    std::sort(wall.begin(),wall.end());std::sort(cpu.begin(),cpu.end());std::sort(cycles.begin(),cycles.end());
     auto percentile=[](const std::vector<double>& values,double q){return values.empty()?0.:values[static_cast<size_t>(std::ceil(q*values.size()))-1]*1.e6;};
     juce::var report(new juce::DynamicObject());auto& r=*report.getDynamicObject();
     r.setProperty("schema",1);r.setProperty("workload","shipping processor, paced synthetic stereo; no physical audio device or VST3 wrapper");
@@ -150,14 +176,17 @@ inline int pacedRackAudit(const juce::File& output,int rate,int block,int second
     r.setProperty("profileNames","0 empty, 1 Alchemist factory, 2 sixteen-effect stress rack");r.setProperty("secondsRequested",seconds);
     r.setProperty("wallSeconds",elapsedSeconds);r.setProperty("plannedBlocks",planned);r.setProperty("completedBlocks",completed);
     r.setProperty("warmupSeconds",1);r.setProperty("prepareMs",prepareMs);r.setProperty("latencySamples",latency);
+    r.setProperty("windowsMmcssProAudioHigh",audioPriority);
     r.setProperty("callbackBudgetUs",budget*1.e6);r.setProperty("p95Us",percentile(wall,.95));r.setProperty("p99Us",percentile(wall,.99));r.setProperty("maxUs",percentile(wall,1.));
     r.setProperty("threadCpuSeconds",cpuTotal);r.setProperty("threadCpuP95Us",percentile(cpu,.95));r.setProperty("threadCpuP99Us",percentile(cpu,.99));
     r.setProperty("threadCpuClock","Windows GetThreadTimes (OS accounting may be quantized), Linux CLOCK_THREAD_CPUTIME_ID");
+    r.setProperty("threadCyclesAvailable",cycles.size()==wall.size()&&!cycles.empty());
+    r.setProperty("threadCyclesP50",percentile(cycles,.5)*1.e-6);r.setProperty("threadCyclesP99",percentile(cycles,.99)*1.e-6);r.setProperty("threadCyclesMax",percentile(cycles,1.)*1.e-6);
     r.setProperty("deadlineMisses",misses);r.setProperty("lateWakeupsIncludingWarmup",late);r.setProperty("scheduleReanchorsIncludingWarmup",reanchors);
     r.setProperty("nonfiniteSamples",bad);r.setProperty("samplesAboveFullScale",clipped);r.setProperty("peak",peak);
     r.setProperty("rssStart",memoryStart.resident);r.setProperty("rssEnd",memoryEnd.resident);r.setProperty("rssPeakSampled",memoryPeak.resident);
     r.setProperty("privateStart",memoryStart.privateBytes);r.setProperty("privateEnd",memoryEnd.privateBytes);r.setProperty("privatePeakSampled",memoryPeak.privateBytes);
-    juce::Array<juce::var> events;for(const auto& miss:details){juce::var row(new juce::DynamicObject());row.getDynamicObject()->setProperty("block",miss.index);row.getDynamicObject()->setProperty("wallUs",miss.wallUs);row.getDynamicObject()->setProperty("threadCpuUs",miss.cpuUs);events.add(row);}r.setProperty("missDetails",events);
+    juce::Array<juce::var> events;for(const auto& miss:details){juce::var row(new juce::DynamicObject());row.getDynamicObject()->setProperty("block",miss.index);row.getDynamicObject()->setProperty("wallUs",miss.wallUs);row.getDynamicObject()->setProperty("threadCpuUs",miss.cpuUs);row.getDynamicObject()->setProperty("threadCycles",miss.cycles>=0?juce::var(miss.cycles):juce::var());events.add(row);}r.setProperty("missDetails",events);
     const bool passed=workerOk&&completed==planned&&misses==0&&bad==0&&clipped==0&&energy>0;
     r.setProperty("passed",passed);r.setProperty("workerCompleted",workerOk);
     if(!output.replaceWithText(juce::JSON::toString(report,true)))return 4;
