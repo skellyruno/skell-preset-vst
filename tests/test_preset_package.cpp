@@ -34,6 +34,21 @@ int main(){
     largeStateCases(dir);
     hostedStateCases(dir);
     {
+        using namespace skellpreset;package::Document eq,read;
+        eq.name="EQ output gain";eq.slots[0].type=34;eq.slots[0].enabled=true;eq.slots[0].eqOutputDb=2.65f;
+        const auto path=testFile(dir,"eq-output-gain");
+        check(package::write(path,eq).wasOk()&&package::read(path,read).wasOk()&&read.slots[0].eqOutputDb==2.65f&&read.outputDb==0.f,"Per-EQ gain round trip leaves rack output unchanged");
+        eq.slots[0].eqOutputDb=19.f;check(package::write(testFile(dir,"invalid-eq-output"),eq).failed(),"Reject out-of-range EQ output gain");
+        juce::ZipFile zip(path);std::unique_ptr<juce::InputStream> input(zip.createStreamForEntry(0));
+        auto object=input?juce::JSON::parse(input->readEntireStreamAsString()):juce::var{};
+        auto* chain=object.getProperty("chain",{}).getArray();
+        if(chain&&!chain->isEmpty()){
+            (*chain)[0].getDynamicObject()->removeProperty("eqOutputDb");
+            const auto legacy=testFile(dir,"legacy-no-eq-output");createArchive(legacy,"preset.json",juce::JSON::toString(object).toStdString());
+            check(package::read(legacy,read).wasOk()&&read.slots[0].eqOutputDb==0.f,"Old presets default EQ output gain to zero");
+        }else check(false,"EQ output fixture contains chain");
+    }
+    {
         namespace F=skellpreset::flimport;
         // Synthetic mixer: one opaque record and validated ten-slot metadata.
         F::Bytes stream;

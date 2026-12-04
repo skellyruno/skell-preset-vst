@@ -26,8 +26,12 @@ inline int hostedPresetWorkflowAudit(const juce::File& bundle,const juce::File& 
     }
     auto* restored=second->hostedVST3InstanceForUI(4);if(!restored||restored->getParameters().isEmpty()||std::abs(restored->getParameters()[0]->getValue()-.23f)>.00001f)return 9;
     auto wrong=*bytes;auto* data=(char*)wrong.getData();data[8]=data[8]=='0'?'1':'0';
-    if(second->importHostedPreset(4,wrong).wasOk()||!second->hasHostedVST3(4)||std::abs(second->hostedVST3InstanceForUI(4)->getParameters()[0]->getValue()-.23f)>.00001f)return 10;
-    std::puts("PASS installed VST3 full-FUID auto resolution, parameter recall, wrong-class rejection and existing-instance preservation");return 0;
+    if(second->importHostedPreset(4,wrong,true).wasOk()||!second->hasHostedVST3(4)||std::abs(second->hostedVST3InstanceForUI(4)->getParameters()[0]->getValue()-.23f)>.00001f)return 10;
+    // Generic file import intentionally replaces the selected effect. If its
+    // different class is unavailable, retain a missing insert and opaque state.
+    if(second->importHostedPreset(4,wrong).failed()||second->hasHostedVST3(4)||!second->missingHostedVST3(4))return 11;
+    skellpreset::package::Document missing;if(second->makePresetDocument(missing).failed()||missing.slots[4].hostState!=wrong.toBase64Encoding())return 12;
+    std::puts("PASS installed VST3 resolution, parameter recall, class-preserving settings import and missing-class replacement");return 0;
 }
 inline int importedWorkflowAudit(const juce::File& source){
     using namespace skellpreset;

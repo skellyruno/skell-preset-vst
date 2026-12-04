@@ -3065,7 +3065,7 @@ juce::Result SkellPresetAudioProcessor::importFlRack(const skellpreset::flimport
     }
     std::array<bool,10> occupied{};
     for(const auto& entry:plan.entries){
-        if(entry.slot<0||entry.slot>=10||!validFlSettings(entry.settings)||entry.settings.mainDb!=0.f||!std::isfinite(entry.wet)||entry.wet<0.f||entry.wet>1.f)
+        if(entry.slot<0||entry.slot>=10||!validFlSettings(entry.settings)||!std::isfinite(entry.wet)||entry.wet<0.f||entry.wet>1.f)
             return juce::Result::fail("Invalid FL mixer slot settings.");
         const auto k=static_cast<std::size_t>(entry.slot);if(occupied[k])return juce::Result::fail("Duplicate FL mixer slot.");
         occupied[k]=true;fillFlSlot(doc.slots[k],entry.settings);doc.slots[k].wet=entry.wet;doc.slots[k].enabled=entry.enabled;

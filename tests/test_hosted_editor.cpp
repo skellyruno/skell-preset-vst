@@ -37,9 +37,19 @@ int main(int argc,char** argv){
            #endif
             if(processor->getLatencySamples()!=latency)return 8;
             auto* view=plugin->getActiveEditor();std::printf("INLINE cycle=%d host_width=%d editor=%dx%d automatic=PASS\n",cycle,width,view->getWidth(),view->getHeight());
+            if(width==1168){
+                auto button=[&](const juce::String& text){juce::Button* found=nullptr;
+                    auto visit=[&](auto&& self,juce::Component& c)->void{if(auto* b=dynamic_cast<juce::Button*>(&c))if(b->isShowing()&&b->getButtonText()==text)found=b;for(auto* child:c.getChildren())self(self,*child);};visit(visit,*editor);return found;};
+                auto* detach=button("DETACH UI");if(!detach)return 12;detach->onClick();
+                if(!pumpNativeAuditUntil([&]{return button("REATTACH UI")!=nullptr;}))return 13;
+                button("REATTACH UI")->onClick();
+                if(!pumpNativeAuditUntil([&]{return plugin->getActiveEditor()!=nullptr&&plugin->getActiveEditor()->isShowing()&&button("DETACH UI")!=nullptr;}))return 14;
+                view=plugin->getActiveEditor();std::puts("DETACH / REATTACH actual VST3 editor=PASS");
+            }
             if(width==818){
                 const auto find=[](auto&& self,juce::Component& c)->juce::Component*{if(c.getProperties().getWithDefault("hostedEditorAttached",false))return &c;for(auto* child:c.getChildren())if(auto* found=self(self,*child))return found;return nullptr;};
                 auto* surface=find(find,*editor);if(!surface)return 10;int expectedX=0,expectedY=0,moved=0;
+                std::printf("FIT scale=%.2f accepted=%d\n",(double)surface->getProperties().getWithDefault("hostedEditorFitScale",1.),(bool)surface->getProperties().getWithDefault("hostedEditorFitApplied",false));
                 for(auto* child:surface->getChildren())if(auto* bar=dynamic_cast<juce::ScrollBar*>(child)){
                     const double end=bar->getMaximumRangeLimit()-bar->getCurrentRangeSize();
                     if(end>0.){bar->setCurrentRangeStart(end,juce::sendNotificationSync);++moved;}

@@ -34,6 +34,16 @@ inline int fl26EditorInteractionAudit(const juce::File& file){
        #endif
         bool ping=false;juce::MessageManager::callAsync([&]{ping=true;});
         if(!pumpNativeAuditUntil([&]{return ping;},1000))return 4;
+        if(pass==0&&slot==9&&p->slotType(slot)==SkellPresetAudioProcessor::OriginalFLFX){
+            auto button=[&](const juce::String& text){juce::Button* found=nullptr;
+                auto visit=[&](auto&& self,juce::Component& c)->void{if(auto* b=dynamic_cast<juce::Button*>(&c))if(b->isShowing()&&b->getButtonText()==text)found=b;for(auto* child:c.getChildren())self(self,*child);};visit(visit,*editor);return found;};
+            auto* detach=button("DETACH UI");if(!detach)return 5;detach->onClick();
+            if(!pumpNativeAuditUntil([&]{return button("REATTACH UI")!=nullptr;}))return 6;
+            button("REATTACH UI")->onClick();
+            auto attached=[&](auto&& self,juce::Component& c)->bool{if(c.getProperties().getWithDefault("originalEditorAttached",false))return true;for(auto* child:c.getChildren())if(self(self,*child))return true;return false;};
+            if(!pumpNativeAuditUntil([&]{return attached(attached,*editor);}))return 7;
+            std::puts("PASS original FL detach / reattach in actual rack header");
+        }
         std::printf("EDITOR select slot=%d ready elapsed=%u ms\n",slot+1,juce::Time::getMillisecondCounter()-start);std::fflush(stdout);
     }
     editor.reset();std::puts("PASS imported rack editor selection and message/input responsiveness");return 0;
@@ -107,5 +117,42 @@ inline int fl26WorkflowAudit(const juce::File& file){
     }
     if(inventory.records.size()==10&&current.slots[4].hostBundle==current.slots[5].hostBundle&&current.slots[4].hostClass==current.slots[5].hostClass)return 24;
     std::printf("PASS FL26 complete import/recall: records=%zu available_VST3=%d missing_preserved=%d original_FL=%d; exact order, bypass, wet and vendor-state recall\n",inventory.records.size(),available,missing,original);
+    return 0;
+}
+inline int fl26NativeReturnAudit(const juce::File& file){
+    using namespace skellpreset;
+    auto p=std::make_unique<SkellPresetAudioProcessor>();p->prepareToPlay(48000.,128);
+    if(p->importPresetFile(file,0).failed())return 1;
+    for(int slot:{1,3,6}){
+        package::Document before;if(p->makePresetDocument(before).failed())return 2;
+        const auto gain=before.slots[(size_t)slot].eqOutputDb;
+        if(p->useImportedOriginalFL(slot).failed())return 3;
+        if(!pumpNativeAuditUntil([&]{p->refreshHostedLatency();return p->slotType(slot)==SkellPresetAudioProcessor::OriginalFLFX;},15000))return 4;
+        host::HostedNativeFL::CaptureTicket ticket;if(p->beginUseNativeFL(slot,ticket).failed())return 5;
+        bool ready=false,failed=false;
+        if(!pumpNativeAuditUntil([&]{p->refreshHostedLatency();const auto r=p->pollUseNativeFL(slot,ticket,ready);failed=r.failed();return ready||failed;},10000)||failed)return 6;
+        package::Document after;if(p->makePresetDocument(after).failed())return 7;
+        const auto& a=before.slots[(size_t)slot];const auto& b=after.slots[(size_t)slot];
+        if(a.type!=b.type||a.enabled!=b.enabled||a.wet!=b.wet||std::abs(gain-b.eqOutputDb)>.0001f)return 8;
+        if(nativeFl::isType(b.type)){
+            const auto x=nativeFl::decode(a.type,a.nativeFlState),y=nativeFl::decode(b.type,b.nativeFlState);
+            if(!x||!y||x->original!=y->original||x->bank!=y->bank)return 9;
+        }
+        std::printf("PASS native -> original -> native slot=%d type=%d fresh state, bypass, wet and EQ gain retained\n",slot+1,b.type);std::fflush(stdout);
+    }
+    // A single unsupported-native effect should fall back to its installed
+    // original rather than being rejected by the native identity chooser.
+    juce::MemoryBlock source;if(!file.loadFileAsData(source))return 10;
+    const auto* data=(const std::uint8_t*)source.getData();const auto inventory=flimport::inspect({data,data+source.getSize()});
+    for(const auto& record:inventory.records)if(record.name=="Fruity Convolver"){
+        flimport::Bytes fst{'F','L','h','d',6,0,0,0,0x40,0,0,0,0,0,'F','L','d','t',0,0,0,0};
+        const auto event=[&](int id,const flimport::Bytes& payload){fst.push_back((std::uint8_t)id);size_t count=payload.size();while(count>=128){fst.push_back((std::uint8_t)((count&127)|128));count>>=7;}fst.push_back((std::uint8_t)count);fst.insert(fst.end(),payload.begin(),payload.end());};
+        flimport::Bytes name(record.name.begin(),record.name.end());name.push_back(0);event(201,name);event(213,record.payload);
+        const auto length=(std::uint32_t)(fst.size()-22);for(int i=0;i<4;++i)fst[18+(size_t)i]=(std::uint8_t)(length>>(8*i));
+        juce::TemporaryFile single(".fst");if(!single.getFile().replaceWithData(fst.data(),fst.size()))return 11;
+        if(p->importPresetFile(single.getFile(),4).failed())return 12;
+        if(!pumpNativeAuditUntil([&]{p->refreshHostedLatency();return p->slotType(4)==SkellPresetAudioProcessor::OriginalFLFX;},15000))return 13;
+        std::puts("PASS single Convolver FST falls back to installed original");
+    }
     return 0;
 }

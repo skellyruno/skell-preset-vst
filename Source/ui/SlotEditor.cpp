@@ -2046,12 +2046,13 @@ void SlotEditor::refreshIfChanged() {
     }
     if(type==SkellPresetAudioProcessor::ExternalVST3){
         syncEmbeddedEditor();
-        const bool showingEmbedded=embeddedEditor&&embeddedEditor->isVisible();
-        const juce::String label=showingEmbedded?"DETACH UI":"OPEN UI";
-        if(editExternal.getButtonText()!=label)editExternal.setButtonText(label);
-        const bool inlineShown=embeddedEditor && embeddedEditor->isVisible();
-        const auto caption=inlineShown?"DETACH UI":"OPEN UI";
+    }
+    if(type==SkellPresetAudioProcessor::ExternalVST3||type==SkellPresetAudioProcessor::OriginalFLFX){
+        const juce::String caption=originalEditorDetached?"REATTACH UI":type==SkellPresetAudioProcessor::OriginalFLFX||(embeddedEditor&&embeddedEditor->isVisible())?"DETACH UI":"OPEN UI";
         if(editExternal.getButtonText()!=caption)editExternal.setButtonText(caption);
+        const juce::String load=nativeReturnCapture?"READING SETTINGS...":type==SkellPresetAudioProcessor::OriginalFLFX?(processor.hasNativeFLEquivalent(slot)?"USE SKELL VERSION":"RELINK ORIGINAL"):processor.missingHostedVST3(slot)?"RELINK VST3":"LOAD VST3";
+        if(loadExternal.getButtonText()!=load)loadExternal.setButtonText(load);
+        loadExternal.setEnabled(!nativeReturnCapture.has_value());
     }
     syncPresentation();
     if(hostedPresentation && isShowing() && type!=SkellPresetAudioProcessor::Empty &&
@@ -2142,9 +2143,6 @@ void SlotEditor::refreshIfChanged() {
     syncEmbeddedEditor();
     const bool original=type==SkellPresetAudioProcessor::OriginalFLFX;
     loadExternal.setVisible(external||original);
-    loadExternal.setButtonText(nativeReturnCapture?"READING SETTINGS...":original?(processor.hasNativeFLEquivalent(slot)?"USE SKELL VERSION":"RELINK ORIGINAL"):processor.missingHostedVST3(slot)?"RELINK VST3":"LOAD VST3");
-    loadExternal.setEnabled(!nativeReturnCapture.has_value());
-    editExternal.setButtonText(originalEditorDetached?"REATTACH UI":"DETACH UI");
     editExternal.setEnabled(original||processor.hasHostedVST3(slot));
     editExternal.setTooltip(original?"Open the actual FL interface in its isolated worker":"Open the hosted VST3 editor");
     editExternal.setVisible(original||(external && processor.hasHostedVST3(slot) && processor.hostedVST3InstanceForUI(slot)->hasEditor()));

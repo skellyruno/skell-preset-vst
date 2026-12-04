@@ -48,6 +48,9 @@ int main(int argc,char** argv){
     assert(directImport(inv).kind==DirectImport::Kind::rejected); // ambiguous mixer
     Inventory unnamed;unnamed.records.push_back({"",raw});assert(directImport(unnamed).kind==DirectImport::Kind::chooseIdentity);
     const auto plan=planRack(mixed);assert(plan.error.empty()&&plan.entries.size()==2&&plan.omitted.size()==1);
+    auto withGain=mixed;for(auto& record:withGain.records)if(record.name==label(Effect::eq2))put(record.payload,144,265);
+    const auto gainPlan=planRack(withGain);assert(gainPlan.error.empty()&&gainPlan.entries.size()==2&&gainPlan.omitted.size()==1);
+    bool gainRetained=false;for(const auto& entry:gainPlan.entries)if(entry.settings.effect==Effect::eq2)gainRetained=entry.settings.mainDb==2.65f;assert(gainRetained);
     assert(mixed.sourceMixer==wrap(good,true)&&plan.sourceMixer==mixed.sourceMixer);
     assert(inspect(fst).sourceMixer.empty()&&inv.sourceMixer.empty());
     auto large=good;event(large,240,Bytes(maxArchivedMixerBytes));const auto largeMixer=inspect(wrap(large,true));assert(largeMixer.mixerSettingsValid&&largeMixer.sourceMixer.empty());

@@ -240,8 +240,8 @@ inline RackPlan planRack(const Inventory& inv,const BankLoader& banks={}){
     for(const auto& record:inv.records){
         if(record.mixerSlot<0||record.mixerSlot>=10){plan.entries.clear();plan.error="Unbound mixer effect record.";return plan;}
         auto s=translate(record,Effect::unknown,banks);const auto slot=static_cast<std::size_t>(record.mixerSlot);
-        if(!s.error.empty()||s.mainDb!=0.f){
-            plan.omitted.push_back("Slot "+std::to_string(slot+1)+": "+(record.name.empty()?"Unnamed effect":recordDisplayName(record))+(s.mainDb!=0.f?" (EQ main gain needs standalone import)":" ("+s.error+")"));
+        if(!s.error.empty()){
+            plan.omitted.push_back("Slot "+std::to_string(slot+1)+": "+(record.name.empty()?"Unnamed effect":recordDisplayName(record))+" ("+s.error+")");
             continue;
         }
         plan.entries.push_back({record.mixerSlot,std::move(s),inv.mixerSlots[slot].enabled,inv.mixerSlots[slot].wet});
