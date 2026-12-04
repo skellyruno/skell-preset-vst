@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeWindowCapture.h"
+#include "../Source/chain/FlVst3PresetBridge.h"
 inline int fl26WorkflowAudit(const juce::File& file){
     using namespace skellpreset;
     juce::MemoryBlock bytes;if(file.getSize()<1||file.getSize()>32*1024*1024||!file.loadFileAsData(bytes))return 1;
