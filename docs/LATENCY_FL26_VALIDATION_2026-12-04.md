@@ -121,6 +121,15 @@ RackSoundControls.h. Rebuilt the fixed-parameter DLL with warnings as errors:
 46 analysis tests, four export tests and 46 Node checks passed locally. This
 metadata correction does not change the packaged product binary.
 
+The next remote run passed portable tests, the Windows worker, VST3 compilation,
+native preset validation and rack stress (59.20 seconds on the runner). Its
+separately invoked hosted-VST3 probe still expected an explicit selection to
+overwrite a missing class. Updated that regression to verify rejection leaves
+the class, opaque state, wet and bypass intact, then verify a deliberate slot
+clear permits replacement. The complete owned-fixture host probe passed locally,
+including two distinct recalled states, transport, audio, PDC and deferred
+replacement. This is a test correction; shipping code remains `1a45b75`.
+
 The build is a development preview. Physical FL Studio scan/playback/export,
 immediate host-project save after vendor edits, full native transport/automation,
 sidechains, Vocodex carrier routing and long DAW sessions remain acceptance gates.

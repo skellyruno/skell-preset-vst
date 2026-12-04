@@ -249,6 +249,18 @@ int main(int argc,char** argv) {
         const auto replaceFile=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("replace-missing-"+juce::Uuid().toString()+".skellpreset");
         if(skellpreset::package::write(replaceFile,missing).failed()||restored->importPreset(replaceFile).failed())return 48;
         replaceFile.deleteFile();
+        // Relink must never overwrite a missing class with an unrelated one.
+        // Keep its opaque vendor state until the user explicitly clears it.
+        if(restored->loadHostedVST3(0,fixture,choices[0].identifier,&choices[0].description).wasOk()
+           ||restored->hasHostedVST3(0))return 49;
+        skellpreset::package::Document retained;
+        if(restored->makePresetDocument(retained).failed()
+           ||retained.slots[0].hostClass!=missing.slots[0].hostClass
+           ||retained.slots[0].hostState!=missing.slots[0].hostState
+           ||retained.slots[0].hostBundle!=missing.slots[0].hostBundle
+           ||retained.slots[0].wet!=missing.slots[0].wet
+           ||retained.slots[0].enabled!=missing.slots[0].enabled)return 49;
+        restored->setSlotType(0,SkellPresetAudioProcessor::Empty);
         if(restored->loadHostedVST3(0,fixture,choices[0].identifier,&choices[0].description).failed())return 49;
         a=gain(*restored,0);if(!a||std::abs(a->getValue()-.5f)>1.e-6f)return 50;
         skellpreset::package::Document blank;blank.slots[0].type=12;blank.slots[0].enabled=true;
