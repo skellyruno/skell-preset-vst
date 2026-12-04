@@ -124,6 +124,8 @@ inline int fl26NativeReturnAudit(const juce::File& file){
     auto p=std::make_unique<SkellPresetAudioProcessor>();p->prepareToPlay(48000.,128);
     if(p->importPresetFile(file,0).failed())return 1;
     for(int slot:{1,3,6}){
+        p->setSlotOn(slot,false);
+        p->state.getParameter("s"+juce::String(slot+1)+"_wet")->setValueNotifyingHost(.37f);
         package::Document before;if(p->makePresetDocument(before).failed())return 2;
         const auto gain=before.slots[(size_t)slot].eqOutputDb;
         if(p->useImportedOriginalFL(slot).failed())return 3;
