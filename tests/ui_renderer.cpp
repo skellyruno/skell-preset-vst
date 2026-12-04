@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
     }
     if(extras)matchFeedbackAudit=true;
     if(juce::SystemStats::getEnvironmentVariable("SKELL_ORIGINAL_FL_QA",{}).getIntValue()!=0)originalAudit=true;
+    if(juce::SystemStats::getEnvironmentVariable("SKELL_FL_IMPORT_QA",{}).getIntValue()!=0)flImportAudit=true;
      const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(argument);
     std::fprintf(stderr,"[Quick4] main entered; processor=%zu bytes editor=%zu bytes\\n",
                  sizeof(SkellPresetAudioProcessor),sizeof(SkellPresetAudioProcessorEditor));
