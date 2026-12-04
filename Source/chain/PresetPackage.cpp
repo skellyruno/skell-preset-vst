@@ -80,6 +80,7 @@ juce::Result validate(const Document& d) {
     for(size_t i=0;i<d.auxSend.size();++i)if(!finiteRange(d.auxSend[i],0.f,1.f)||!finiteRange(d.auxReturn[i],0.f,1.f))return juce::Result::fail("Invalid send rack gain");
     for (const auto v : d.macros)
         if (! finiteRange(v, 0, 1)) return juce::Result::fail("Invalid macro value");
+    for(const auto v:d.rackSound)if(!finiteRange(v,-1,1))return juce::Result::fail("Invalid rack sound control");
     std::array<bool, slotCount> used {};
     for (const auto& slot : d.slots) {
         if (slot.slotId < 0 || slot.slotId >= slotCount || used[(size_t)slot.slotId]
@@ -177,6 +178,8 @@ juce::var toJson(const Document& d) {
     juce::Array<juce::var> macros;
     for (float value : d.macros) macros.add(value);
     global->setProperty("macros", juce::var(macros));
+    juce::Array<juce::var> rackSound;for(float value:d.rackSound)rackSound.add(value);
+    global->setProperty("rackSound",juce::var(rackSound));
     root->setProperty("globals", juce::var(global));
     juce::Array<juce::var> chain;
     for (const auto& slot : d.slots) {
@@ -349,6 +352,11 @@ juce::Result fromJson(const juce::var& root, Document& out) {
                 return juce::Result::fail("Invalid macro value");
     }
     const auto chain=root.getProperty("chain", {});
+    if(hasJsonProperty(globals,"rackSound")){
+        const auto amounts=globals.getProperty("rackSound",{});
+        if(!amounts.isArray()||amounts.getArray()->size()!=4)return juce::Result::fail("Four rack sound controls required");
+        for(int k=0;k<4;++k)if(!decodeFloat((*amounts.getArray())[k],-1,1,candidate.rackSound[(size_t)k]))return juce::Result::fail("Invalid rack sound control");
+    }
     const int encodedSlots=version==1?legacySlotCount:slotCount;
     if (! chain.isArray() || chain.getArray()->size()!=encodedSlots)
         return juce::Result::fail("Invalid chain slot count for schema");

@@ -83,6 +83,30 @@ inline int importedLatencyAudit(const juce::File& source){
     std::printf("PASS imported native recording mode: rack %d -> %d samples at 48000 Hz, %d effects; source and package recall retained\n",before,after,changed);
     return 0;
 }
+inline int currentOriginalWorkflowAudit(){
+    using namespace skellpreset;
+    auto p=std::make_unique<SkellPresetAudioProcessor>();p->prepareToPlay(48000.,128);
+    for(int type:{20,49,47,53,34}){
+        p->clearRackToEmpty();p->setSlotType(0,type);p->setSlotOn(0,true);
+        p->setSlotParam(0,0,.23f);p->setSlotParam(0,1,.41f);p->setSlotParam(0,2,.3f);p->setSlotParam(0,3,.6f);
+        package::Document before;if(p->makePresetDocument(before).failed())return 1;
+        const auto result=p->useImportedOriginalFL(0);if(result.failed()){std::fprintf(stderr,"Current-settings conversion type=%d: %s\n",type,result.getErrorMessage().toRawUTF8());return 2;}
+        const auto deadline=juce::Time::getMillisecondCounterHiRes()+15000.;package::Document after;bool ready=false;
+        while(juce::Time::getMillisecondCounterHiRes()<deadline){p->refreshHostedLatency();if(p->slotType(0)==58&&p->makePresetDocument(after).wasOk()){ready=true;break;}juce::Thread::sleep(10);}
+        if(!ready)return 3;
+        const auto raw=host::HostedNativeFL::decodePayload(after.slots[0].originalFLState);if(!raw)return 4;
+        const auto* first=(const std::uint8_t*)raw->getData();flimport::Record record{flimport::label(flimport::effectForModule(type)),{first,first+raw->getSize()},0};
+        const auto translated=flimport::translate(record);if(!translated.error.empty())return 5;
+        if(type==20){
+            studio::Chorus c;c.set(.08f+3.9f*before.slots[0].params[0],1.f+10.f*before.slots[0].params[1],2.f+3.f*before.slots[0].params[2],before.slots[0].params[3]);
+            for(int k=0;k<12;++k)if(skell::state::read32(record.payload,4+4*(size_t)k)!=c.raw()[(size_t)k])return 6;
+        }else if(type!=34){const int controls=type==49?12:type==47?8:6;
+            for(int k=0;k<controls;++k)if(std::abs(translated.params[(size_t)k]-before.slots[0].params[(size_t)k])>.003f)return 7;
+        }
+        std::printf("PASS current native settings -> installed original type=%d, no imported FST required\n",type);std::fflush(stdout);
+    }
+    return 0;
+}
 inline int matchWorkflowAudit(const juce::File& dryFile,const juce::File& referenceFile,const juce::File& report){
     using namespace skellpreset::liveMatch;
     if(report.exists())return 2;

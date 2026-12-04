@@ -153,12 +153,13 @@ int main(){
     first.stereoSeparation=-43;
     first.macros.fill(.5f);
     first.macros[0]=.86f;
+    first.rackSound={{-.4f,.25f,-.6f,.8f}};
     auto path=testFile(dir,"roundtrip");
     check(skellpreset::package::write(path,first).wasOk(),"Export compressed .skellpreset");
     skellpreset::package::Document second;
     check(skellpreset::package::read(path,second).wasOk(),"Import compressed .skellpreset");
     check(second.name==first.name&&second.bank==first.bank&&second.slots[0].slotId==3
-          &&second.slots[9].type==9%11&&second.macros[0]==first.macros[0]
+          &&second.slots[9].type==9%11&&second.macros[0]==first.macros[0]&&second.rackSound==first.rackSound
           &&second.activeSlotCount==14&&second.slots[15].slotId==2
           &&second.slots[11].type==13&&second.slots[15].type==17
           &&second.micPreOn && second.micPreInput==1
@@ -354,6 +355,7 @@ int main(){
             check(globals!=nullptr,"Schema-v2 globals object exists");
             if(globals) {
                 globals->removeProperty("macros");
+                globals->removeProperty("rackSound");
                 const auto json=juce::JSON::toString(noMacros);
                 auto file=testFile(dir,"schema-v2-no-macros");
                 createArchive(file,"preset.json",json.toStdString());
@@ -361,7 +363,7 @@ int main(){
                 const auto result=skellpreset::package::read(file,restored);
                 check(result.wasOk(),"Import schema-v2 archive without optional macros");
                 if(result.wasOk())
-                    check(restored.macros[0]==.5f&&restored.macros[7]==.5f,
+                    check(restored.macros[0]==.5f&&restored.macros[7]==.5f&&restored.rackSound==std::array<float,4>{},
                           "Missing schema-v2 macros default to neutral 50%");
             }
             auto malformed=juce::JSON::parse(jsonText);

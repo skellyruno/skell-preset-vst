@@ -184,6 +184,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         rawAuxTapMain[(size_t)i]=state.getRawParameterValue(pre+"TapMain");
         rawAuxInlineReturn[(size_t)i]=state.getRawParameterValue(pre+"InlineReturn");}
     for(int k=0;k<4;k++)rawGlobal.macros[(size_t)k]=state.getRawParameterValue("macro"+juce::String(k+1));
+    for(int k=0;k<4;k++)rawGlobal.rackSound[(size_t)k]=state.getRawParameterValue("rackSound"+juce::String(k+1));
     for(auto& pending:originalSelections)pending.store(false,std::memory_order_relaxed);
     addProgramIdentityListeners();
     // New instances start with a clean, latency-free rack. APVTS slot type
@@ -542,6 +543,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
         juce::ParameterID{"s"+juce::String(s)+"_originalFl",1},"Slot "+juce::String(s)+" original FL effect",false,
         juce::AudioParameterBoolAttributes().withAutomatable(false)));
     for(int s=1;s<=slotCount;++s)p.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"s"+juce::String(s)+"_matchedVocal",1},"Slot "+juce::String(s)+" matched vocal",false,juce::AudioParameterBoolAttributes().withAutomatable(false)));
+    for(int k=0;k<4;++k)p.add(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"rackSound"+juce::String(k+1),1},
+        "Rack "+juce::StringArray{"Tone","Punch","Space","Grit"}[k],
+        juce::NormalisableRange<float>(-1.f,1.f,.001f),0.f));
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
@@ -696,6 +701,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     // so its 10 ms glide is always the exact host rate, then snapped to the
     // current parameter without waiting for the first block.
     stereoSeparation.prepare(rate);
+    rackSound.prepare(rate);
     if(auto* raw=rawGlobal.stereoSeparation)
         stereoSeparation.setRaw(juce::roundToInt(raw->load()));
     stereoSeparation.reset(); // restored position must apply from the first sample
@@ -2476,6 +2482,8 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
             }
         };
         if(parallelHistoryUsed)mixRack(std::true_type{});else mixRack(std::false_type{});
+        std::array<float,4> rackAmounts{};for(size_t k=0;k<rackAmounts.size();++k)rackAmounts[k]=rawGlobal.rackSound[k]->load();
+        rackSound.process(rackWork.getWritePointer(0),rackWork.getWritePointer(1),frames,rackAmounts);
         stereoSeparation.process(rackWork.getWritePointer(0),
                                  rackWork.getWritePointer(1),frames);
         voiceTail.push(rackWork.getReadPointer(0),rackWork.getReadPointer(1),frames);
@@ -2857,6 +2865,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
     // Factory switches must reset all serialized macro values, including the
     // currently hidden compatibility slots 5..8, so imported state cannot leak.
     for(int i=1;i<=8;++i)setReal("macro"+juce::String(i),.5f);
+    for(int i=1;i<=4;++i)setReal("rackSound"+juce::String(i),0.f);
     state.state.setProperty("presetName",name,nullptr);
     state.state.setProperty("presetBank",preset.bank,nullptr);
     updateHostLatency();
@@ -2890,6 +2899,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
     doc.stereoSeparation=juce::jlimit(-96,96,
         juce::roundToInt(value("stereoSeparation")));
     for(int i=0;i<8;++i)doc.macros[(size_t)i]=value("macro"+juce::String(i+1));
+    for(int i=0;i<4;++i)doc.rackSound[(size_t)i]=value("rackSound"+juce::String(i+1));
     for(int position=0;position<slotCount;++position){
         auto& dst=doc.slots[(size_t)position];
         dst.slotId=slotIdAt(position);
@@ -3294,6 +3304,7 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
     setReal("stereoSeparation",(float)doc.stereoSeparation);
     for(int i=0;i<auxRackCount;++i){const auto k=(size_t)i;const auto pre="auxRack"+juce::String(i+1);setReal(pre+"On",doc.auxEnabled[k]?1.f:0.f);setReal(pre+"Send",doc.auxSend[k]);setReal(pre+"Return",doc.auxReturn[k]);setReal(pre+"TapMain",doc.auxTapMain[k]?1.f:0.f);setReal(pre+"InlineReturn",doc.auxInlineReturn[k]?1.f:0.f);}
     for(int i=0;i<8;++i)setReal("macro"+juce::String(i+1),doc.macros[(size_t)i]);
+    for(int i=0;i<4;++i)setReal("rackSound"+juce::String(i+1),doc.rackSound[(size_t)i]);
     name=doc.name;
     emptyRackIdentity.store(false,std::memory_order_release);
     selectedProgram=-1; // Imported sound is not a factory preset.
@@ -3488,6 +3499,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
         constexpr GateLegacyDefault defaults[]{
             {"micGateAttackMs",4.f},{"micGateHysteresisDb",3.f},{"micGateDepth",1.f},
             {"stereoSeparation",0.f},
+            {"rackSound1",0.f},{"rackSound2",0.f},{"rackSound3",0.f},{"rackSound4",0.f},
             {"micTubeOn",0.f},{"micTubeGain",0.f},{"micTubeDrive",0.f},{"micTubeAir",0.f},{"micTubeTrim",0.f}
         };
         for(const auto& def:defaults)ensureDefault(def.id,def.initial);
@@ -3561,6 +3573,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
                         "stereoSeparation","micTubeOn","micTubeGain","micTubeDrive","micTubeAir","micTubeTrim"})
         add(id);
     for(int macro=1;macro<=8;++macro)add("macro"+juce::String(macro));
+    for(int k=1;k<=4;++k)add("rackSound"+juce::String(k));
     for(int i=1;i<=auxRackCount;++i){const auto pre="auxRack"+juce::String(i);add(pre+"On");add(pre+"Send");add(pre+"Return");add(pre+"TapMain");add(pre+"InlineReturn");}
     for(const auto* lane:{"A","B","C"}) {
         const auto prefix="lane"+juce::String(lane);

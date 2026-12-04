@@ -744,22 +744,6 @@ void PresetBrowser::setChooserActive(bool active) {
     categoryEditor.setEnabled(!active);
     refreshOrganizationEditor();
 }
-void PresetBrowser::chooseOriginalFlExport(){
-    if(chooserActive||saveInFlight||loadInFlight||coverWriteInFlight||!processor.hasOriginalFlMixer())return;
-    setChooserActive(true);const auto revision=selectionRevision;const int program=processor.getCurrentProgram();
-    fileChooser=std::make_unique<juce::FileChooser>("Export original (unedited) FL mixer preset",juce::File{},"*.fst");
-    juce::Component::SafePointer<PresetBrowser> safe(this);
-    fileChooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,
-        [safe,revision,program](const juce::FileChooser& chooser){
-            if(!safe)return;
-            auto file=chooser.getResult();safe->setChooserActive(false);
-            if(file==juce::File{})return;
-            if(safe->selectionRevision!=revision||safe->processor.getCurrentProgram()!=program){skellpreset::flimport::warning("The active preset changed. Export again.");return;}
-            const auto result=safe->processor.exportOriginalFlMixer(file.withFileExtension(".fst"));
-            if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());
-            else safe->setSaveStatus("ORIGINAL FL SOURCE EXPORTED");
-        });
-}
 void PresetBrowser::chooseFlImport() {
     using namespace skellpreset::flimport;
     if(chooserActive||saveInFlight||loadInFlight||coverWriteInFlight)return;

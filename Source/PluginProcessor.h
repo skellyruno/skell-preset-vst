@@ -24,6 +24,7 @@
 #include "chain/StudioNativeDSP.h"
 #include "chain/StudioDelayBank.h"
 #include "chain/MixerStereoSeparation.h"
+#include "chain/RackSoundControls.h"
 #include "chain/PhaseRotation.h"
 #include "chain/VocalFeelOptoDSP.h"
 #include "chain/VocalFeelSuiteDSP.h"
@@ -183,7 +184,8 @@ public:
     juce::Result loadHostedVST3(int slot,const juce::File& path,const juce::String& identifier={},
                                 const juce::PluginDescription* scanned=nullptr);
     juce::Result importHostedFlVst3(int slot,const skellpreset::flimport::Record& record);
-    juce::Result importHostedPreset(int slot,const juce::MemoryBlock&);
+    juce::Result importHostedPreset(int slot,const juce::MemoryBlock&,bool preserveClass=false);
+    juce::Result importOriginalFlPreset(int slot,const juce::File&);
     juce::Result importPresetFile(const juce::File&,int targetSlot);
     juce::Result useImportedOriginalFL(int slot);
     void openHostedVST3Editor(int slot);
@@ -456,6 +458,7 @@ private:
         // Native Stereo Enhancer separation of the final output stage.
         std::atomic<float>* stereoSeparation=nullptr;
         std::array<std::atomic<float>*,4> macros{};
+        std::array<std::atomic<float>*,4> rackSound{};
     } rawGlobal;
     std::array<RawSlot,slotCount> rawSlots;
     std::array<skellpreset::visual::LiveAudioScope,slotCount> slotInputScope,slotOutputScope;
@@ -489,6 +492,7 @@ private:
     // Owned here (not per slot) so it applies after the whole vocal chain,
     // including stereo modulation, delay and reverb, exactly once.
     skellpreset::dsp::MixerStereoSeparation stereoSeparation;
+    skellpreset::dsp::RackSoundControls rackSound;
     std::atomic<int> limiterLookahead{0};
     int currentReportedLatency=0;
     int hostingLatencyBudget();

@@ -150,9 +150,10 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     };
     slotPower.setWantsKeyboardFocus(true);
     addAndMakeVisible(slotPower);
-    addChildComponent(flImport);flImport.onClick=[this]{chooseFlImport();};
-    addChildComponent(useOriginal);useOriginal.setTooltip("Open this effect's installed original FL plugin using imported settings. Undo retains the native version.");
+    addChildComponent(flImport);flImport.setTooltip("Import settings/preset for this effect");flImport.onClick=[this]{chooseFlImport();};
+    addChildComponent(useOriginal);useOriginal.setTooltip("Open the installed original FL plugin with this effect's current settings. Undo retains the native version.");
     addChildComponent(nativeRecording);
+    nativeRecording.setComponentID("native-recording");
     nativeRecording.setTooltip("Zero-lookahead monitoring for recording. Changes transient response; keeps the imported settings intact. Switch off to restore the full-lookahead sound.");
     nativeRecording.setClickingTogglesState(false);
     nativeRecording.onClick=[this]{
@@ -1747,19 +1748,32 @@ void SlotEditor::chooseFlImport(){
     using namespace skellpreset::flimport;
     const int selected=slot;const auto target=effectForModule(processor.slotType(selected));
     const bool hosted=processor.slotType(selected)==SkellPresetAudioProcessor::ExternalVST3;
-    if(flImportBusy||(!hosted&&target==Effect::unknown))return;
+    const bool original=processor.slotType(selected)==SkellPresetAudioProcessor::OriginalFLFX;
+    const auto originalIdentity=processor.state.state.getProperty("s"+juce::String(selected+1)+"_originalFLId").toString();
+    if(flImportBusy||(!hosted&&!original&&target==Effect::unknown))return;
     if(hosted&&!processor.hasHostedVST3(selected)){warning("Load the matching installed VST3 effect first.");return;}
     flImportBusy=true;flImport.setEnabled(false);
-    flChooser=std::make_unique<juce::FileChooser>("Import FL Studio effect preset",juce::File{},"*.fst");
+    flChooser=std::make_unique<juce::FileChooser>("Import effect settings / preset",juce::File{},hosted?"*.fst;*.vstpreset":"*.fst");
     juce::Component::SafePointer<SlotEditor> safe(this);
     flChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-        [safe,selected,target,hosted](const juce::FileChooser& chooser){
+        [safe,selected,target,hosted,original,originalIdentity](const juce::FileChooser& chooser){
             if(!safe)return;
             auto release=[safe]{if(safe){safe->flImportBusy=false;safe->flImport.setEnabled(true);}};
             const auto file=chooser.getResult();if(file==juce::File{}){release();return;}
+            if(original){
+                release();if(safe->slot!=selected||safe->processor.state.state.getProperty("s"+juce::String(selected+1)+"_originalFLId").toString()!=originalIdentity){warning("The selected effect changed. Import again.");return;}
+                const auto result=safe->processor.importOriginalFlPreset(selected,file);if(result.failed())warning(result.getErrorMessage());return;
+            }
             if(hosted){
                 release();
                 if(safe->slot!=selected||safe->processor.slotType(selected)!=SkellPresetAudioProcessor::ExternalVST3){warning("The selected effect changed. Import again.");return;}
+                if(file.hasFileExtension("vstpreset")){
+                    juce::MemoryBlock bytes;
+                    if(file.getSize()<=0||file.getSize()>(juce::int64)skellpreset::hostedPreset::maxBytes||!file.loadFileAsData(bytes)){warning("Invalid VST3 preset file.");return;}
+                    const auto result=safe->processor.importHostedPreset(selected,bytes,true);
+                    if(result.failed()){warning(result.getErrorMessage());return;}
+                    safe->releaseEmbeddedEditor();safe->syncEmbeddedEditor();safe->select(selected);return;
+                }
                 const auto inv=readFile(file);
                 if(!inv.error.empty()){warning(inv.error);return;}
                 if(inv.mixer||inv.records.size()!=1){warning("Choose a single wrapped VST3 effect preset, not a mixer preset.");return;}
@@ -1898,7 +1912,7 @@ void SlotEditor::refreshIfChanged() {
     slotPower.setStatus(powerOn,type!=SkellPresetAudioProcessor::Empty);
     slotPower.setVisible(type!=SkellPresetAudioProcessor::Empty);
     if(type==SkellPresetAudioProcessor::ExternalVST3)slotPower.setTooltip(processor.hostedVST3AudioStatus(slot));
-    flImport.setVisible(type==SkellPresetAudioProcessor::ExternalVST3 || skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
+    flImport.setVisible(type==SkellPresetAudioProcessor::ExternalVST3 || type==SkellPresetAudioProcessor::OriginalFLFX || skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     useOriginal.setVisible(skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     nativeRecording.setVisible(type>=54&&type<=56);
     nativeRecording.setEnabled(processor.nativeFlReady(slot));
@@ -2203,20 +2217,20 @@ void SlotEditor::resized() {
     parallelReturn.setBounds(17,298,323,28);
     studioGateFloor.setBounds(548,104,298,27);
     studioCompKnee.setBounds(548,104,298,27);
-    loadExternal.setBounds(542,33,164,32);
+    loadExternal.setBounds(450,27,154,31);
     installedBrowser.setBounds(85,62,735,385);
     addEqNode.setBounds(74,96,127,26);
     eqNodeMenu.setBounds(610,156,205,301);
     // Leave the top-right synchronized power dot fully uncovered.
-    editExternal.setBounds(714,33,121,32);
+    editExternal.setBounds(610,27,112,31);
     layoutEmbeddedEditor();
     upgradeEq.setBounds(650,97,212,31);
     modOrbButton.setBounds({});
     // A common bounded parameter area for every native effect. Individual
     // family treatments are painted behind these real APVTS controls.
     slotPower.setBounds(843,22,40,40);
-    flImport.setBounds(792,27,46,31);
-    useOriginal.setBounds(630,27,152,31);
+    flImport.setBounds(727,27,111,31);
+    useOriginal.setBounds(574,27,146,31);
     nativeRecording.setBounds(634,103,208,28);
     layoutNativeDelayControls(processor.slotType(slot));
     layoutParameterControls(processor.slotType(slot));
@@ -4791,7 +4805,7 @@ bool SlotEditor::testIntegratedEffectLayout() const {
     for(const auto& button:matchPageButtons)
         if(button.isVisible() && categoryBounds.intersects(button.getBounds()))return false;
     if(slotPower.isVisible()!=(faceType!=SkellPresetAudioProcessor::Empty))return false;
-    if(flImport.isVisible()!=(faceType==SkellPresetAudioProcessor::ExternalVST3 || skellpreset::flimport::effectForModule(faceType)!=skellpreset::flimport::Effect::unknown)||
+    if(flImport.isVisible()!=(faceType==SkellPresetAudioProcessor::ExternalVST3 || faceType==SkellPresetAudioProcessor::OriginalFLFX || skellpreset::flimport::effectForModule(faceType)!=skellpreset::flimport::Effect::unknown)||
        flImport.getBounds().intersects(slotPower.getBounds())||!getLocalBounds().contains(flImport.getBounds()))return false;
     const bool empty=faceType==SkellPresetAudioProcessor::Empty &&
         !modulePicker.isVisible() && !installedBrowser.isVisible();

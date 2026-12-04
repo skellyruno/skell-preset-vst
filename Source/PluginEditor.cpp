@@ -316,23 +316,26 @@ public:
             s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             constexpr float pi=juce::MathConstants<float>::pi;
             s.setRotaryParameters(1.25f*pi,2.75f*pi,true);
-            s.setDoubleClickReturnValue(true,.5);
+            s.setDoubleClickReturnValue(true,0.);
             const juce::StringArray macroLabels{"Tone","Punch","Space","Grit"};
-            s.setTooltip(macroLabels[k]+"  |  0-100  |  double-click resets to 50");
+            const juce::StringArray less{"Darker","Softer transients","Narrower stereo","Smoother"};
+            const juce::StringArray more{"Brighter","Stronger transients","Wider + ambience","More drive"};
+            s.setTooltip("Whole rack "+macroLabels[k]+": "+less[k]+" / 0 unchanged / "+more[k]+". Double-click resets to 0.");
             s.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
             s.setColour(juce::Slider::trackColourId,Theme::green);
             s.setColour(juce::Slider::thumbColourId,Theme::white);
             addAndMakeVisible(s);
             macroAttachment[(size_t)k]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-                p.state,"macro"+juce::String(k+1),s);
+                p.state,"rackSound"+juce::String(k+1),s);
             // APVTS installs its own decimal formatter. Our 0-100 formatter
             // must be applied AFTER binding to retain the host's original
             // parameter normalization while showing integer percentages.
             s.textFromValueFunction=[](double n) {
-                return juce::String(juce::roundToInt(juce::jlimit(0.,1.,n)*100.))+"%";
+                const int value=juce::roundToInt(juce::jlimit(-1.,1.,n)*100.);
+                return value==0?juce::String("0"):(value>0?juce::String("+"):juce::String{})+juce::String(value)+"%";
             };
             s.valueFromTextFunction=[](const juce::String& value) {
-                return juce::jlimit(0.,1.,value.getDoubleValue()/100.);
+                return juce::jlimit(-1.,1.,value.getDoubleValue()/100.);
             };
             s.updateText();
             s.onValueChange=[this]{if(drawerVisible())repaint(slot.getBounds().withTrimmedTop(slot.getHeight()-206));};
@@ -1256,7 +1259,7 @@ public:
                    juce::Slider::RotaryHorizontalVerticalDrag)
                 issues.add("Simple rotary Tone/Punch/Space/Grit macro missing");
             if(!macro[(size_t)i].textFromValueFunction
-               || macro[(size_t)i].getTextFromValue(.371)!="37%")
+               || macro[(size_t)i].getTextFromValue(.371)!="+37%"||macro[(size_t)i].getTextFromValue(-.371)!="-37%"||macro[(size_t)i].getTextFromValue(0.)!="0")
                 issues.add("Simple macro percentage display regressed");
             if(!processor.state.getParameter("macro"+juce::String(i+1)))
                 issues.add("Legacy macro automation ID was removed");
@@ -1745,20 +1748,17 @@ public:
             const int x=deck.getX(),y=deck.getBottom()-206,w=deck.getWidth();
             Theme::panelBox(g,juce::Rectangle<float>((float)x,(float)y,(float)w,206.f),8.f,true);
             Theme::fittedText(g,"SOUND CONTROLS",{x+16,y+8,w-32,20},12.f,Theme::white,true);
-            Theme::fittedText(g,"MACROS     /     MASTER",{x+w-220,y+8,204,20},10.f,Theme::muted,true,juce::Justification::centredRight);
+            Theme::fittedText(g,"WHOLE RACK   /   CENTER = UNCHANGED",{x+w-310,y+8,294,20},10.f,Theme::muted,true,juce::Justification::centredRight);
             g.setColour(Theme::stroke.withAlpha(.60f));
             g.drawHorizontalLine(y+34,(float)x+16.f,(float)(x+w-16));
             g.setColour(Theme::green.withAlpha(.45f));g.fillRect((float)x+16.f,(float)y+33.f,38.f,1.5f);
             const char* labels[]{"TONE","PUNCH","SPACE","GRIT","INPUT","MIX","OUTPUT"};
             for(int k=0;k<7;++k){
                 const int cellLeft=x+10+k*(w-20)/7,cellRight=x+10+(k+1)*(w-20)/7;
-                const bool active=k>=4 || !processor.macroTargets(k).isEmpty();
-                Theme::fittedText(g,labels[k],{cellLeft,y+38,cellRight-cellLeft,22},13.f,active?Theme::white:Theme::muted,true,juce::Justification::centred);
+                Theme::fittedText(g,labels[k],{cellLeft,y+38,cellRight-cellLeft,22},13.f,Theme::white,true,juce::Justification::centred);
                 if(k<4){
-                    const auto raw=processor.state.getRawParameterValue("macro"+juce::String(k+1));
-                    Theme::fittedText(g,juce::String(juce::roundToInt(100.f*raw->load()))+"%",
-                        {cellLeft,y+160,cellRight-cellLeft,24},17.f,active?Theme::green:Theme::muted,true,juce::Justification::centred);
-                    if(!active)Theme::text(g,"UNASSIGNED",{cellLeft,y+184,cellRight-cellLeft,12},8.5f,Theme::muted,true,juce::Justification::centred);
+                    Theme::fittedText(g,macro[(size_t)k].getTextFromValue(macro[(size_t)k].getValue()),
+                        {cellLeft,y+160,cellRight-cellLeft,24},17.f,Theme::green,true,juce::Justification::centred);
                 }
             }
             g.setColour(Theme::stroke.withAlpha(.6f));

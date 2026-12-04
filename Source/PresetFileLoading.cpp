@@ -25,11 +25,11 @@ juce::String SkellPresetAudioProcessor::originalSelectionStamp(int slot)const{
     for(int i=0;i<state.state.getNumProperties();++i){const auto key=state.state.getPropertyName(i);if(key.toString().startsWith(prefix)){stream.writeString(key.toString());stream.writeString(state.state.getProperty(key).toString());}}
     return juce::SHA256(stream.getData(),stream.getDataSize()).toHexString();
 }
-juce::Result SkellPresetAudioProcessor::importHostedPreset(int slot,const juce::MemoryBlock& preset){
+juce::Result SkellPresetAudioProcessor::importHostedPreset(int slot,const juce::MemoryBlock& preset,bool preserveClass){
     if(slot<0||slot>=slotCount||!skellpreset::hostedPreset::validBytes(preset))return juce::Result::fail("Invalid VST3 preset.");
     auto path=hosted.getFile(slot);auto identity=hosted.getIdentifier(slot);
     juce::File resolved;juce::String resolvedIdentity;
-    const auto found=presetClass(preset,resolved,resolvedIdentity);
+    const auto found=preserveClass?juce::Result::fail("Load the matching VST3 first."):presetClass(preset,resolved,resolvedIdentity);
     if(found.wasOk()){path=resolved;identity=resolvedIdentity;}
     else if(slotType(slot)!=ExternalVST3||path==juce::File{})return found;
     const bool wasEmpty=slotType(slot)==Empty;
@@ -42,6 +42,19 @@ juce::Result SkellPresetAudioProcessor::importHostedPreset(int slot,const juce::
     for(const auto* field:{"hostState","hostBundle","hostPortableClass","hostPreset"})state.state.removeProperty(juce::String(field)+key,nullptr);
     updateHostLatency();return juce::Result::ok();
 }
+juce::Result SkellPresetAudioProcessor::importOriginalFlPreset(int slot,const juce::File& file){
+    if(slot<0||slot>=slotCount||slotType(slot)!=OriginalFLFX)return juce::Result::fail("Load an original FL effect first.");
+    if(!file.hasFileExtension("fst")||!file.existsAsFile()||file.getSize()<1||file.getSize()>32*1024*1024)return juce::Result::fail("Choose a valid effect FST.");
+    juce::MemoryBlock data;if(!file.loadFileAsData(data))return juce::Result::fail("Could not read effect preset.");
+    const auto* p=(const std::uint8_t*)data.getData();const auto inv=skellpreset::flimport::inspect({p,p+data.getSize()});
+    if(!inv.error.empty()||inv.mixer||inv.records.size()!=1)return juce::Result::fail("Choose a single effect FST.");
+    const auto& record=inv.records.front();const auto id=state.state.getProperty(slotPrefix(slot)+"originalFLId").toString();
+    if(!record.name.empty()&&juce::String(record.name)!=id)return juce::Result::fail("This preset belongs to a different FL effect.");
+    if(record.payload.empty()||record.payload.size()>skellpreset::isolated::maxStateBytes)return juce::Result::fail("Invalid original FL state.");
+    for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==id)
+        return loadOriginalFL(slot,effect,juce::MemoryBlock(record.payload.data(),record.payload.size()).toBase64Encoding());
+    return juce::Result::fail("This original effect is no longer installed.");
+}
 juce::Result SkellPresetAudioProcessor::useImportedOriginalFL(int slot){
     if(slot<0||slot>=slotCount)return juce::Result::fail("Invalid effect slot.");
     const auto effect=skellpreset::flimport::effectForModule(slotType(slot));
@@ -49,7 +62,35 @@ juce::Result SkellPresetAudioProcessor::useImportedOriginalFL(int slot){
     std::vector<std::uint8_t> bytes;
     if(auto nativeState=skellpreset::nativeFl::decode(slotType(slot),state.state.getProperty(slotPrefix(slot)+"nativeFlState").toString()))bytes=nativeState->original;
     else if(auto delayState=skellpreset::nativeDelay::decode(slotType(slot),nativeDelayStateForUI(slot)))bytes=delayState->bytes;
-    else if(state.state.getProperty(slotPrefix(slot)+"importedFLName").toString()==skellpreset::flimport::label(effect)){
+    else if(effect==skellpreset::flimport::Effect::chorus){
+        using C=skellpreset::studio::Chorus;C::Values values{};
+        if(slotType(slot)==NativeChorusFX){for(int k=0;k<C::parameterCount;++k)values[(size_t)k]=juce::roundToInt(rawSlots[(size_t)slot].chorusRaw[(size_t)k]->load()*C::maxima[(size_t)k]);}
+        else {C controls;controls.set(.08f+3.9f*getSlotParam(slot,0),1.f+10.f*getSlotParam(slot,1),2.f+3.f*getSlotParam(slot,2),getSlotParam(slot,3));values=controls.raw();}
+        bytes.resize(52);skell::state::put32(bytes,0,1);for(int k=0;k<C::parameterCount;++k)skell::state::put32(bytes,4+4*(size_t)k,values[(size_t)k]);
+    }else if(effect==skellpreset::flimport::Effect::flangus){
+        skellpreset::dsp::NativeFlangus::State values{};
+        for(int k=0;k<8;++k)values[(size_t)k]=skellpreset::dsp::NativeFlangus::raw(k,(usesPreciseFlangus(slot)?rawSlots[(size_t)slot].flangusRaw[(size_t)k]:rawSlots[(size_t)slot].p[(size_t)k])->load());
+        const auto encoded=skell::private_research::FlangusAdapter::encodeState(values);bytes.assign(encoded.begin(),encoded.end());
+    }else if(effect==skellpreset::flimport::Effect::compressor){
+        bytes.resize(36);skell::state::put32(bytes,0,3);
+        for(int k=0;k<6;++k)skell::state::put32(bytes,4+4*(size_t)k,skellpreset::dsp::FlCompressor::raw(k,rawSlots[(size_t)slot].nativeCompRaw[(size_t)k]->load()));
+        skell::state::put32(bytes,28,1);skell::state::put32(bytes,32,0);
+    }else if(effect==skellpreset::flimport::Effect::eq2){
+        const auto& raw=rawSlots[(size_t)slot];
+        if(raw.studioEqOn[7]->load()>.5f)return juce::Result::fail("The original FL EQ has seven bands. Disable band eight before transferring the current settings.");
+        bytes.resize(354);skell::state::put32(bytes,0,8);int mask=0;
+        constexpr int kinds[]{6,3,1,5,7,4,2};
+        for(int k=0;k<7;++k){const auto i=(size_t)k;const int kind=juce::jlimit(0,6,juce::roundToInt(raw.studioEqKind[i]->load()));
+            if(raw.studioEqDynamic[i]->load()>0.f)return juce::Result::fail("Disable dynamic EQ bands before transferring to the original static FL EQ.");
+            const int flKind=kinds[kind];const float q=raw.q[i]->load();double width=q;
+            if(flKind>=1&&flKind<=4){const double actual=.35*std::pow(12.,(double)q);width=1.-std::cbrt(std::max(0.,(actual*std::sqrt(2.)-.1)/9.9));}
+            const auto put=[&](int group,int value){skell::state::put32(bytes,4+4*(i+7*(size_t)group),value);};
+            put(0,juce::roundToInt((getSlotParam(slot,k*2+1)-.5f)*3600.f));put(1,juce::roundToInt(getSlotParam(slot,k*2)*65536.f));
+            put(2,juce::roundToInt(std::clamp(width,0.,1.)*65536.));put(3,flKind);put(4,juce::jlimit(-3,3,juce::roundToInt(raw.studioEqSlope[i]->load())));
+            if(raw.studioEqOn[i]->load()>.5f)mask|=1<<k;
+        }
+        skell::state::put32(bytes,0x13e,mask);
+    }else if(state.state.getProperty(slotPrefix(slot)+"importedFLName").toString()==skellpreset::flimport::label(effect)){
         juce::MemoryBlock raw;const auto text=state.state.getProperty(slotPrefix(slot)+"importedFLState").toString();
         if(skellpreset::stateEncoding::declaredSize(text.toRawUTF8(),1,4096)&&raw.fromBase64Encoding(text)&&raw.toBase64Encoding()==text){const auto* p=(const std::uint8_t*)raw.getData();bytes.assign(p,p+raw.getSize());}
     }else if(auto source=skellpreset::flimport::decodeMixerArchive(state.state.getProperty("originalFlMixer").toString())){

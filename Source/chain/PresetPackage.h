@@ -82,6 +82,7 @@ struct Document {
     bool micTubeOn=false;
     float micTubeGain=0.f,micTubeDrive=0.f,micTubeAir=0.f,micTubeTrim=0.f;
     std::array<float, 8> macros {{.5f,.5f,.5f,.5f,.5f,.5f,.5f,.5f}};
+    std::array<float,4> rackSound{}; // optional centered post-rack controls
     std::array<Slot, slotCount> slots = [] {
         std::array<Slot, slotCount> result {};
         for (int i = 0; i < slotCount; ++i)

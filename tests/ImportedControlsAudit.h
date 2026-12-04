@@ -27,6 +27,13 @@ inline bool auditImportedControls(SkellPresetAudioProcessor& p,SkellPresetAudioP
             const auto shot=skellcore::ui::headless::capture(editor,1168,688);
             ok&=shot.image.isValid()&&skellcore::ui::headless::writePng(shot.image,folder.getChildFile("imported-maximus-page6-100.png"));
         }
+        if(type<=56){
+            auto* live=dynamic_cast<juce::TextButton*>(find(find,editor,"native-recording"));if(!live||!live->isVisible())return false;
+            const int before=p.getLatencySamples();live->onClick();if(!p.nativeFlRecording(0)||p.getLatencySamples()>before)return false;
+            const auto shot=skellcore::ui::headless::capture(editor,1168,688);
+            ok&=shot.image.isValid()&&skellcore::ui::headless::writePng(shot.image,folder.getChildFile("native-recording-"+juce::String(type)+"-100.png"));
+            live->onClick();if(p.nativeFlRecording(0)||p.getLatencySamples()!=before)return false;
+        }
         const auto package=folder.getChildFile("control-recall-"+juce::String(type)+".skellpreset");
         if(p.exportPreset(package).failed()||p.importPreset(package).failed()||p.nativeFlControls(0)[0].value!=value)return false;
         if(!package.deleteFile())return false;

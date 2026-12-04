@@ -218,7 +218,7 @@ private:
     // adapter; the user-facing selector is the searchable native overlay.
     juce::ComboBox moduleBox;
     SkellSlotPowerDot slotPower;
-    skellpreset::flimport::ImportIcon flImport;
+    juce::TextButton flImport{"IMPORT PRESET"};
     std::array<juce::Slider,10> nativeDelayControls;
     std::array<juce::TextButton,6> nativeFlPages;
     juce::TextButton useOriginal{"USE ORIGINAL FL"};
