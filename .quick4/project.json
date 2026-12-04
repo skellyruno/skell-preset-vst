@@ -8,7 +8,7 @@
   "target": "SkellPresetUIRenderer",
   "option": "SKELL_PRESET_BUILD_UI_RENDERER",
   "juce_tag": "8.0.12",
-  "verification": "Windows native build and 113 regressions passed; exact f31bb809e0fedc4b09fbb1753303ec9e0fa2e08f local Quick4 passed with 92 real editor captures. Final shipping module passed pluginval level 5. See docs/WORKFLOW_FINISHUP_2026-12-03.md; owner FL Studio acceptance remains separate.",
+  "verification": "Windows native build and 116 regressions passed; exact 1a45b75b7635d77170bc7fbf4a0958db119f1480 local Quick4 passed with 108 real editor captures. Final shipping module passed pluginval level 5. FL26 owner fixtures, large Convolver state, Auto-Tune Pro and offline PDC passed. See docs/LATENCY_FL26_VALIDATION_2026-12-04.md; physical FL Studio acceptance remains separate.",
   "preset_protocol": "current",
   "extended": false,
   "save_test": false

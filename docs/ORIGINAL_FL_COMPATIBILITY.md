@@ -1,7 +1,10 @@
 # Original FL Studio compatibility â€” local development evidence
 
-Windows x64, installed FL Studio 2025, pinned Studio SDK host
-`e215efa9845b8eb07c59801ce68472d20df443cf`, protocol 4, 48 kHz stereo.
+For the current protocol-6, 2 MiB worker, adaptive latency and FL26 preset
+restoration evidence, see [the December 4 validation report](LATENCY_FL26_VALIDATION_2026-12-04.md).
+The measurements below are historical: Windows x64, installed FL Studio 2025,
+pinned Studio SDK host `e215efa9845b8eb07c59801ce68472d20df443cf`, protocol 4,
+48 kHz stereo.
 
 The newer main-rack worker supports offline rendering. Limiter, Love Philter,
 Delay 3 and Reeverb 2 passed sample-identical offline/live-path comparisons and
