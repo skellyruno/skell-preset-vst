@@ -1,4 +1,5 @@
 #pragma once
+#include "../Source/host/IsolatedAudioTransport.h"
 // Actual native archive reader/writer regression; all opaque bytes are synthetic.
 static void largeStateCases(const juce::File& dir){
     namespace P=skellpreset::package;
@@ -52,8 +53,8 @@ static void largeStateCases(const juce::File& dir){
     source.stereoSeparation=97;
     check(P::write(path,source).failed(),"Writer rejects invalid stereo separation before overwrite");
     juce::MemoryBlock after;path.loadFileAsData(after);check(before==after,"Failed overwrite preserves existing archive byte-for-byte");
-    source.stereoSeparation=0;juce::MemoryBlock tooBig(1024*1024+1,true);source.slots[0].originalFLState=tooBig.toBase64Encoding();
-    check(P::write(path,source).failed(),"Reject native state beyond 1 MiB without truncation");
+    source.stereoSeparation=0;juce::MemoryBlock tooBig(skellpreset::isolated::maxStateBytes+1,true);source.slots[0].originalFLState=tooBig.toBase64Encoding();
+    check(P::write(path,source).failed(),"Reject native state beyond 2 MiB without truncation");
     after.reset();path.loadFileAsData(after);check(before==after,"Oversized-state failure preserves the working preset");
     P::Document match;match.activeSlotCount=16;
     const auto recipe=nativeMatchedVocalFixture()+juce::String::repeatedString(" ",20000);

@@ -66,7 +66,11 @@ inline Vst3PresetCandidate makeVst3PresetCandidate(const Record& r) {
     Bytes out;out.reserve(96+comp.size+ctrl.size);
     text(out,"VST3",4);put(out,1,4);
     constexpr char hex[]="0123456789ABCDEF";
-    for(std::size_t i=0;i<id.size;++i){const auto x=b[id.offset+i];out.push_back(hex[x>>4]);out.push_back(hex[x&15]);}
+    // FL's Windows wrapper stores a COM-layout TUID. Standard .vstpreset
+    // class strings use FUID::toString: GUID Data1/Data2/Data3 are numeric
+    // fields, while the final eight bytes retain their original order.
+    constexpr std::size_t canonical[]{3,2,1,0,5,4,7,6,8,9,10,11,12,13,14,15};
+    for(const auto i:canonical){const auto x=b[id.offset+i];out.push_back(hex[x>>4]);out.push_back(hex[x&15]);}
     const std::uint64_t list=48+comp.size+ctrl.size;
     put(out,list,8);
     out.insert(out.end(),b.begin()+comp.offset,b.begin()+comp.offset+comp.size);

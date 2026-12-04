@@ -1185,9 +1185,9 @@ juce::Result SkellPresetAudioProcessor::loadHostedVST3(int slot,const juce::File
     const auto key=juce::String(slot+1);
     const auto savedBundle=state.state.getProperty("hostBundle"+key).toString();
     const auto savedClass=state.state.getProperty("hostPortableClass"+key).toString();
-    const bool selectedDifferentClass=scanned&&skellpreset::host::HostedVST3::classKey(*scanned)==identifier
-        &&!skellpreset::host::HostedVST3::matchesClass(*scanned,savedClass);
-    const bool relink=!hosted.get(slot)&&savedBundle.isNotEmpty()&&!selectedDifferentClass;
+    const bool relink=!hosted.get(slot)&&savedBundle.isNotEmpty();
+    if(relink&&scanned&&!skellpreset::host::HostedVST3::matchesClass(*scanned,savedClass))
+        return juce::Result::fail("This VST3 class does not match the missing effect. Its saved settings were retained.");
     const auto preset=relink?hostedPreset::decode(state.state.getProperty("hostPreset"+key).toString()):std::optional<juce::MemoryBlock>{};
     if(relink&&!preset)return juce::Result::fail("Saved VST3 preset is invalid. Existing state was retained.");
     const auto wanted=relink?savedClass:identifier;

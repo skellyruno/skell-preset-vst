@@ -16,7 +16,7 @@ static Record fixture(bool controller=true){
 int main(){
     for(bool controller:{false,true}){
         const auto r=fixture(controller);auto result=makeVst3PresetCandidate(r);assert(result.error.empty());const auto& b=result.bytes;
-        assert(std::string(b.begin(),b.begin()+4)=="VST3");assert(std::string(b.begin()+8,b.begin()+40)=="000102030405060708090A0B0C0D0E0F");
+        assert(std::string(b.begin(),b.begin()+4)=="VST3");assert(std::string(b.begin()+8,b.begin()+40)=="030201000504070608090A0B0C0D0E0F");
         assert(u32(b,40)==(controller?53:51));assert(b[48]==9&&b[49]==8&&b[50]==7);
         const auto list=u32(b,40);assert(std::string(b.begin()+list,b.begin()+list+4)=="List");assert(u32(b,list+4)==(controller?2u:1u));
         assert(u32(b,list+12)==48&&u32(b,list+20)==3);
