@@ -1121,7 +1121,7 @@ void SlotEditor::syncEmbeddedEditor(){
     }
     originalEditor.reset();
     if(processor.slotType(slot)!=SkellPresetAudioProcessor::ExternalVST3){
-        releaseEmbeddedEditor();return;
+        releaseEmbeddedEditor();originalEditorDetached=false;return;
     }
     auto* instance=processor.hostedVST3InstanceForUI(slot);
     if(embeddedHost==instance && embeddedEditor){layoutEmbeddedEditor();return;}
@@ -1130,7 +1130,7 @@ void SlotEditor::syncEmbeddedEditor(){
        installedBrowser.isVisible() || hostedClassMenuOpen)return;
     if(!instance || !instance->hasEditor())return;
     // Do not take an editor already displayed by a floating host window.
-    if(instance->getActiveEditor()!=nullptr)return;
+    if(instance->getActiveEditor()!=nullptr){originalEditorDetached=true;return;}
     auto* view=instance->createEditorIfNeeded();
     if(!view)return; // unsupported editor remains usable via window fallback
     embeddedHost=instance;

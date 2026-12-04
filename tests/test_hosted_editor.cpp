@@ -47,6 +47,8 @@ int main(int argc,char** argv){
                 auto button=[&](const juce::String& text){juce::Button* found=nullptr;
                     auto visit=[&](auto&& self,juce::Component& c)->void{if(auto* b=dynamic_cast<juce::Button*>(&c))if(b->isShowing()&&b->getButtonText()==text)found=b;for(auto* child:c.getChildren())self(self,*child);};visit(visit,*editor);return found;};
                 auto* detach=button("DETACH UI");if(!detach)return 12;detach->onClick();
+                // A floating editor remains reattachable after rack navigation.
+                editor->selectRackSlotForScreenshot(1,0);editor->selectRackSlotForScreenshot(0,0);
                 if(!pumpNativeAuditUntil([&]{return button("REATTACH UI")!=nullptr;}))return 13;
                 button("REATTACH UI")->onClick();
                 if(!pumpNativeAuditUntil([&]{return plugin->getActiveEditor()!=nullptr&&plugin->getActiveEditor()->isShowing()&&button("DETACH UI")!=nullptr;}))return 14;
