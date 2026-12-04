@@ -116,5 +116,12 @@ int main(int argc,char** argv){
         }
         if(found!=4)return 5;
     }
-    std::puts("PASS native FL engine validation");
+    for(int type:{54,55,56}){
+        auto state=nativeFlFixture::make(type);const auto original=state.original,bank=state.bank;state.recording=true;
+        for(double rate:{44100.,48000.,96000.,192000.}){
+            std::string error;auto engine=nativeFl::prepare(state,rate,512,error);
+            if(!engine||engine->latency()!=0||state.original!=original||state.bank!=bank){std::fprintf(stderr,"Recording mode type=%d rate=%g failed: %s\n",type,rate,error.c_str());return 31;}
+        }
+    }
+    std::puts("PASS native FL engine validation and reversible zero-lookahead recording mode");
 }

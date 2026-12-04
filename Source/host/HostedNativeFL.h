@@ -30,6 +30,7 @@ public:
     }
 
     juce::Result load(int,const nativecatalog::Effect&,double,const juce::String& payload={});
+    void setBlockSize(int) noexcept;
     juce::Result restore(int,const OriginalFLState&,double);
     void detach(int);void detachAll();void poll(int budget=65536);
     // Non-realtime preparation only: fresh native state, new-rate workers,

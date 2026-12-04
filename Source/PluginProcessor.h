@@ -70,6 +70,8 @@ public:
     }
     bool nativeFlReady(int slot) {return nativeFlEffects.ready(slot,slotType(slot));}
     std::vector<skellpreset::nativeFl::Control> nativeFlControls(int slot)const;
+    juce::Result setNativeFlRecording(int slot,bool enabled);
+    bool nativeFlRecording(int slot)const;
     juce::Result editNativeFlControl(int slot,int index,int value,const std::vector<std::uint8_t>& bank={});
     bool nativeDelayReady(int slot) const noexcept {return nativeDelays.ready(slot);}
     juce::String nativeDelayStateForUI(int slot) const;

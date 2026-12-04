@@ -12,6 +12,7 @@ struct State {
     // Soundgoodizer's selected A-D bank, read from the owner's installation.
     // Never bundle factory bank data in the plugin or the repository.
     std::vector<std::uint8_t> bank;
+    bool recording=false; // explicit zero-lookahead monitoring; source bytes retained
 };
 class Engine {
 public:

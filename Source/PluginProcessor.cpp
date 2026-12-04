@@ -704,6 +704,7 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     micGateWet.reset(rate,.020);
     micGateWet.setCurrentAndTargetValue(rawMic.gateOn->load()>.5f?1.f:0.f);
     hosted.prepare(rate,hostChunkCapacity);
+    originalFL.setBlockSize(samplesPerBlock);
     pendingNativeDelayRestore.store(false);restoreNativeDelays();
     pendingNativeFlRestore.store(false);restoreNativeFl();
     pendingNativeMatchRestore.store(false);restoreNativeMatch();
@@ -1314,6 +1315,22 @@ juce::Result SkellPresetAudioProcessor::editNativeFlControl(int slot,int index,i
     namespace F=skellpreset::nativeFl;
     auto saved=F::decode(slotType(slot),state.state.getProperty(slotPrefix(slot)+"nativeFlState").toString());std::string error;
     if(!saved||!F::editControl(*saved,index,value,bank,error))return juce::Result::fail(error.empty()?"Native state unavailable.":error);
+    int budget=hostingLatencyBudget()-hosted.latencyTotal();
+    for(int i=0;i<slotCount;++i)budget+=nativeFlEffects.latency(i,slotType(i));
+    if(!nativeFlEffects.replaceOne(slot,*saved,rate,hostChunkCapacity,error,juce::jlimit(0,65536,budget)))return juce::Result::fail(error);
+    state.state.setProperty(slotPrefix(slot)+"nativeFlState",F::encode(*saved),nullptr);updateHostLatency();return juce::Result::ok();
+}
+bool SkellPresetAudioProcessor::nativeFlRecording(int slot)const{
+    if(slot<0||slot>=slotCount)return false;
+    const auto saved=skellpreset::nativeFl::decode(slotType(slot),state.state.getProperty(slotPrefix(slot)+"nativeFlState").toString());
+    return saved&&saved->recording;
+}
+juce::Result SkellPresetAudioProcessor::setNativeFlRecording(int slot,bool enabled){
+    if(slot<0||slot>=slotCount||slotType(slot)<54||slotType(slot)>56)return juce::Result::fail("Recording mode is available for native Limiter, Maximus and Soundgoodizer.");
+    namespace F=skellpreset::nativeFl;
+    auto saved=F::decode(slotType(slot),state.state.getProperty(slotPrefix(slot)+"nativeFlState").toString());
+    if(!saved)return juce::Result::fail("Import settings first.");
+    saved->recording=enabled;std::string error;
     int budget=hostingLatencyBudget()-hosted.latencyTotal();
     for(int i=0;i<slotCount;++i)budget+=nativeFlEffects.latency(i,slotType(i));
     if(!nativeFlEffects.replaceOne(slot,*saved,rate,hostChunkCapacity,error,juce::jlimit(0,65536,budget)))return juce::Result::fail(error);

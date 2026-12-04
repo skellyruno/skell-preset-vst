@@ -38,6 +38,7 @@ int main(int argc,char** argv){
     for(const auto& e:found)if(nativecatalog::displayPath(e.name)==wanted)selected=&e;
     if(!selected){std::fprintf(stderr,"MISSING %s\n",wanted.toRawUTF8());return 3;}
     host::HostedNativeFL rack;
+    for(int arg=2;arg<argc;++arg)if(juce::String(argv[arg])=="--low-latency")rack.setBlockSize(128);
     auto result=rack.load(0,*selected,48000.);
     if(result.failed()||!waitOnline(rack)){std::fprintf(stderr,"LOAD FAILED %s: %s / %s\n",wanted.toRawUTF8(),result.getErrorMessage().toRawUTF8(),rack.status(0).toRawUTF8());return 4;}
     double energy=0.;int finite=0;

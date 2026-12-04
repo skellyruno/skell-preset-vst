@@ -152,6 +152,16 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     addAndMakeVisible(slotPower);
     addChildComponent(flImport);flImport.onClick=[this]{chooseFlImport();};
     addChildComponent(useOriginal);useOriginal.setTooltip("Open this effect's installed original FL plugin using imported settings. Undo retains the native version.");
+    addChildComponent(nativeRecording);
+    nativeRecording.setTooltip("Zero-lookahead monitoring for recording. Changes transient response; keeps the imported settings intact. Switch off to restore the full-lookahead sound.");
+    nativeRecording.setClickingTogglesState(false);
+    nativeRecording.onClick=[this]{
+        if(onBeforeNativeEdit)onBeforeNativeEdit();
+        const auto result=processor.setNativeFlRecording(slot,!processor.nativeFlRecording(slot));
+        if(onAfterNativeEdit)onAfterNativeEdit();
+        if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());
+        refreshIfChanged();
+    };
     useOriginal.onClick=[this]{const auto result=processor.useImportedOriginalFL(slot);if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());};
     nativeDelayIndices.fill(-1);
     for(std::size_t k=0;k<nativeDelayControls.size();++k){
@@ -1890,6 +1900,10 @@ void SlotEditor::refreshIfChanged() {
     if(type==SkellPresetAudioProcessor::ExternalVST3)slotPower.setTooltip(processor.hostedVST3AudioStatus(slot));
     flImport.setVisible(type==SkellPresetAudioProcessor::ExternalVST3 || skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     useOriginal.setVisible(skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
+    nativeRecording.setVisible(type>=54&&type<=56);
+    nativeRecording.setEnabled(processor.nativeFlReady(slot));
+    nativeRecording.setToggleState(processor.nativeFlRecording(slot),juce::dontSendNotification);
+    nativeRecording.setButtonText(processor.nativeFlRecording(slot)?"LOW LATENCY: ON":"LOW LATENCY: OFF");
     refreshNativeDelayControls(type);
     const bool preciseFlangus=processor.usesPreciseFlangus(slot);
     bool changed=!graphSnapshotValid || type!=lastType || powerOn!=lastPowerOn || preciseFlangus!=lastPreciseFlangus;
@@ -2203,6 +2217,7 @@ void SlotEditor::resized() {
     slotPower.setBounds(843,22,40,40);
     flImport.setBounds(792,27,46,31);
     useOriginal.setBounds(630,27,152,31);
+    nativeRecording.setBounds(634,103,208,28);
     layoutNativeDelayControls(processor.slotType(slot));
     layoutParameterControls(processor.slotType(slot));
 }

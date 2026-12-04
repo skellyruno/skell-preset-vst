@@ -7,10 +7,10 @@
 #include <cmath>
 #include <type_traits>
 namespace skellpreset::isolated {
-constexpr std::uint32_t magic=0x534b464c,version=4,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
+constexpr std::uint32_t magic=0x534b464c,version=5,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
 constexpr std::uint32_t maxStateBytes=1024*1024;
-// Protocol 4: native workers keep the established live sleep/poll behavior;
-// only explicitly offline processing switches to request-event waits.
+// Protocol 5 negotiates a 128–512-frame packet from the actual host buffer.
+// Live packets wake the worker without waiting in the audio callback.
 constexpr std::uint32_t playingFlag=1,offlineFlag=2;
 enum : std::uint32_t { stateIdle,stateSave,stateSaving,stateSaved,stateRestore,stateRestoring,stateRestored,stateError };
 enum : std::uint32_t { vacant,submitted,working,completed };
@@ -33,11 +33,12 @@ struct alignas(4) Shared {
     std::uint32_t stateSize=0;
     std::array<std::uint8_t,maxStateBytes> stateData{};
     std::atomic<std::uint32_t> sdkVersion{0};
+    std::uint32_t blockFrames=quantum; // immutable after worker launch
 };
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 static_assert(sizeof(std::atomic<std::uint32_t>)==4 && alignof(std::atomic<std::uint32_t>)==4);
 static_assert(std::is_standard_layout<Shared>::value && offsetof(Shared,audio)==44);
-static_assert(sizeof(Slot)==8200 && offsetof(Shared,stateCommand)==32844 && sizeof(Shared)==1081432);
+static_assert(sizeof(Slot)==8200 && offsetof(Shared,stateCommand)==32844 && sizeof(Shared)==1081436);
 // Wrap-safe elapsed time; the caller runs on the message thread.
 class WorkerWatchdog {
     std::uint32_t lastBeat=0,lastTime=0;
@@ -74,24 +75,30 @@ inline bool hasCompleted(const Shared& s,std::uint32_t sequence) noexcept {
 class AudioEndpoint {
     std::array<float,quantum*2> input{},wet{};
     std::array<float,(delayFrames+maxPluginLatency)*2> dry{};
-    std::uint32_t packet=0,offset=0,head=0,filled=0,latency=0,dryFilled=0;
+    std::uint32_t packet=0,offset=0,head=0,filled=0,latency=0,dryFilled=0,packetFrames=quantum;
     bool validWet=false,attached=false;
     bool smoothing=false;
     float wetBlend=0.f;
 public:
-    void reset(std::uint32_t pluginLatency,bool smooth=false) noexcept {
+    void reset(std::uint32_t pluginLatency,bool smooth=false,std::uint32_t frames=quantum) noexcept {
+        packetFrames=std::clamp(frames,128u,quantum);
         packet=offset=head=filled=0;latency=std::min(pluginLatency,maxPluginLatency);
         // Reset the history logically, without clearing a half-MiB ring in
         // the first audio callback when a new worker becomes available.
         validWet=attached=false;dryFilled=missed=0;
         smoothing=smooth;wetBlend=0.f;lastResidualL=lastResidualR=0.f;received=0;
     }
-    std::uint32_t totalLatency() const noexcept {return delayFrames+latency;}
+    std::uint32_t totalLatency() const noexcept {return packetFrames*2+latency;}
     std::uint32_t missingPackets() const noexcept {return missed;}
     std::uint32_t receivedPackets()const noexcept{return received;}
     void process(Shared& s,float* l,float* r,std::uint32_t frames) noexcept {
         const auto noWait=[](std::uint32_t){return false;};const auto noSignal=[]{};
         (void)processPackets<false>(s,l,r,frames,noWait,noSignal);
+    }
+    template<class Notify>
+    void processNotified(Shared& s,float* l,float* r,std::uint32_t frames,const Notify& notify) noexcept {
+        const auto noWait=[](std::uint32_t){return false;};
+        (void)processPackets<false>(s,l,r,frames,noWait,notify);
     }
     // Only an explicitly non-realtime caller may supply a bounded worker
     // wait. Keep identical packet timing/PDC across live and offline modes.
@@ -102,7 +109,7 @@ public:
 private:
     template<bool Offline,class Await,class Notify>
     bool processPackets(Shared& s,float* l,float* r,std::uint32_t frames,const Await& await,const Notify& notify) noexcept {
-        const bool healthy=s.status.load(std::memory_order_acquire)==online&&s.latency.load(std::memory_order_acquire)==latency;
+        const bool healthy=s.status.load(std::memory_order_acquire)==online&&s.latency.load(std::memory_order_acquire)==latency&&s.blockFrames==packetFrames;
         if constexpr(Offline)if(!healthy)return false;
         for(std::uint32_t n=0;n<frames;++n){
             if(offset==0){
@@ -141,14 +148,14 @@ private:
                 if(useWet){lastResidualL=wet[k]-dl;lastResidualR=wet[k+1]-dr;}
                 l[n]=dl+lastResidualL*wetBlend;r[n]=dr+lastResidualR*wetBlend;
             }else{l[n]=useWet?wet[k]:dl;r[n]=useWet?wet[k+1]:dr;}
-            if(++offset==quantum){
+            if(++offset==packetFrames){
                 if(healthy&&attached){
                     bool accepted=false;
                     for(auto& slot:s.audio){
                         if(slot.state.load(std::memory_order_acquire)!=vacant)continue;
                         slot.sequence=packet;slot.input=input;
                         slot.state.store(submitted,std::memory_order_release);accepted=true;
-                        if constexpr(Offline)notify();
+                        notify();
                         break;
                     }
                     if(!accepted){if constexpr(Offline)return false;}

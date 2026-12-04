@@ -7,6 +7,7 @@
 #include <new>
 namespace skellpreset::host {
 struct HostedNativeFL::Impl {
+    std::atomic<unsigned> preferredFrames{isolated::quantum};
     static constexpr const char* offlineError="Offline export failed: original worker stopped, stalled, or returned invalid audio. Output silenced; reload the effect.";
     struct Entry {
         OriginalFLState saved;
@@ -68,6 +69,7 @@ public:
         auto next=std::make_unique<Entry>();next->saved=saved;
         const auto key="Local\\SkellTrial-"+juce::Uuid().toString();
         if(!next->mapping.create(key,static_cast<std::uint32_t>(rate)))return juce::Result::fail("Could not create isolated audio mapping.");
+        next->mapping.shared->blockFrames=preferredFrames.load(std::memory_order_relaxed);
         if(!next->signals.create(key))return juce::Result::fail("Could not create isolated audio signals.");
         if(payload.isNotEmpty()){
             auto bytes=decodePayload(payload);
@@ -227,8 +229,8 @@ public:
             }
             const auto latency=s.latency.load(std::memory_order_acquire);
                         const int allowance=remaining+(previous?previous->latency.load():0);
-            if(latency>isolated::maxPluginLatency||static_cast<int>(isolated::delayFrames+latency)>allowance){s.status.store(isolated::failed);e->process.kill();e->message="Original effect exceeds the combined rack latency budget.";failPending();continue;}
-            const int wanted=static_cast<int>(isolated::delayFrames+latency);
+            if(latency>isolated::maxPluginLatency||static_cast<int>(s.blockFrames*2+latency)>allowance){s.status.store(isolated::failed);e->process.kill();e->message="Original effect exceeds the combined rack latency budget.";failPending();continue;}
+            const int wanted=static_cast<int>(s.blockFrames*2+latency);
             if(pending[slot]){
                 bool installed=false;
                 for(auto& ownedEntry:owned[slot])if(!ownedEntry){
@@ -295,13 +297,13 @@ public:
             if(!e){if(offline){std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);return true;}return false;}
             auto& s=*e->mapping.shared;e->offline.store(offline,std::memory_order_relaxed);
             s.tempoMilli.store(isolated::tempoMilliBpm(bpm),std::memory_order_relaxed);s.playing.store((playing?isolated::playingFlag:0u)|(offline?isolated::offlineFlag:0u),std::memory_order_relaxed);
-            const auto native=static_cast<unsigned>(latency(slot))-isolated::delayFrames;
-            if(e->audioLatency!=native){e->endpoint.reset(native,true);e->audioLatency=native;}
+            const auto native=static_cast<unsigned>(latency(slot))-s.blockFrames*2;
+            if(e->audioLatency!=native){e->endpoint.reset(native,true,s.blockFrames);e->audioLatency=native;}
             if(offline){
                 const bool ok=!e->offlineFailed.load(std::memory_order_relaxed)&&e->endpoint.processOffline(s,l,r,static_cast<unsigned>(n),
                     [&](std::uint32_t sequence){return e->signals.await(s,sequence,e->process);},[&]{e->signals.notify();});
                 if(!ok){std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);if(!e->offlineFailed.exchange(true,std::memory_order_relaxed)){s.quit.store(1,std::memory_order_release);s.status.store(isolated::failed,std::memory_order_release);e->process.kill();}}
-            }else e->endpoint.process(s,l,r,static_cast<unsigned>(n));
+            }else e->endpoint.processNotified(s,l,r,static_cast<unsigned>(n),[&]{e->signals.notify();});
             e->received.store(e->endpoint.receivedPackets(),std::memory_order_relaxed);e->missed.store(e->endpoint.missingPackets(),std::memory_order_relaxed);return true;
            #else
             juce::ignoreUnused(slot,l,r,n,bpm,playing,offline);return false;
@@ -340,6 +342,7 @@ public:
 };
 HostedNativeFL::HostedNativeFL():impl(std::make_unique<Impl>()){}
 HostedNativeFL::~HostedNativeFL()=default;
+void HostedNativeFL::setBlockSize(int frames)noexcept{impl->preferredFrames.store(static_cast<unsigned>(juce::jlimit(128,static_cast<int>(isolated::quantum),frames)),std::memory_order_relaxed);}
 juce::Result HostedNativeFL::load(int s,const nativecatalog::Effect& e,double r,const juce::String& data){return impl->load(s,e,r,data);}
 juce::Result HostedNativeFL::restore(int s,const OriginalFLState& data,double r){return impl->restore(s,data,r);}
 void HostedNativeFL::detach(int s){impl->detach(s);}
@@ -392,7 +395,7 @@ class OriginalEditorView final:public juce::Component,private juce::Timer,privat
             RegisterClassW(&clipping); // Reused across slots; only system-owned code/brushes.
             pane.setHWND(CreateWindowExW(0,clipping.lpszClassName,L"",WS_POPUP|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
                 0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr));
-            if(!pane.getHWND())return;resized();
+            if(!pane.getHWND())return;pane.setVisible(true);pane.updateHWNDBounds();resized();
         }
         const auto area=getPeer()->getAreaCoveredBy(pane);const auto scale=getPeer()->getPlatformScaleFactor();
         if(area!=lastPaneArea||scale!=lastPaneScale){lastPaneArea=area;lastPaneScale=scale;pane.updateHWNDBounds();resized();}
@@ -402,10 +405,23 @@ class OriginalEditorView final:public juce::Component,private juce::Timer,privat
             RECT rect{};auto vendor=GetWindow(child,GW_CHILD);GetWindowRect(vendor?vendor:child,&rect);
             contentWidth=juce::jlimit(100,4096,static_cast<int>(rect.right-rect.left));
             contentHeight=juce::jlimit(100,4096,static_cast<int>(rect.bottom-rect.top));
+            pane.setVisible(true);pane.updateHWNDBounds();
             lastX=lastY=1;PostMessageW(child,WM_APP+1,reinterpret_cast<WPARAM>(pane.getHWND()),0);resized();
         }
         const bool attached=child&&IsWindow(child)&&GetParent(child)==pane.getHWND();
         pane.setVisible(attached);horizontal.setVisible(attached);vertical.setVisible(attached);
+        if(attached){
+            // Reparenting is asynchronous. Measure again after it completes,
+            // rather than retaining the initial hidden/one-pixel pane bounds.
+            pane.updateHWNDBounds();
+            RECT rect{};const auto vendor=GetWindow(child,GW_CHILD);
+            if(vendor&&GetWindowRect(vendor,&rect)){
+                const int w=juce::jlimit(100,4096,static_cast<int>(rect.right-rect.left));
+                const int h=juce::jlimit(100,4096,static_cast<int>(rect.bottom-rect.top));
+                if(w!=contentWidth||h!=contentHeight){contentWidth=w;contentHeight=h;PostMessageW(child,WM_APP+3,0,0);}
+            }
+            resized();
+        }
         getProperties().set("originalEditorAttached",attached&&IsChild(root,child)&&IsWindowVisible(child));
     }
 public:

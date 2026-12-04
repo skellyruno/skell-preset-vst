@@ -222,6 +222,7 @@ private:
     std::array<juce::Slider,10> nativeDelayControls;
     std::array<juce::TextButton,6> nativeFlPages;
     juce::TextButton useOriginal{"USE ORIGINAL FL"};
+    juce::TextButton nativeRecording{"LOW LATENCY"};
     int nativeFlPage=0;
     std::array<juce::Label,10> nativeDelayLabels;
     std::array<int,10> nativeDelayIndices{};

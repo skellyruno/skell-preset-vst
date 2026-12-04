@@ -3,7 +3,7 @@
 // Uses the existing public-SDK host (ItsAlphaNeon / Lemon Studio); no vendor DLL
 // or data is distributed. Load only a selected installed x64 effect.
 #![cfg(windows)]
-use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}, time::Duration};
+use std::{path::PathBuf, ptr, sync::atomic::{AtomicU32,Ordering::*}};
 use os_native::Plugin;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND, LPARAM,LRESULT,WPARAM,WAIT_TIMEOUT},
@@ -14,8 +14,8 @@ use windows_sys::Win32::{
 };
 const Q:usize=512;const SLOTS:usize=4;
 #[repr(C)] struct Slot{state:AtomicU32,sequence:u32,input:[f32;Q*2],output:[f32;Q*2]}
-#[repr(C)] struct Shared{magic:u32,version:u32,rate:u32,parent:u32,status:AtomicU32,latency:AtomicU32,quit:AtomicU32,editor:AtomicU32,heartbeat:AtomicU32,tempo_milli:AtomicU32,playing:AtomicU32,slots:[Slot;SLOTS],state_command:AtomicU32,state_size:u32,state_data:[u8;1048576],sdk_version:AtomicU32}
-const _:()=assert!(std::mem::size_of::<Slot>()==8200&&std::mem::size_of::<Shared>()==1081432);
+#[repr(C)] struct Shared{magic:u32,version:u32,rate:u32,parent:u32,status:AtomicU32,latency:AtomicU32,quit:AtomicU32,editor:AtomicU32,heartbeat:AtomicU32,tempo_milli:AtomicU32,playing:AtomicU32,slots:[Slot;SLOTS],state_command:AtomicU32,state_size:u32,state_data:[u8;1048576],sdk_version:AtomicU32,block_frames:u32}
+const _:()=assert!(std::mem::size_of::<Slot>()==8200&&std::mem::size_of::<Shared>()==1081436);
 unsafe fn failure(s:*mut Shared,message:&str){unsafe{
     let bytes=message.as_bytes();let n=bytes.len().min(508);
     let target=ptr::addr_of_mut!((*s).state_data).cast::<u8>();
@@ -127,6 +127,13 @@ unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT{
             let x=(w as u16) as i16 as i32;let y=((w>>16) as u16) as i16 as i32;
             SetWindowPos(h,ptr::null_mut(),x,y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);return 1;
         }
+        if m==WM_APP+3{
+            let vendor=GetWindow(h,GW_CHILD);let mut rect=std::mem::zeroed();
+            if !vendor.is_null()&&GetWindowRect(vendor,&mut rect)!=0{
+                SetWindowPos(h,ptr::null_mut(),0,0,rect.right-rect.left,rect.bottom-rect.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            }
+            return 1;
+        }
         DefWindowProcW(h,m,w,l)
     }
 }
@@ -137,7 +144,7 @@ unsafe fn editor_window(title:&str)->HWND{unsafe{
     CreateWindowExW(0,class.as_ptr(),wide(title).as_ptr(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,500,ptr::null_mut(),ptr::null_mut(),inst,ptr::null())
 }}
 unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bool{unsafe{
-    if (*s).magic!=0x534b464c||(*s).version!=4||!(8000..=192000).contains(&(*s).rate){return false}
+    if (*s).magic!=0x534b464c||(*s).version!=5||!(8000..=192000).contains(&(*s).rate)||!(128..=Q as u32).contains(&(*s).block_frames){return false}
     let parent=OpenProcess(0x00100000,0,(*s).parent);
     if parent.is_null(){return false}
     OWNER_PID.store((*s).parent,Release);
@@ -204,6 +211,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
     (*s).latency.store(latency,Release);(*s).status.store(1,Release);
     let slots=ptr::addr_of_mut!((*s).slots).cast::<Slot>();
     let mut window:HWND=ptr::null_mut();let mut inter=[0.0f32;Q*2];
+    let frames=(*s).block_frames as usize;
     while (*s).quit.load(Acquire)==0{
         if WaitForSingleObject(parent,0)!=WAIT_TIMEOUT{std::process::exit(0)}
         if (*s).state_command.compare_exchange(1,2,AcqRel,Acquire).is_ok(){
@@ -240,9 +248,9 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
             }
             if found.is_null(){break}
             (*found).state.store(2,Release);
-            ptr::copy_nonoverlapping(ptr::addr_of!((*found).input).cast::<f32>(),inter.as_mut_ptr(),Q*2);
-            if !plugin.eff_render(&mut inter)||plugin.latency()!=latency{failure(s,"Original SDK stopped while rendering, or changed its latency.");return false}
-            ptr::copy_nonoverlapping(inter.as_ptr(),ptr::addr_of_mut!((*found).output).cast::<f32>(),Q*2);
+            ptr::copy_nonoverlapping(ptr::addr_of!((*found).input).cast::<f32>(),inter.as_mut_ptr(),frames*2);
+            if !plugin.eff_render(&mut inter[..frames*2])||plugin.latency()!=latency{failure(s,"Original SDK stopped while rendering, or changed its latency.");return false}
+            ptr::copy_nonoverlapping(inter.as_ptr(),ptr::addr_of_mut!((*found).output).cast::<f32>(),frames*2);
             (*found).state.store(3,Release);
             SetEvent(complete);
         }
@@ -250,9 +258,9 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
         while PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&msg);DispatchMessageW(&msg);}
         plugin.idle();if plugin.stopped().is_some()||plugin.latency()!=latency{return false}
         (*s).heartbeat.fetch_add(1,Release);
-        // Live processing retains a short GUI/heartbeat poll; offline packet
-        // submission wakes this loop immediately, independently of song time.
-        if (*s).playing.load(Relaxed)&2!=0{WaitForSingleObject(request,1);}else{std::thread::sleep(Duration::from_millis(1));}
+        // Both live and offline submissions wake this loop immediately.
+        // The timeout services the vendor GUI and heartbeat while audio is idle.
+        WaitForSingleObject(request,1);
     }
     if !window.is_null(){plugin.dispatch(0,0,0);DestroyWindow(window);}
     drop(plugin);true

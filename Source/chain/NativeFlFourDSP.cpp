@@ -159,9 +159,10 @@ std::unique_ptr<Engine> prepare(const State& state,double sampleRate,int maxBloc
         std::unique_ptr<Engine> result;
         switch(state.kind){
         case Kind::limiter:{
-            const auto decoded=skell::state::decode(skell::state::Kind::limiter,state.original);
+            auto decoded=skell::state::decode(skell::state::Kind::limiter,state.original);
             if(!decoded)return fail("Invalid original Fruity Limiter state.");
             if(decoded->sidechain!=0)return fail("Imported Limiter sidechain routing is not bound yet.");
+            if(state.recording)decoded->controls[3]=0;
             result=std::make_unique<Dynamics>(*decoded,sampleRate);break;
         }
         case Kind::maximus:case Kind::soundgoodizer:{
@@ -175,7 +176,14 @@ std::unique_ptr<Engine> prepare(const State& state,double sampleRate,int maxBloc
                 if(mix<0||mix>1000||state.bank.empty())return fail("Soundgoodizer needs its original A-D bank data.");
             } else if(!state.bank.empty())return fail("Unexpected Maximus bank data.");
             if(!multibandState(sg?state.bank:state.original))return fail("Invalid Maximus control ranges or state version.");
-            auto preset=lynx::hlfx::makeMaximusPreset(sg?state.bank:state.original,
+            auto renderState=sg?state.bank:state.original;
+            if(state.recording){
+                auto blob=lynx::maximusfx::pack({sg?lynx::hlfx::MaximusBuild::soundgoodizer:lynx::hlfx::MaximusBuild::shared,-1,renderState});
+                for(int control:{4,52})blob=lynx::maximusfx::withStateParam(blob,control,0);
+                const auto changed=lynx::maximusfx::unpack(blob);if(!changed)return fail("Recording-mode state unavailable.");
+                renderState=changed->state;
+            }
+            auto preset=lynx::hlfx::makeMaximusPreset(renderState,
                 sg?lynx::hlfx::MaximusBuild::soundgoodizer:lynx::hlfx::MaximusBuild::shared);
             if(!preset)return fail("Unsupported or corrupt Maximus curve/state data.");
             if(mix<0)mix=lynx::hlfx::maximusMixParameter(*preset);
