@@ -112,6 +112,15 @@ Worker SHA-256:
 
 ## Remaining acceptance
 
+The first remote Windows run stopped at the intentional Intelligence source-blob
+guard before compiling. Re-audited the processor/package changes: the fixed EQ
+and compressor physical mappings and BasicDSP implementation remain unchanged,
+legacy macros are neutral at .5, and the new post-rack controls default to exact
+zero bypass. Refreshed the reviewed source fingerprints, also pinning
+RackSoundControls.h. Rebuilt the fixed-parameter DLL with warnings as errors:
+46 analysis tests, four export tests and 46 Node checks passed locally. This
+metadata correction does not change the packaged product binary.
+
 The build is a development preview. Physical FL Studio scan/playback/export,
 immediate host-project save after vendor edits, full native transport/automation,
 sidechains, Vocodex carrier routing and long DAW sessions remain acceptance gates.
