@@ -1807,6 +1807,11 @@ void SlotEditor::refreshNativeDelayControls(int type){
         if(changed)nativeFlPage=0;
         if(!changed&&encoded==nativeDelayUiState)return;
         nativeDelayUiSlot=slot;nativeDelayUiType=type;nativeDelayUiState=encoded;nativeDelayIndices.fill(-1);
+        // Decoding validates/builds Maximus curve tables. Do this only when
+        // the serialized state changes, never twice on every animation tick.
+        const bool recording=processor.nativeFlRecording(slot);
+        nativeRecording.setToggleState(recording,juce::dontSendNotification);
+        nativeRecording.setButtonText(recording?"LOW LATENCY: ON":"LOW LATENCY: OFF");
         const auto table=processor.nativeFlControls(slot);const int pages=((int)table.size()+9)/10;
         nativeFlPage=juce::jlimit(0,juce::jmax(0,pages-1),nativeFlPage);
         for(int i=0;i<(int)nativeFlPages.size();++i){auto& b=nativeFlPages[(size_t)i];b.setVisible(pages>1&&i<pages);b.setBounds(58+i*124,136,115,26);b.setColour(juce::TextButton::buttonColourId,i==nativeFlPage?Theme::green.withAlpha(.22f):Theme::panelAlt);b.setColour(juce::TextButton::textColourOffId,Theme::white);}
@@ -1916,8 +1921,6 @@ void SlotEditor::refreshIfChanged() {
     useOriginal.setVisible(skellpreset::flimport::effectForModule(type)!=skellpreset::flimport::Effect::unknown);
     nativeRecording.setVisible(type>=54&&type<=56);
     nativeRecording.setEnabled(processor.nativeFlReady(slot));
-    nativeRecording.setToggleState(processor.nativeFlRecording(slot),juce::dontSendNotification);
-    nativeRecording.setButtonText(processor.nativeFlRecording(slot)?"LOW LATENCY: ON":"LOW LATENCY: OFF");
     refreshNativeDelayControls(type);
     const bool preciseFlangus=processor.usesPreciseFlangus(slot);
     bool changed=!graphSnapshotValid || type!=lastType || powerOn!=lastPowerOn || preciseFlangus!=lastPreciseFlangus;

@@ -25,6 +25,7 @@ inline int fl26EditorInteractionAudit(const juce::File& file){
         heartbeat=juce::Time::getMillisecondCounter();
         std::printf("EDITOR select pass=%d slot=%d type=%d begin\n",pass,slot+1,p->slotType(slot));std::fflush(stdout);
         const auto start=juce::Time::getMillisecondCounter();editor->selectRackSlotForScreenshot(slot,0);
+        std::printf("EDITOR select slot=%d returned in %u ms\n",slot+1,juce::Time::getMillisecondCounter()-start);std::fflush(stdout);
         int ticks=0;
         if(!pumpNativeAuditUntil([&]{heartbeat=juce::Time::getMillisecondCounter();p->refreshHostedLatency();return ++ticks>=80;},5000))return 2;
        #if JUCE_WINDOWS
