@@ -101,7 +101,11 @@ inline int currentOriginalWorkflowAudit(){
             studio::Chorus c;c.set(.08f+3.9f*before.slots[0].params[0],1.f+10.f*before.slots[0].params[1],2.f+3.f*before.slots[0].params[2],before.slots[0].params[3]);
             for(int k=0;k<12;++k)if(skell::state::read32(record.payload,4+4*(size_t)k)!=c.raw()[(size_t)k])return 6;
         }else if(type!=34){const int controls=type==49?12:type==47?8:6;
-            for(int k=0;k<controls;++k)if(std::abs(translated.params[(size_t)k]-before.slots[0].params[(size_t)k])>.003f)return 7;
+            for(int k=0;k<controls;++k){const auto i=(size_t)k;const auto a=translated.params[i],b=before.slots[0].params[i];
+                if(type==47){if(dsp::NativeFlangus::raw(k,a)!=dsp::NativeFlangus::raw(k,b))return 7;}
+                else if(type==53){if(dsp::FlCompressor::raw(k,a)!=dsp::FlCompressor::raw(k,b))return 7;}
+                else if(juce::roundToInt(a*studio::Chorus::maxima[i])!=juce::roundToInt(b*studio::Chorus::maxima[i]))return 7;
+            }
         }
         std::printf("PASS current native settings -> installed original type=%d, no imported FST required\n",type);std::fflush(stdout);
     }

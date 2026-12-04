@@ -9,6 +9,16 @@
 int main(int argc,char** argv) {
     if(argc<2){std::fprintf(stderr,"Expected plugin bundle path\n");return 2;}
     juce::ScopedJuceInitialiser_GUI gui;
+    {
+        using Host=skellpreset::host::HostedVST3;
+        const juce::String a="vst3-class:fuid:0123456789ABCDEF0123456789ABCDEF",b="vst3-class:fuid:FEDCBA9876543210FEDCBA9876543210";
+        juce::OwnedArray<juce::PluginDescription> shell;
+        for(const auto& key:{a,b}){auto* item=new juce::PluginDescription;item->fileOrIdentifier="Shared shell.vst3";item->name=key==a?"Shell A":"Shell B";item->uniqueId=static_cast<int>(*skellpreset::hostedPreset::classHash(key));shell.add(item);}
+        if(Host::chooseEffect(shell,a)!=shell[0]||Host::chooseEffect(shell,b)!=shell[1])return 40;
+        auto* collision=new juce::PluginDescription(*shell[0]);collision->name="Ambiguous hash";shell.add(collision);
+        if(Host::chooseEffect(shell,a)!=nullptr)return 41;
+        std::puts("PASS shared VST3 bundle selects distinct full-FUID classes and rejects ambiguous hashes");
+    }
     // A hosted Skell-Preset would recursively host its own DSP/UI. Reject
     // product-name spelling variants before instantiating external code.
     for(const auto* name:{"Skell-Preset", "SKELLPRESET", "Skell Preset", "Skell_Preset"}) {

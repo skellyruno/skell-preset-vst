@@ -58,6 +58,7 @@ struct WrapperInfo {
     std::string name,vendor,format;Bytes identity;
     std::size_t stateOffset=0,stateSize=0;
     StateSpan vendorData,parameterIds;
+    std::string path; // basename is a discovery hint only; never execute this path
 };
 inline std::optional<WrapperInfo> wrapperInfo(const Record& rec){
     const auto& b=rec.payload;
@@ -91,7 +92,7 @@ inline std::optional<WrapperInfo> wrapperInfo(const Record& rec){
     const auto name=str(0x36,256),vendor=str(0x38,256),path=str(0x37,4096);
     const std::string suffix=vst2?".dll":".vst3";
     if(name.empty()||vendor.empty()||path.size()<suffix.size()||path.compare(path.size()-suffix.size(),suffix.size(),suffix)!=0)return {};
-    WrapperInfo result{name,vendor,vst2?"VST2":"VST3",Bytes(b.begin()+static_cast<std::ptrdiff_t>(id.offset),b.begin()+static_cast<std::ptrdiff_t>(id.offset+id.size)),0,0,{},{}};
+    WrapperInfo result{name,vendor,vst2?"VST2":"VST3",Bytes(b.begin()+static_cast<std::ptrdiff_t>(id.offset),b.begin()+static_cast<std::ptrdiff_t>(id.offset+id.size)),0,0,{},{},path};
     const auto opaque=fields[0x35];
     if(opaque.present&&opaque.size){result.stateOffset=opaque.offset;result.stateSize=opaque.size;}
     if(vst3&&!fields[3].present&&!fields[4].present&&opaque.present){

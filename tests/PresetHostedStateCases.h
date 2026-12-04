@@ -1,7 +1,14 @@
 #pragma once
 #include "../Source/chain/HostedPresetSerialization.h"
+#include "../Source/host/HostedNativeFL.h"
 static void hostedStateCases(const juce::File& dir){
     namespace P=skellpreset::package;namespace H=skellpreset::hostedPreset;
+    {
+        juce::MemoryBlock boundary(skellpreset::isolated::maxStateBytes,true);
+        check(skellpreset::host::HostedNativeFL::decodePayload(boundary.toBase64Encoding()).has_value(),"Native worker accepts a complete 2 MiB state");
+        boundary.setSize(skellpreset::isolated::maxStateBytes+1,true);
+        check(!skellpreset::host::HostedNativeFL::decodePayload(boundary.toBase64Encoding()).has_value(),"Native worker rejects over-capacity state without truncation");
+    }
     {
         P::Document native,recalled;auto& slot=native.slots[0];slot.type=34;slot.importedFLName="Fruity Parametric EQ 2";slot.importedFLState=juce::MemoryBlock("source",6).toBase64Encoding();
         const auto saved=testFile(dir,"mapped-original-source");
@@ -16,6 +23,8 @@ static void hostedStateCases(const juce::File& dir){
     fixture.write("List",4);fixture.writeInt(1);fixture.write("Comp",4);fixture.writeInt64(48);fixture.writeInt64(payload);
     const auto bytes=fixture.getMemoryBlock();const auto encoded=bytes.toBase64Encoding();
     check(H::decode(encoded).has_value(),"Validate bounded standard VST3 envelope");
+    check(H::classHash(H::fullClassKey(bytes)).has_value()&&H::valid("Missing.vst3",H::fullClassKey(bytes),encoded),"Retain full-FUID missing VST3 state");
+    check(!H::valid("Missing.vst3","vst3-class:fuid:FEDCBA9876543210FEDCBA9876543210",encoded),"Reject mismatched full-FUID placeholder metadata");
     P::Document rack;for(int i=0;i<2;++i){auto& s=rack.slots[(size_t)i];s.type=12;s.enabled=true;s.hostBundle="Owned Fixture.vst3";s.hostClass="vst3-class:1234:Owned Fixture";s.hostState=encoded;}
     auto second=bytes;static_cast<char*>(second.getData())[60]^=1;rack.slots[1].hostState=second.toBase64Encoding();
     const auto file=testFile(dir,"large-hosted-rack");P::Document recalled;

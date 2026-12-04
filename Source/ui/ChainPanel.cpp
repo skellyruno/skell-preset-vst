@@ -270,7 +270,8 @@ void ChainPanel::paint(juce::Graphics& g) {
         const bool enabled=on && on->load()>.5f && type!=0;
         const bool focused=selected==slot;
         const bool hovering=hoveredRow==row;
-        const auto face=Theme::panelAlt;
+        const bool missing=processor.missingHostedVST3(slot);
+        const auto face=missing?Theme::panelAlt.interpolatedWith(Theme::red,.13f):Theme::panelAlt;
         g.setGradientFill(juce::ColourGradient(
             face.brighter(focused?.13f:hovering?.085f:.045f),
             box.getTopLeft(),face.darker(row%2?.12f:.18f),
@@ -278,7 +279,7 @@ void ChainPanel::paint(juce::Graphics& g) {
         g.fillRoundedRectangle(box,6.f);
         // A single machined edge and inset glint instead of thick neon
         // outlines around every rack row.
-        g.setColour(focused?Theme::green.withAlpha(.79f):
+        g.setColour(missing?Theme::red.withAlpha(.85f):focused?Theme::green.withAlpha(.79f):
                     hovering?Theme::stroke.withAlpha(.72f):
                              Theme::stroke.withAlpha(.31f));
         g.drawRoundedRectangle(box.reduced(.65f),6.f,focused?1.2f:.85f);
@@ -331,8 +332,9 @@ void ChainPanel::paint(juce::Graphics& g) {
         if(type==SkellPresetAudioProcessor::ExternalVST3) {
             compact=processor.hostedVST3Name(slot);
             if(compact.isEmpty())compact="VST3 INSERT";
+            if(missing)compact="MISSING / "+compact;
         }
-        const auto labelColour=type==0?Theme::muted.brighter(.20f):
+        const auto labelColour=missing?Theme::red:type==0?Theme::muted.brighter(.20f):
             (enabled?Theme::white:Theme::muted);
         // Two short fitted lines keep long native and third-party product
         // names legible in the hardware rack without colliding with wet.

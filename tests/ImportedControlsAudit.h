@@ -38,6 +38,18 @@ inline bool auditImportedControls(SkellPresetAudioProcessor& p,SkellPresetAudioP
         if(p.exportPreset(package).failed()||p.importPreset(package).failed()||p.nativeFlControls(0)[0].value!=value)return false;
         if(!package.deleteFile())return false;
     }
+    {
+        juce::MemoryOutputStream preset;preset.write("VST3",4);preset.writeInt(1);preset.write("A7E9D53C2B4D4A7ABF134A81E27C6D18",32);preset.writeInt64(48);preset.write("List",4);preset.writeInt(1);preset.write("Comp",4);preset.writeInt64(48);preset.writeInt64(0);
+        p.clearRackToEmpty();
+        const auto imported=p.importHostedPreset(0,preset.getMemoryBlock(),false,"Skell Missing Fixture - Must Not Exist.vst3","Unavailable VST3 test effect");
+        if(imported.failed()||!p.missingHostedVST3(0))return false;
+        editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);
+        const auto shot=skellcore::ui::headless::capture(editor,1168,688);
+        ok&=shot.image.isValid()&&skellcore::ui::headless::writePng(shot.image,folder.getChildFile("missing-vst3-100.png"));
+        const auto file=folder.getChildFile("missing-vst3.skellpreset");
+        if(p.exportPreset(file).failed()||p.importPreset(file).failed()||!p.missingHostedVST3(0))return false;
+        if(!file.deleteFile())return false;
+    }
     ChainPanel* rack=nullptr;
     auto findRack=[&](auto&& self,juce::Component& c)->void{if(auto* r=dynamic_cast<ChainPanel*>(&c))rack=r;for(auto* child:c.getChildren())self(self,*child);};findRack(findRack,editor);
     if(!rack)return false;

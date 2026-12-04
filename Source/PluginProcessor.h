@@ -184,7 +184,7 @@ public:
     juce::Result loadHostedVST3(int slot,const juce::File& path,const juce::String& identifier={},
                                 const juce::PluginDescription* scanned=nullptr);
     juce::Result importHostedFlVst3(int slot,const skellpreset::flimport::Record& record);
-    juce::Result importHostedPreset(int slot,const juce::MemoryBlock&,bool preserveClass=false);
+    juce::Result importHostedPreset(int slot,const juce::MemoryBlock&,bool preserveClass=false,const juce::String& bundleHint={},const juce::String& labelHint={});
     juce::Result importOriginalFlPreset(int slot,const juce::File&);
     juce::Result importPresetFile(const juce::File&,int targetSlot);
     juce::Result useImportedOriginalFL(int slot);
@@ -192,8 +192,10 @@ public:
     void closeHostedVST3Editors();
     juce::String hostedVST3Name(int slot) const {
         const auto displayName=hosted.getName(slot);
-        return displayName.isNotEmpty()?displayName:state.state.getProperty("hostBundle"+juce::String(slot+1)).toString().dropLastCharacters(5);
+        const auto saved=state.state.getProperty("hostLabel"+juce::String(slot+1)).toString();
+        return displayName.isNotEmpty()?displayName:saved.isNotEmpty()?saved:state.state.getProperty("hostBundle"+juce::String(slot+1)).toString().dropLastCharacters(5);
     }
+    bool missingHostedVST3(int slot)const{return slotType(slot)==ExternalVST3&&!hasHostedVST3(slot)&&state.state.hasProperty("hostPreset"+juce::String(slot+1));}
     bool hasHostedVST3(int slot) const noexcept {return hosted.get(slot)!=nullptr;}
     // Message-thread-only borrowed pointer for optional inline JUCE editor.
     // The message-thread host retires old instances only after editors close.

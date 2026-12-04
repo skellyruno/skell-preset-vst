@@ -2,10 +2,20 @@
 #include <JuceHeader.h>
 #include "BoundedStateEncoding.h"
 #include <cstring>
+#include <cstdint>
 #include <optional>
 
 namespace skellpreset::hostedPreset {
 constexpr std::size_t maxBytes=2*1024*1024-1;
+inline juce::String fullClassKey(const juce::MemoryBlock& preset){
+    return preset.getSize()>=40?"vst3-class:fuid:"+juce::String::fromUTF8(static_cast<const char*>(preset.getData())+8,32):juce::String{};
+}
+inline std::optional<std::uint32_t> classHash(const juce::String& identity){
+    if(!identity.startsWith("vst3-class:fuid:"))return {};
+    const auto cid=identity.substring(16);if(cid.length()!=32||!cid.containsOnly("0123456789ABCDEFabcdef"))return {};
+    std::uint32_t hash=0;for(int word=0;word<4;++word)hash=hash*31u+static_cast<std::uint32_t>(cid.substring(word*8,word*8+8).getHexValue64());
+    return hash; // JUCE 8 getHashForRange(getNormalisedTUID), full FUID still checked on restore
+}
 inline bool validBundle(const juce::String& name){
     return name.length()>5&&name.length()<=256&&name.endsWithIgnoreCase(".vst3")
         &&!name.containsAnyOf("/\\:*?\"<>|\r\n\t")&&name!=".vst3";
@@ -46,7 +56,9 @@ inline std::optional<juce::MemoryBlock> decode(const juce::String& text){
     return bytes;
 }
 inline bool valid(const juce::String& bundle,const juce::String& identity,const juce::String& state){
+    const auto preset=decode(state);
     return validBundle(bundle)&&identity.startsWith("vst3-class:")&&identity.length()<=512
-        &&!identity.containsAnyOf("\r\n\t")&&decode(state).has_value();
+        &&!identity.containsAnyOf("\r\n\t")&&preset.has_value()
+        &&(!identity.startsWith("vst3-class:fuid:")||(classHash(identity).has_value()&&fullClassKey(*preset)==identity));
 }
 }

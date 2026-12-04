@@ -13,9 +13,10 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::*,
 };
 const Q:usize=512;const SLOTS:usize=4;
+const STATE_BYTES:usize=2*1024*1024;
 #[repr(C)] struct Slot{state:AtomicU32,sequence:u32,input:[f32;Q*2],output:[f32;Q*2]}
-#[repr(C)] struct Shared{magic:u32,version:u32,rate:u32,parent:u32,status:AtomicU32,latency:AtomicU32,quit:AtomicU32,editor:AtomicU32,heartbeat:AtomicU32,tempo_milli:AtomicU32,playing:AtomicU32,slots:[Slot;SLOTS],state_command:AtomicU32,state_size:u32,state_data:[u8;1048576],sdk_version:AtomicU32,block_frames:u32}
-const _:()=assert!(std::mem::size_of::<Slot>()==8200&&std::mem::size_of::<Shared>()==1081436);
+#[repr(C)] struct Shared{magic:u32,version:u32,rate:u32,parent:u32,status:AtomicU32,latency:AtomicU32,quit:AtomicU32,editor:AtomicU32,heartbeat:AtomicU32,tempo_milli:AtomicU32,playing:AtomicU32,slots:[Slot;SLOTS],state_command:AtomicU32,state_size:u32,state_data:[u8;STATE_BYTES],sdk_version:AtomicU32,block_frames:u32}
+const _:()=assert!(std::mem::size_of::<Slot>()==8200&&std::mem::size_of::<Shared>()==2130012);
 unsafe fn failure(s:*mut Shared,message:&str){unsafe{
     let bytes=message.as_bytes();let n=bytes.len().min(508);
     let target=ptr::addr_of_mut!((*s).state_data).cast::<u8>();
@@ -144,7 +145,7 @@ unsafe fn editor_window(title:&str)->HWND{unsafe{
     CreateWindowExW(0,class.as_ptr(),wide(title).as_ptr(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,500,ptr::null_mut(),ptr::null_mut(),inst,ptr::null())
 }}
 unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bool{unsafe{
-    if (*s).magic!=0x534b464c||(*s).version!=5||!(8000..=192000).contains(&(*s).rate)||!(128..=Q as u32).contains(&(*s).block_frames){return false}
+    if (*s).magic!=0x534b464c||(*s).version!=6||!(8000..=192000).contains(&(*s).rate)||!(128..=Q as u32).contains(&(*s).block_frames){return false}
     let parent=OpenProcess(0x00100000,0,(*s).parent);
     if parent.is_null(){return false}
     OWNER_PID.store((*s).parent,Release);
@@ -188,7 +189,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
     // Restore while unpublished, before measuring the plugin's resulting PDC.
     if (*s).state_command.load(Acquire)==4 {
         let n=(*s).state_size as usize;
-        if n==0||n>1048576{return false}
+        if n==0||n>STATE_BYTES{return false}
         (*s).state_command.store(5,Release);
         let data=std::slice::from_raw_parts(ptr::addr_of!((*s).state_data).cast::<u8>(),n);
         if !plugin.restore_state(data){failure(s,"Original SDK rejected or stopped while restoring its state.");return false}
@@ -198,7 +199,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
         // native state codec restores (observed in Reeverb 2). Start fresh
         // selections from that persisted representation too, so first playback,
         // project recall and export use the same parameter values.
-        let data=match plugin.save_state(){Some(data) if !data.is_empty()&&data.len()<=1048576=>data,_=>{failure(s,"Original default settings could not be captured.");return false}};
+        let data=match plugin.save_state(){Some(data) if !data.is_empty()&&data.len()<=STATE_BYTES=>data,_=>{failure(s,"Original default settings could not be captured.");return false}};
         if !plugin.restore_state(&data){failure(s,"Original default settings could not be initialized for reliable recall.");return false}
     }
     // Both fresh and restored effects start with the same reset DSP clock.
@@ -216,7 +217,7 @@ unsafe fn run(s:*mut Shared,selected:PathBuf,request:HANDLE,complete:HANDLE)->bo
         if WaitForSingleObject(parent,0)!=WAIT_TIMEOUT{std::process::exit(0)}
         if (*s).state_command.compare_exchange(1,2,AcqRel,Acquire).is_ok(){
             match plugin.save_state(){
-                Some(data) if !data.is_empty()&&data.len()<=1048576=>{
+                Some(data) if !data.is_empty()&&data.len()<=STATE_BYTES=>{
                     (*s).state_size=data.len() as u32;
                     ptr::copy_nonoverlapping(data.as_ptr(),ptr::addr_of_mut!((*s).state_data).cast::<u8>(),data.len());
                     (*s).state_command.store(3,Release);

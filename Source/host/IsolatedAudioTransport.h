@@ -7,9 +7,9 @@
 #include <cmath>
 #include <type_traits>
 namespace skellpreset::isolated {
-constexpr std::uint32_t magic=0x534b464c,version=5,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
-constexpr std::uint32_t maxStateBytes=1024*1024;
-// Protocol 5 negotiates a 128–512-frame packet from the actual host buffer.
+constexpr std::uint32_t magic=0x534b464c,version=6,quantum=512,slots=4,delayFrames=quantum*2,maxPluginLatency=65536-delayFrames;
+constexpr std::uint32_t maxStateBytes=2*1024*1024;
+// Protocol 6 adds a 2 MiB state mailbox to the negotiated 128–512-frame packets.
 // Live packets wake the worker without waiting in the audio callback.
 constexpr std::uint32_t playingFlag=1,offlineFlag=2;
 enum : std::uint32_t { stateIdle,stateSave,stateSaving,stateSaved,stateRestore,stateRestoring,stateRestored,stateError };
@@ -38,7 +38,7 @@ struct alignas(4) Shared {
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 static_assert(sizeof(std::atomic<std::uint32_t>)==4 && alignof(std::atomic<std::uint32_t>)==4);
 static_assert(std::is_standard_layout<Shared>::value && offsetof(Shared,audio)==44);
-static_assert(sizeof(Slot)==8200 && offsetof(Shared,stateCommand)==32844 && sizeof(Shared)==1081436);
+static_assert(sizeof(Slot)==8200 && offsetof(Shared,stateCommand)==32844 && sizeof(Shared)==2130012);
 // Wrap-safe elapsed time; the caller runs on the message thread.
 class WorkerWatchdog {
     std::uint32_t lastBeat=0,lastTime=0;

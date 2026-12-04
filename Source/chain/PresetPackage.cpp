@@ -91,6 +91,7 @@ juce::Result validate(const Document& d) {
             if(!nativeMatch::decode(slot.type,slot.nativeMatchState))return juce::Result::fail("Invalid shared vocal chain state");
         }else if(slot.nativeMatchState.isNotEmpty())return juce::Result::fail("Shared vocal state on wrong effect");
         const bool hasHosted=slot.hostBundle.isNotEmpty()||slot.hostClass.isNotEmpty()||slot.hostState.isNotEmpty();
+        if((slot.hostLabel.isNotEmpty()&&!validText(slot.hostLabel,120))||(slot.type!=12&&slot.hostLabel.isNotEmpty()))return juce::Result::fail("Invalid hosted effect label");
         // Old archives could contain a blank external placeholder. Preserve
         // that identity but never let it inherit a previous live insert.
         if(hasHosted&&(slot.type!=12||!hostedPreset::valid(slot.hostBundle,slot.hostClass,slot.hostState)))
@@ -194,6 +195,7 @@ juce::var toJson(const Document& d) {
         if(slot.flangusPrecise)item->setProperty("flangusPrecise",true);
         if(slot.type==58){item->setProperty("originalFLId",slot.originalFLId);item->setProperty("originalFLInstall",slot.originalFLInstall);item->setProperty("originalFLState",slot.originalFLState);}
         if(slot.importedFLState.isNotEmpty()){item->setProperty("importedFLName",slot.importedFLName);item->setProperty("importedFLState",slot.importedFLState);}
+        if(slot.hostLabel.isNotEmpty())item->setProperty("hostLabel",slot.hostLabel);
         if(slot.nativeFlState.isNotEmpty())item->setProperty("nativeFlState",slot.nativeFlState);
         if(slot.nativeMatchState.isNotEmpty())item->setProperty("nativeMatchState",slot.nativeMatchState);
         if(slot.nativeDelayState.isNotEmpty())item->setProperty("nativeDelayState",slot.nativeDelayState);
@@ -385,6 +387,8 @@ juce::Result fromJson(const juce::var& root, Document& out) {
         slot.hostBundle=item.getProperty("hostBundle",{}).toString();slot.hostClass=item.getProperty("hostClass",{}).toString();slot.hostState=item.getProperty("hostState",{}).toString();
         for(const auto* key:{"originalFLId","originalFLInstall","originalFLState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid original FL metadata encoding");
         slot.originalFLId=item.getProperty("originalFLId",{}).toString();slot.originalFLInstall=item.getProperty("originalFLInstall",{}).toString();slot.originalFLState=item.getProperty("originalFLState",{}).toString();
+        if(hasJsonProperty(item,"hostLabel")&&!item.getProperty("hostLabel",{}).isString())return juce::Result::fail("Invalid hosted effect label");
+        slot.hostLabel=item.getProperty("hostLabel",{}).toString();
         for(const auto* key:{"importedFLName","importedFLState"})if(hasJsonProperty(item,key)&&!item.getProperty(key,{}).isString())return juce::Result::fail("Invalid imported FL source encoding");
         slot.importedFLName=item.getProperty("importedFLName",{}).toString();slot.importedFLState=item.getProperty("importedFLState",{}).toString();
         if(hasJsonProperty(item,"nativeMatchState")){

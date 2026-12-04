@@ -76,7 +76,9 @@ if ($Screenshots) {
     'Copy the complete Skell-Preset.vst3 bundle, including SkellNativeWorkers, into your VST3 folder; rescan in FL Studio.',
     'Requires the matching locally installed original FL effects and Microsoft Visual C++ x64 runtime. No Image-Line DLLs or banks are included.',
     'In an empty slot choose FL Studio, then an installed effect. Its real editor opens inside the selected slot; DETACH UI opens a separate window.',
-    'Original hosting adds 1024 samples plus vendor PDC. Original FL offline rendering uses the matching worker; export speed depends on the song and effects. Physical DAW export remains a validation gate.',
+    'Original hosting adds 256-1024 samples per effect according to the host buffer, plus vendor PDC. A 128-sample host buffer uses the 256-sample bridge. Offline export uses the matching worker.',
+    'Native Limiter, Maximus and Soundgoodizer offer an optional LOW LATENCY monitoring mode. It removes lookahead and changes transient response; switching it off restores the imported settings.',
+    'Centered whole-rack Tone/Punch/Space/Grit use 0 as unchanged. Left is less, right is more. Missing VST3 inserts retain their saved settings and can be relinked.',
     'Preset-browser saves request fresh original-FL state. Immediate DAW project saves after editing, full native transport/automation, sidechains, long stress and physical DAW validation remain release gates.',
     'GPL-3.0-or-later worker corresponding upstream source: https://github.com/skellyruno/skell-studio/tree/e215efa9845b8eb07c59801ce68472d20df443cf',
     "Worker additions and complete Skell Preset source: https://github.com/skellyruno/skell-preset-vst/tree/$revision"

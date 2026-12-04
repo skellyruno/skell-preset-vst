@@ -1783,10 +1783,10 @@ void SlotEditor::chooseFlImport(){
                 return;
             }
             if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){release();warning("The selected effect changed. Import again.");return;}
-            chooseRecord(readFile(file),target,safe->flImport,[safe,selected,target,release](Settings settings,bool){
+            chooseRecord(readFile(file),target,safe->flImport,[safe,selected,target,release,file](Settings settings,bool){
                 if(!safe)return;
                 release();
-                if(settings.mainDb!=0.f){warning("This EQ includes main gain. Import from the main preset menu to preserve it as a standalone rack.");return;}
+                if(settings.mainDb!=0.f){const auto result=safe->processor.importPresetFile(file,selected);if(result.failed())warning(result.getErrorMessage());return;}
                 if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){warning("The selected effect changed. Import again.");return;}
                 if(safe->onBeforeNativeEdit)safe->onBeforeNativeEdit();
                 const auto result=safe->processor.importFlEffect(selected,settings);
@@ -2122,8 +2122,9 @@ void SlotEditor::refreshIfChanged() {
     syncEmbeddedEditor();
     const bool original=type==SkellPresetAudioProcessor::OriginalFLFX;
     loadExternal.setVisible(external||original);
-    loadExternal.setButtonText(original?"RELINK ORIGINAL":"LOAD VST3");
+    loadExternal.setButtonText(original?"RELINK ORIGINAL":processor.missingHostedVST3(slot)?"RELINK VST3":"LOAD VST3");
     editExternal.setButtonText(original?"DETACH UI":"OPEN UI");
+    editExternal.setEnabled(original||processor.hasHostedVST3(slot));
     editExternal.setTooltip(original?"Open the actual FL interface in its isolated worker":"Open the hosted VST3 editor");
     editExternal.setVisible(original||(external && processor.hasHostedVST3(slot) && processor.hostedVST3InstanceForUI(slot)->hasEditor()));
     // No competing "upgrade EQ" button: modern EQ is the single library
@@ -2411,6 +2412,12 @@ void SlotEditor::paint(juce::Graphics&g) {
         return;
     }
     if(type==SkellPresetAudioProcessor::ExternalVST3) {
+        if(processor.missingHostedVST3(slot)){
+            Theme::fittedText(g,"MISSING VST3",{35,160,836,35},24.f,Theme::red,true,juce::Justification::centred);
+            Theme::fittedText(g,processor.hostedVST3Name(slot),{35,208,836,28},19.f,Theme::white,true,juce::Justification::centred);
+            Theme::fittedText(g,"Saved settings, bypass and wet level are kept. Use RELINK VST3 to locate the installed effect.",{80,259,746,70},15.f,Theme::muted,false,juce::Justification::centred);
+            return;
+        }
         // Do not paint a fake effect face behind a real native child window.
         if(!embeddedEditor || !embeddedEditor->isVisible()) {
             const auto hint=embeddedFitRejected?"FIXED-SIZE NATIVE EDITOR / OPEN UI":

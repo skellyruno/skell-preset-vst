@@ -21,6 +21,7 @@ struct Slot {
     juce::String nativeMatchState; // bounded data-only shared vocal chain recipe
     juce::String nativeDelayState; // bounded opaque native FL delay bytes; model is slot type
     juce::String hostBundle,hostClass,hostState; // basename, portable class key, standard VST3 preset
+    juce::String hostLabel; // readable identity retained when the VST3 is unavailable
     bool flangusPrecise=false; // Optional v2; missing preserves legacy p automation.
     // A blank native package must agree with APVTS' 50% parameter defaults.
     // Otherwise importing a programmatically-created empty rack leaves new

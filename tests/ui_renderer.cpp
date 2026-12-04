@@ -71,6 +71,7 @@ int main(int argc, char** argv) {
         if(juce::String(argv[i])=="--factory-slots"){factorySlots=true;quick4=false;}
     }
     if(extras)matchFeedbackAudit=true;
+    if(juce::SystemStats::getEnvironmentVariable("SKELL_ORIGINAL_FL_QA",{}).getIntValue()!=0)originalAudit=true;
      const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(argument);
     std::fprintf(stderr,"[Quick4] main entered; processor=%zu bytes editor=%zu bytes\\n",
                  sizeof(SkellPresetAudioProcessor),sizeof(SkellPresetAudioProcessorEditor));

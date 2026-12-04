@@ -27,9 +27,13 @@ def expected(root, worker):
     rust_version=re.search(r'\bversion\s*!=\s*(\d+)',rust.read_text(encoding='utf-8'))
     if not cpp_version or not rust_version or cpp_version[1]!=rust_version[1]:
         raise ValueError('C++ and Rust worker protocols differ')
+    cpp_capacity=re.search(r'\bmaxStateBytes\s*=\s*(\d+)\s*\*\s*1024\s*\*\s*1024',cpp)
+    rust_capacity=re.search(r'\bSTATE_BYTES\s*:\s*usize\s*=\s*(\d+)\s*\*\s*1024\s*\*\s*1024',rust.read_text(encoding='utf-8'))
+    if not cpp_capacity or not rust_capacity or cpp_capacity[1]!=rust_capacity[1]:
+        raise ValueError('C++ and Rust native state capacities differ')
     commit=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
     if not re.fullmatch('[a-f0-9]{40}',commit):raise ValueError('Invalid source commit')
-    return dict(schema=1,sourceCommit=commit,sdkCommit=SDK_COMMIT,protocol=int(cpp_version[1]),
+    return dict(schema=1,sourceCommit=commit,sdkCommit=SDK_COMMIT,protocol=int(cpp_version[1]),maxStateBytes=int(cpp_capacity[1])*1024*1024,
                 workerSha256=sha(worker),workerSourceSha256=sha(rust,True),
                 buildScriptSha256=sha(root/'tools/isolated-host/build-studio-worker.ps1',True))
 
@@ -44,7 +48,7 @@ def self_test(root):
         worker=Path(folder)/'worker.exe';metadata=Path(folder)/'metadata.json'
         data=bytearray(128);data[:2]=b'MZ';struct.pack_into('<I',data,0x3c,64);data[64:68]=b'PE\0\0';struct.pack_into('<H',data,68,0x8664)
         worker.write_bytes(data);good=expected(root,worker);metadata.write_text(json.dumps(good),encoding='utf-8');verify(root,worker,metadata)
-        for field,value in [('sourceCommit','0'*40),('protocol',3),('protocol',True),('sdkCommit','0'*40),('workerSourceSha256','0'*64),('workerSha256','0'*64)]:
+        for field,value in [('sourceCommit','0'*40),('protocol',3),('protocol',True),('maxStateBytes',1048576),('sdkCommit','0'*40),('workerSourceSha256','0'*64),('workerSha256','0'*64)]:
             bad={**good,field:value};metadata.write_text(json.dumps(bad),encoding='utf-8')
             try:verify(root,worker,metadata)
             except ValueError:pass

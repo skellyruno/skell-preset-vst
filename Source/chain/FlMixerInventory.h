@@ -45,7 +45,7 @@ inline std::string nameAt(const Bytes& b,std::size_t pos,std::size_t n) {
     }
     return name.empty()?unsupported:name;
 }
-inline Inventory inspect(const Bytes& b) {
+inline Inventory inspectLayout(const Bytes& b, bool shortPreambleAC) {
     Inventory out;
     const auto fail=[](const char* message){Inventory bad;bad.error=message;return bad;};
     if(b.size()<22||b.size()>maxFileBytes)return fail("Invalid or oversized FL preset.");
@@ -59,6 +59,7 @@ inline Inventory inspect(const Bytes& b) {
     std::array<bool,10> seenSlots{};
     for(std::size_t pos=22;pos<b.size();){
         const auto eventStart=pos;const unsigned id=b[pos++];std::size_t n=id<64?1:id<128?2:4;
+        if(shortPreambleAC&&eventStart==48&&id==0xac)n=3;
         if(id>=192){n=0;bool complete=false;for(unsigned shift=0;shift<=28;shift+=7){
             if(pos>=b.size())return fail("Truncated FL event length.");
             const unsigned v=b[pos++];if(shift==28&&(v&0xf0u))return fail("Oversized FL event length.");
@@ -114,4 +115,27 @@ inline Inventory inspect(const Bytes& b) {
     if(out.error.empty()&&out.mixerSettingsValid&&!out.records.empty()&&b.size()<=maxArchivedMixerBytes)out.sourceMixer=b;
     return out;
 }
+// FL Studio 26.1.6.5639 mixer exports observed with a three-byte AC
+// preamble. Match the complete version/preamble and following UTF-16LE
+// producer marker, not arbitrary AC events or plugin payload contents.
+inline bool hasShortMixerPreamble(const Bytes& b){
+    constexpr std::uint8_t prefix[]{0xc7,12,'2','6','.','1','.','6','.','5','6','3','9',0,0x9f,7,22,0,0,0xa9,15,0,0,0,0x1c,1,0xac,1,1,0,0xc0,54};
+    constexpr char producer[]="FL Studio 26.1.6.5639.5639";
+    if(b.size()<108||b[8]!=0x40||!std::equal(std::begin(prefix),std::end(prefix),b.begin()+22))return false;
+    for(std::size_t i=0;i<sizeof(producer);++i)
+        if(b[54+2*i]!=static_cast<std::uint8_t>(producer[i])||b[55+2*i]!=0)return false;
+    return true;
+}
+inline Inventory inspect(const Bytes& b){
+    if(!hasShortMixerPreamble(b))return inspectLayout(b,false);
+    auto candidate=inspectLayout(b,true);
+    // Only accept the alternate interpretation with a fully validated mixer
+    // and explicit identities. Never infer names from lengths or state bytes.
+    if(candidate.error.empty()&&candidate.mixerSettingsValid&&
+        std::all_of(candidate.records.begin(),candidate.records.end(),[](const Record& r){
+            return !r.name.empty()&&r.name!="(unsupported plugin name)"&&r.mixerSlot>=0&&r.mixerSlot<10;
+        }))return candidate;
+    Inventory rejected;rejected.error="Invalid FL 26 mixer preamble or effect inventory.";return rejected;
+}
+
 }

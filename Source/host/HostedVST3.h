@@ -112,6 +112,10 @@ public:
     static juce::String portableClassKey(const juce::PluginDescription& d){
         return "vst3-class:"+juce::String::toHexString(d.uniqueId!=0?d.uniqueId:d.deprecatedUid)+":"+d.name;
     }
+    static bool matchesClass(const juce::PluginDescription& description,const juce::String& identifier){
+        if(const auto hash=hostedPreset::classHash(identifier))return static_cast<std::uint32_t>(description.uniqueId)==*hash;
+        return classKey(description)==identifier||portableClassKey(description)==identifier;
+    }
     // Exact class matching, never a name-only guess. Empty key retains the
     // legacy path-only project behavior and single-effect API.
     static const juce::PluginDescription* chooseEffect(
@@ -121,7 +125,7 @@ public:
         for(auto* description:descriptions){
             if(description->isInstrument)continue;
             if(identifier.isEmpty())return description;
-            if(classKey(*description)==identifier||portableClassKey(*description)==identifier){
+            if(matchesClass(*description,identifier)){
                 if(match)return nullptr; // ambiguous class identity
                 match=description;
             }
@@ -183,6 +187,7 @@ public:
             return juce::Result::fail("Invalid hosted state request");
         if(identifier.startsWith("vst3-class:")&&(!vstPreset||!hostedPreset::validBytes(*vstPreset)))
             return juce::Result::fail("Portable class recall requires a validated full-FUID VST3 preset");
+        if(identifier.startsWith("vst3-class:fuid:")&&hostedPreset::fullClassKey(*vstPreset)!=identifier)return juce::Result::fail("Preset and requested full VST3 class differ.");
         const auto safety=nestedHostSafety(path.getFileNameWithoutExtension());
         if(safety.failed())return safety;
         std::lock_guard<std::mutex> lock(lifecycle);
@@ -273,7 +278,7 @@ public:
                              path.getFileNameWithoutExtension());
         locations[(size_t)slot]=path;
         identifiers[(size_t)slot]=classKey(*chosen);
-        portableIdentifiers[(size_t)slot]=portableClassKey(*chosen);
+        portableIdentifiers[(size_t)slot]=vstPreset?hostedPreset::fullClassKey(*vstPreset):portableClassKey(*chosen);
         latencies[(size_t)slot].store(latency,std::memory_order_release);
         active[(size_t)slot].store(pointer,std::memory_order_seq_cst);
         reclaimRetiredLocked();
