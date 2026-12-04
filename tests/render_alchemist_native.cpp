@@ -3473,6 +3473,7 @@ int main(int argc,char** argv) {
     if(argc==3&&juce::String(argv[1])=="--latency-workflow-audit")return importedLatencyAudit(juce::File(juce::String(argv[2])));
     if(argc==2&&juce::String(argv[1])=="--current-original-workflow-audit")return currentOriginalWorkflowAudit();
     if(argc==3&&juce::String(argv[1])=="--fl26-workflow-audit")return fl26WorkflowAudit(juce::File(juce::String(argv[2])));
+    if(argc==3&&juce::String(argv[1])=="--fl26-editor-audit")return fl26EditorInteractionAudit(juce::File(juce::String(argv[2])));
     if(argc==5&&juce::String(argv[1])=="--match-workflow-audit")return matchWorkflowAudit(juce::File(juce::String(argv[2])),juce::File(juce::String(argv[3])),juce::File(juce::String(argv[4])));
     if(argc==8&&juce::String(argv[1])=="--paced-rack")return skellpreset::qa::pacedRackAudit(
         juce::File(juce::String::fromUTF8(argv[2])),juce::String(argv[3]).getIntValue(),juce::String(argv[4]).getIntValue(),

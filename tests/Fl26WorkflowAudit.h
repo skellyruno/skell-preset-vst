@@ -1,6 +1,42 @@
 #pragma once
 #include "NativeWindowCapture.h"
 #include "../Source/chain/FlVst3PresetBridge.h"
+#include <thread>
+#include <cstdlib>
+inline int fl26EditorInteractionAudit(const juce::File& file){
+    std::atomic<bool> done{false};
+    std::atomic<juce::uint32> heartbeat{juce::Time::getMillisecondCounter()};
+    struct Watchdog {
+        std::atomic<bool>& done;std::thread thread;
+        ~Watchdog(){done=true;thread.join();}
+    } watchdog{done,std::thread([&]{while(!done){
+        if(juce::Time::getMillisecondCounter()-heartbeat.load()>30000){
+            std::fprintf(stderr,"FAIL editor heartbeat blocked for 30 seconds\n");std::fflush(stderr);std::_Exit(91);
+        }juce::Thread::sleep(20);
+    }})};
+    auto p=std::make_unique<SkellPresetAudioProcessor>();p->prepareToPlay(48000.,128);
+    auto editor=std::make_unique<SkellPresetAudioProcessorEditor>(*p);
+    editor->setSize(1168,688);editor->addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    editor->setVisible(true);editor->configureForScreenshot(0,1,false);
+    std::puts("EDITOR import begin");std::fflush(stdout);
+    const auto imported=p->importPresetFile(file,0);
+    if(imported.failed()){std::fprintf(stderr,"EDITOR import: %s\n",imported.getErrorMessage().toRawUTF8());return 1;}
+    for(int pass=0;pass<2;++pass)for(int slot:{0,1,2,3,6,7,9,6,2}){
+        heartbeat=juce::Time::getMillisecondCounter();
+        std::printf("EDITOR select pass=%d slot=%d type=%d begin\n",pass,slot+1,p->slotType(slot));std::fflush(stdout);
+        const auto start=juce::Time::getMillisecondCounter();editor->selectRackSlotForScreenshot(slot,0);
+        int ticks=0;
+        if(!pumpNativeAuditUntil([&]{heartbeat=juce::Time::getMillisecondCounter();p->refreshHostedLatency();return ++ticks>=80;},5000))return 2;
+       #if JUCE_WINDOWS
+        auto window=static_cast<HWND>(editor->getPeer()->getNativeHandle());
+        if(!IsWindowEnabled(window)||juce::Component::getCurrentlyModalComponent()!=nullptr){std::fprintf(stderr,"FAIL editor input blocked at slot %d\n",slot+1);return 3;}
+       #endif
+        bool ping=false;juce::MessageManager::callAsync([&]{ping=true;});
+        if(!pumpNativeAuditUntil([&]{return ping;},1000))return 4;
+        std::printf("EDITOR select slot=%d ready elapsed=%u ms\n",slot+1,juce::Time::getMillisecondCounter()-start);std::fflush(stdout);
+    }
+    editor.reset();std::puts("PASS imported rack editor selection and message/input responsiveness");return 0;
+}
 inline int fl26WorkflowAudit(const juce::File& file){
     using namespace skellpreset;
     juce::MemoryBlock bytes;if(file.getSize()<1||file.getSize()>32*1024*1024||!file.loadFileAsData(bytes))return 1;
