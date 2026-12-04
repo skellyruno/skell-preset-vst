@@ -35,6 +35,10 @@ int main(int argc,char** argv){
             const auto window=static_cast<HWND>(editor->getPeer()->getNativeHandle());
             if((GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_LAYERED)!=0)return 7;
            #endif
+            // VST3 content scaling may acknowledge resize asynchronously.
+            // Inspect settled geometry rather than the previous frame's size.
+            const auto settle=juce::Time::getMillisecondCounter();
+            if(!pumpNativeAuditUntil([&]{return juce::Time::getMillisecondCounter()-settle>=250;},3000))return 15;
             if(processor->getLatencySamples()!=latency)return 8;
             auto* view=plugin->getActiveEditor();std::printf("INLINE cycle=%d host_width=%d editor=%dx%d automatic=PASS\n",cycle,width,view->getWidth(),view->getHeight());
             if(width==1168){

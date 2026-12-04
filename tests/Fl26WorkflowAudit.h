@@ -145,12 +145,13 @@ inline int fl26NativeReturnAudit(const juce::File& file){
     juce::MemoryBlock source;if(!file.loadFileAsData(source))return 10;
     const auto* data=(const std::uint8_t*)source.getData();const auto inventory=flimport::inspect({data,data+source.getSize()});
     for(const auto& record:inventory.records)if(record.name=="Fruity Convolver"){
-        flimport::Bytes fst{'F','L','h','d',6,0,0,0,0x40,0,0,0,0,0,'F','L','d','t',0,0,0,0};
+        flimport::Bytes fst{'F','L','h','d',6,0,0,0,0x30,0,0,0,0,0,'F','L','d','t',0,0,0,0};
         const auto event=[&](int id,const flimport::Bytes& payload){fst.push_back((std::uint8_t)id);size_t count=payload.size();while(count>=128){fst.push_back((std::uint8_t)((count&127)|128));count>>=7;}fst.push_back((std::uint8_t)count);fst.insert(fst.end(),payload.begin(),payload.end());};
         flimport::Bytes name(record.name.begin(),record.name.end());name.push_back(0);event(201,name);event(213,record.payload);
         const auto length=(std::uint32_t)(fst.size()-22);for(int i=0;i<4;++i)fst[18+(size_t)i]=(std::uint8_t)(length>>(8*i));
         juce::TemporaryFile single(".fst");if(!single.getFile().replaceWithData(fst.data(),fst.size()))return 11;
-        if(p->importPresetFile(single.getFile(),4).failed())return 12;
+        const auto loaded=p->importPresetFile(single.getFile(),4);
+        if(loaded.failed()){std::fprintf(stderr,"Single Convolver import: %s\n",loaded.getErrorMessage().toRawUTF8());return 12;}
         if(!pumpNativeAuditUntil([&]{p->refreshHostedLatency();return p->slotType(4)==SkellPresetAudioProcessor::OriginalFLFX;},15000))return 13;
         std::puts("PASS single Convolver FST falls back to installed original");
     }
