@@ -81,6 +81,8 @@ int main(int argc,char** argv){
             if(!view->getProperties().getWithDefault("originalEditorAttached",false))return 14;
             DWORD owner=0;GetWindowThreadProcessId(GetParent(search.window),&owner);if(owner!=GetCurrentProcessId())return 15;
             if(GetAncestor(search.window,GA_ROOT)!=view->getPeer()->getNativeHandle()||!IsWindowVisible(search.window))return 18;
+            RECT clip{};if(!GetClientRect(GetParent(search.window),&clip)||clip.right<460||clip.bottom<240)return 32;
+            std::printf("FIRST_ATTACH viewport=%ldx%ld full_content_pane=PASS\n",clip.right,clip.bottom);
             view->setSize(360,180);
             view.reset();
             if(GetParent(search.window)!=nullptr||IsWindowVisible(search.window))return 16;

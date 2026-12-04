@@ -59,6 +59,30 @@ inline int importedWorkflowAudit(const juce::File& source){
     }
     p.releaseResources();std::printf("PASS full mixer import and %d installed original conversions\n",verified);return verified==4?0:10;
 }
+inline int importedLatencyAudit(const juce::File& source){
+    using namespace skellpreset;
+    auto p=std::make_unique<SkellPresetAudioProcessor>();p->prepareToPlay(48000.,128);
+    if(p->importPresetFile(source,0).failed())return 1;
+    const int before=p->getLatencySamples();int changed=0;
+    for(int slot=0;slot<16;++slot){const int type=p->slotType(slot);if(type<54||type>56)continue;
+        const auto key="s"+juce::String(slot+1)+"_nativeFlState";
+        const auto prior=nativeFl::decode(type,p->state.state.getProperty(key).toString());if(!prior)return 2;
+        std::string error;const auto engine=nativeFl::prepare(*prior,48000.,512,error);if(!engine)return 3;
+        std::printf("NATIVE slot=%d type=%d full_lookahead=%d samples\n",slot+1,type,engine->latency());
+        if(p->setNativeFlRecording(slot,true).failed())return 4;
+        const auto live=nativeFl::decode(type,p->state.state.getProperty(key).toString());
+        if(!live||!live->recording||live->original!=prior->original||live->bank!=prior->bank)return 5;
+        auto low=nativeFl::prepare(*live,48000.,512,error);if(!low||low->latency()!=0)return 6;
+        ++changed;
+    }
+    const int after=p->getLatencySamples();package::Document saved;
+    if(changed<1||after>=before||p->makePresetDocument(saved).failed())return 7;
+    juce::TemporaryFile file(".skellpreset");if(package::write(file.getFile(),saved).failed())return 8;
+    package::Document recalled;if(package::read(file.getFile(),recalled).failed())return 9;
+    for(const auto& slot:recalled.slots)if(slot.type>=54&&slot.type<=56){const auto state=nativeFl::decode(slot.type,slot.nativeFlState);if(!state||!state->recording)return 10;}
+    std::printf("PASS imported native recording mode: rack %d -> %d samples at 48000 Hz, %d effects; source and package recall retained\n",before,after,changed);
+    return 0;
+}
 inline int matchWorkflowAudit(const juce::File& dryFile,const juce::File& referenceFile,const juce::File& report){
     using namespace skellpreset::liveMatch;
     if(report.exists())return 2;
