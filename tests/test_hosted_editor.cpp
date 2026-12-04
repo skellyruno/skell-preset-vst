@@ -37,8 +37,8 @@ int main(int argc,char** argv){
            #endif
             // VST3 content scaling may acknowledge resize asynchronously.
             // Inspect settled geometry rather than the previous frame's size.
-            const auto settle=juce::Time::getMillisecondCounter();
-            if(!pumpNativeAuditUntil([&]{return juce::Time::getMillisecondCounter()-settle>=250;},3000))return 15;
+            const auto findSurface=[](auto&& self,juce::Component& c)->juce::Component*{if(c.getProperties().getWithDefault("hostedEditorAttached",false))return &c;for(auto* child:c.getChildren())if(auto* found=self(self,*child))return found;return nullptr;};
+            if(!pumpNativeAuditUntil([&]{auto* surface=findSurface(findSurface,*editor);return surface&&(bool)surface->getProperties().getWithDefault("hostedEditorFitSettled",false);},3000))return 15;
             if(processor->getLatencySamples()!=latency)return 8;
             auto* view=plugin->getActiveEditor();std::printf("INLINE cycle=%d host_width=%d editor=%dx%d automatic=PASS\n",cycle,width,view->getWidth(),view->getHeight());
             if(width==1168){

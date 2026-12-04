@@ -11,22 +11,42 @@ class NativeHostedEditorView final:public juce::Component,private juce::Timer,pr
     juce::HWNDComponent pane;
     juce::ScrollBar horizontal{false},vertical{true};
     juce::Rectangle<int> lastArea;double lastScale=0.;int lastWidth=0,lastHeight=0;
-    int fitWidth=0,fitHeight=0;float viewScale=1.f;bool fitting=false;
+    int fitWidth=0,fitHeight=0,naturalWidth=0,naturalHeight=0,baselineTicks=3,pendingTicks=0;
+    float viewScale=1.f,requestedScale=1.f;bool fitDirty=true,scaleRejected=false;
     void fitEditor(int width,int height){
-        if(fitting||!editor.isOnDesktop()||width<1||height<1||(width==fitWidth&&height==fitHeight))return;
-        fitWidth=width;fitHeight=height;juce::ScopedValueSetter<bool> guard(fitting,true);
-        const int beforeWidth=editor.getWidth(),beforeHeight=editor.getHeight();
-        if(beforeWidth<1||beforeHeight<1)return;
-        // Ask the VST3 wrapper to scale its content, not the enclosing Skell
-        // editor or a captured bitmap. Unsupported native views keep scrolling.
-        const float target=juce::jlimit(.1f,4.f,std::floor(100.f*viewScale*juce::jmin(float(width)/beforeWidth,float(height)/beforeHeight))/100.f);
-        if(std::abs(target-viewScale)<.015f)return;
-        editor.setScaleFactor(target);
-        const bool changed=editor.getWidth()!=beforeWidth||editor.getHeight()!=beforeHeight;
-        const bool fits=editor.getWidth()<=width+2&&editor.getHeight()<=height+2;
-        if(changed&&fits){viewScale=target;getProperties().set("hostedEditorFitApplied",true);}
-        else {editor.setScaleFactor(viewScale);getProperties().set("hostedEditorFitApplied",false);}
+        if(width==fitWidth&&height==fitHeight)return;
+        fitWidth=width;fitHeight=height;fitDirty=true;
+    }
+    bool matchesRequestedSize()const{
+        return std::abs(editor.getWidth()-naturalWidth*requestedScale)<=juce::jmax(3.f,naturalWidth*requestedScale*.025f)
+            &&std::abs(editor.getHeight()-naturalHeight*requestedScale)<=juce::jmax(3.f,naturalHeight*requestedScale*.025f);
+    }
+    void rejectScale(){
+        scaleRejected=true;requestedScale=viewScale=1.f;fitDirty=false;
+        editor.setScaleFactor(1.f);getProperties().set("hostedEditorFitApplied",false);
+    }
+    void updateFit(){
+        // Native views may acknowledge a zoom and then override it in a later
+        // resize callback. Measure a settled 100% baseline and verify the actual
+        // response before accepting zoom. Never compound a reported canvas size.
+        if(baselineTicks>0){
+            if(--baselineTicks==0){naturalWidth=editor.getWidth();naturalHeight=editor.getHeight();}
+        }else if(pendingTicks>0){
+            if(--pendingTicks==0){
+                if(matchesRequestedSize()&&editor.getWidth()<=fitWidth+2&&editor.getHeight()<=fitHeight+2){viewScale=requestedScale;getProperties().set("hostedEditorFitApplied",true);}
+                else rejectScale();
+            }
+        }else if(!scaleRejected){
+            if(viewScale!=1.f&&!matchesRequestedSize())rejectScale();
+            else if(fitDirty&&naturalWidth>0&&naturalHeight>0&&fitWidth>0&&fitHeight>0){
+                fitDirty=false;
+                const float target=juce::jlimit(.1f,4.f,std::floor(100.f*juce::jmin(float(fitWidth)/naturalWidth,float(fitHeight)/naturalHeight))/100.f);
+                if(std::abs(target-requestedScale)>=.015f){requestedScale=target;pendingTicks=4;editor.setScaleFactor(target);}
+            }
+        }
+        if(scaleRejected)fitDirty=false;
         getProperties().set("hostedEditorFitScale",viewScale);
+        getProperties().set("hostedEditorFitSettled",baselineTicks==0&&pendingTicks==0&&!fitDirty);
     }
     void scrollBarMoved(juce::ScrollBar*,double)override{positionEditor();}
     void positionEditor(){
@@ -43,18 +63,20 @@ class NativeHostedEditorView final:public juce::Component,private juce::Timer,pr
         }
         const auto area=getPeer()->getAreaCoveredBy(pane);const auto scale=getPeer()->getPlatformScaleFactor();
         if(area!=lastArea||scale!=lastScale){lastArea=area;lastScale=scale;pane.updateHWNDBounds();resized();}
-        if(!editor.isOnDesktop()){editor.addToDesktop(0,pane.getHWND());resized();positionEditor();}
+        if(!editor.isOnDesktop()){editor.addToDesktop(0,pane.getHWND());editor.setScaleFactor(1.f);resized();positionEditor();}
         if(!editor.isVisible())editor.setVisible(true);
+        updateFit();
         if(editor.getWidth()!=lastWidth||editor.getHeight()!=lastHeight){lastWidth=editor.getWidth();lastHeight=editor.getHeight();resized();}
         const auto child=editor.getPeer()?static_cast<HWND>(editor.getPeer()->getNativeHandle()):nullptr;
         getProperties().set("hostedEditorAttached",child&&IsChild(parent,child)&&IsWindowVisible(child));
     }
 public:
     explicit NativeHostedEditorView(juce::AudioProcessorEditor& e):editor(e){
+        getProperties().set("hostedEditorFitSettled",false);
         addChildComponent(pane);addAndMakeVisible(horizontal);addAndMakeVisible(vertical);
         for(auto* bar:{&horizontal,&vertical}){bar->setColour(juce::ScrollBar::thumbColourId,juce::Colour(0xff5a6262));bar->addListener(this);}startTimerHz(20);
     }
-    ~NativeHostedEditorView()override{stopTimer();editor.setVisible(false);if(viewScale!=1.f)editor.setScaleFactor(1.f);editor.removeFromDesktop();}
+    ~NativeHostedEditorView()override{stopTimer();editor.setVisible(false);if(requestedScale!=1.f)editor.setScaleFactor(1.f);editor.removeFromDesktop();}
     void resized()override{
         auto area=getLocalBounds();horizontal.setBounds(area.removeFromBottom(14).withTrimmedRight(14));vertical.setBounds(area.removeFromRight(14));pane.setBounds(area);
         if(!pane.getHWND())return;WindowDpiScope dpi(static_cast<HWND>(pane.getHWND()));RECT client{};GetClientRect(static_cast<HWND>(pane.getHWND()),&client);
