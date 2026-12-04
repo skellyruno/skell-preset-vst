@@ -2,6 +2,9 @@
 
 For the current protocol-6, 2 MiB worker, adaptive latency and FL26 preset
 restoration evidence, see [the December 4 validation report](LATENCY_FL26_VALIDATION_2026-12-04.md).
+For the subsequent Soundgoodizer freeze fix, native EQ output gain, original/native
+switching, reattachment and VST3 view fitting, see
+[the imported-editor validation report](IMPORT_EDITOR_FIXES_2026-12-04.md).
 The measurements below are historical: Windows x64, installed FL Studio 2025,
 pinned Studio SDK host `e215efa9845b8eb07c59801ce68472d20df443cf`, protocol 4,
 48 kHz stereo.
