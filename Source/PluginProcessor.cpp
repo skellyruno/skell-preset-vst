@@ -3171,7 +3171,7 @@ juce::Result SkellPresetAudioProcessor::applyLiveMatch(const skellpreset::liveMa
     if(r.selectiveDeess>0.f){auto& ds=doc.slots[2];ds.type=MatchPolishFX;ds.enabled=true;ds.params[0]=.5f;ds.params[1]=.5f;ds.params[2]=0.f;ds.params[3]=std::clamp(r.selectiveDeess,0.f,1.f);}
     else if(r.deess){auto& ds=doc.slots[2];ds.type=DeEsser;ds.enabled=true;std::copy(r.deessControls.begin(),r.deessControls.end(),ds.params.begin());}
     int next=3;
-    auto add=[&](int type,const EffectChoice& choice){if(choice.wet<=0.f)return;auto& slot=doc.slots[(size_t)next++];slot.type=type;slot.enabled=true;slot.wet=choice.wet;std::copy(choice.p.begin(),choice.p.end(),slot.params.begin());};
+    auto add=[&](int type,const EffectChoice& choice){if(choice.wet<=0.f)return;auto& slot=doc.slots[(size_t)next++];slot.type=type;slot.enabled=true;slot.wet=rackValue(choice.wet);std::copy(choice.p.begin(),choice.p.end(),slot.params.begin());};
     add(VocalRiderFX,r.rider);add(Saturator,r.saturation);add(DynamicHarshnessFX,r.harshness);
     if(r.delayBeforeMod)add(Delay,r.delay);
     if(r.modulation==1)add(VocalChorusFX,r.mod);else if(r.modulation==2)add(VocalFlangerFX,r.mod);

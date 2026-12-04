@@ -17,8 +17,8 @@
 namespace skellpreset::liveMatch {
 // Shared normalized control mapping: the scorer and rack writer use the
 // same frequency/gain/Q, compressor and de-esser settings.
-// Rack float parameters use JUCE's 0.001 legal-value grid. Match must
-// score the value that will actually be stored, not a continuous surrogate.
+// Match keeps its 0.001 search grid, including explicit snapping on rack write.
+// Imported wet controls may retain finer precision without changing this search.
 inline float rackValue(float x,float lo=0.f,float hi=1.f) noexcept {
     constexpr float step=.001f;
     return std::clamp(lo+step*std::floor((x-lo)/step+.5f),lo,hi);
