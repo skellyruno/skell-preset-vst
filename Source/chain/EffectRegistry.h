@@ -15,7 +15,7 @@ struct Effect {
     const char* terms;
     const char* reference322; // provenance/equivalent only, no Web Audio import
 };
-inline constexpr std::array<Effect,38> effects{{
+inline constexpr std::array<Effect,60> effects{{
     {0,"Empty","Utility","none clear empty bypass",""},
     {1,"EQ (Classic)","Tone","frequency bands low high shelf bell filter","322.EQ"},
     {2,"Compressor","Dynamics","compression level loud voice threshold knee","322.COMP"},
@@ -53,11 +53,42 @@ inline constexpr std::array<Effect,38> effects{{
     {34,"Studio Parametric EQ (Plain)","Tone","studio lemon seven band low shelf high shelf frequency gain width",""},
     {35,"Studio Limiter Hybrid","Dynamics","studio compressor gate threshold SkellCore true peak ceiling",""},
     {36,"Studio Compressor","Dynamics","studio lemon RMS compressor threshold ratio knee attack release",""},
-    {37,"Studio Fast Dist","Tone","studio lemon fast distortion waveshaper type a type b pre post",""}
+    {37,"Studio Fast Dist","Tone","studio lemon fast distortion waveshaper type a type b pre post",""},
+    {38,"Studio Delay","Space","studio fruity delay 3 style stereo ping pong tempo feedback filter saturation diffusion",""},
+    {39,"Adlib CHOP","Motion","adlib chop rhythmic stutter tempo gate cuts",""},
+    {40,"Adlib MOTION","Motion","adlib motion autopan stereo sweep movement",""},
+    {41,"Adlib FILTER","Tone","adlib filter lowpass highpass tone sweep",""},
+    {42,"Adlib SATURATE","Tone","adlib saturate drive warmth grit",""},
+    {43,"Vocal Feel Opto","Dynamics","vocal feel opto compressor flat warm tube voice profiles parallel blend","Vocal Feel (user-supplied)"},
+    {44,"Vocal Feel Suite","Vocal","full signature vocal five chain magic space attack attitude presence EQ deess opto voice styles","Vocal Feel (user-supplied)"},
+    {45,"Phase Rotation","Tone","allpass phase alignment polarity rotation frequency q trim",""},
+    {46,"Match Polish","Vocal","subtle vocal tone dynamics selective de-essing end of chain",""},
+    {47,"Native Flangus","Motion","native flangus chorus flanger order depth speed delay spread cross dry wet","Skell Flang"},
+    {48,"Recording Leveler","Dynamics","zero latency peak limiter recording gain loudness ceiling release","Skelliere Brick"},
+    {49,"Native Chorus","Motion","FL Fruity Chorus full 12 controls import stereo lfo crossover",""},
+    {50,"Native Delay 2","Space","FL Fruity Delay 2 imported classic Skellay state",""},
+    {51,"Skellay","Space","Skellay native modern delay echo tempo feedback FL Fruity Delay 3 import",""},
+    {52,"Native Delay Bank","Space","FL Fruity Delay Bank eight bank imported Skellay state",""},
+    {53,"Native FL Compressor Trial","Dynamics","FL Fruity Compressor imported threshold ratio trim attack release knee",""},
+    {54,"Fruity Limiter / Imported","Dynamics","FL native limiter original saved state",""},
+    {55,"Maximus / Imported","Dynamics","FL native multiband curves original saved state",""},
+    {56,"Soundgoodizer / Imported","Dynamics","FL native A B C D bank original saved state",""},
+    {57,"Fruity Reeverb 2 / Imported","Space","FL native reverb original saved state",""},
+    {58,"Original FL Studio Effect","External","original installed FL Studio DLL isolated worker editor",""},
+    {59,"Sound Match Vocal","Vocal","native matched voice tone dynamics modulation stereo delay room",""}
 }};
-static_assert(effects.size()==38,"Keep registry in sync with ModuleType");
+static_assert(effects.size()==60,"Keep registry in sync with ModuleType");
 constexpr const Effect& at(int id) noexcept {
     return effects[static_cast<std::size_t>(id<0||id>=(int)effects.size()?0:id)];
+}
+inline constexpr std::array<const char*,60> displayNames{{"Empty","Skelly EQ Classic","Skelly Compressor Classic","Skelly Limiter Classic","Skelly Gate","Skelly Drive","Skelly Reverb Classic","Skelly Delay Classic","Skelly Exciter","Skelly Throw","Skelly Doubler","Skelly De-Esser","External VST3","Skelly Radio","Skelly Crush","Skelly Tremolo","Skelly Width","Skelly Multiband","Skelly Room","Skelly Smooth Comp","Skelly Chorus","Skelly Flanger","Skelly Ring Mod","Skelly Rider","Skelly Duck Delay","Skelly Vibrato","Skelly EQ 8","Skelly Dual Comp","Skelly Resonance","Skelly Noise Gate","Skelly Pitch","Skelly Vocal Finish","Skelly Mic","Skelldizer","Skelly EQ","Skelly Limiter","Skelly Compressor","Skelly Distortion","Skelly Delay","Skelly Chop","Skelly Motion","Skelly Filter","Skelly Adlib Drive","Skelly Opto","Skelly Vocal Suite","Skelly Phase","Skelly Polish","Skelly Flangus","Skelly Leveler","Skelly Chorus FL","Skelly Delay 2 FL","Skellay","Skelly Delay Bank FL","Skelly Compressor FL (Trial)","Fruity Limiter FL","Maximus FL","Soundgoodizer FL","Fruity Reeverb 2 FL","Original FL Studio Effect","Sound Match Vocal"}};
+constexpr const char* displayName(int id) noexcept {
+    return displayNames[static_cast<std::size_t>(id<0 || id>=60?0:id)];
+}
+// Curated insertion list. Legacy DSP stays addressable by its original ID.
+constexpr bool recommended(int id) noexcept {
+    if(id==51)return true; // Standalone Skellay, with prepared shared-engine defaults.
+    switch(id){case 1:case 2:case 3:case 6:case 7:case 19:case 26:case 31:case 32:return false;default:return id>=0&&id<50&&id!=12;}
 }
 constexpr int count() noexcept {return static_cast<int>(effects.size());}
 // Useful for automated tests and documentation. The 322 processors all have

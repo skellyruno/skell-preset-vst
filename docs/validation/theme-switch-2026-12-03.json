@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "date": "2026-12-03",
+  "baseline_commit": "4ee8133e33d5ec2838fd6681dd8fff7ab8de6758",
+  "patched_commit": "20a6f194fb5e23db09cada28ebd832ef63c1c4d1",
+  "renderer_sha256": "8f4d7b5c9581c8c7750363166768046bb915b70879370a167bdbcc4e2d185530",
+  "vst3_module_sha256": "da1f57417c14143d2ed663d5feefcd7fcef4a72531cd9dcf7ec6642844cb1d66",
+  "cpu": "AMD Ryzen 5 3450U with Radeon Vega Mobile Gfx; 4 cores / 8 logical processors",
+  "method": "Actual compiled JUCE editor, 70/100/125 percent, eight alternating Obsidian/Crimson switches per view/scale; 48 kHz/512 prepared, no active audio callback; CPU-image repaint. GPU-image readback is included in baseline software painting, so this is not physical FL Studio frame timing.",
+  "parameters_unchanged": true,
+  "warmed_cache_reused": true,
+  "three_theme_test_switches": 126,
+  "quick4_primary": 4,
+  "quick4_auxiliary": 65,
+  "quick4_passed": true,
+  "pluginval_level5_exit_code": 0,
+  "measurements": [
+    {
+      "revision": "baseline",
+      "view": "stage",
+      "count": 24,
+      "handler_mean_ms": 6.721,
+      "first_paint_mean_ms": 583.724,
+      "first_paint_max_ms": 739.418
+    },
+    {
+      "revision": "patched",
+      "view": "stage",
+      "count": 24,
+      "handler_mean_ms": 5.104,
+      "first_paint_mean_ms": 78.634,
+      "first_paint_max_ms": 144.481
+    },
+    {
+      "revision": "baseline",
+      "view": "effect editor",
+      "count": 24,
+      "handler_mean_ms": 7.359,
+      "first_paint_mean_ms": 30.04,
+      "first_paint_max_ms": 45.089
+    },
+    {
+      "revision": "patched",
+      "view": "effect editor",
+      "count": 24,
+      "handler_mean_ms": 4.761,
+      "first_paint_mean_ms": 26.132,
+      "first_paint_max_ms": 52.524
+    },
+    {
+      "revision": "baseline",
+      "view": "preset browser",
+      "count": 24,
+      "handler_mean_ms": 7.402,
+      "first_paint_mean_ms": 28.506,
+      "first_paint_max_ms": 50.22
+    },
+    {
+      "revision": "patched",
+      "view": "preset browser",
+      "count": 24,
+      "handler_mean_ms": 5.048,
+      "first_paint_mean_ms": 24.151,
+      "first_paint_max_ms": 43.624
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.22)
+project(SkellIsolatedHostTrial VERSION 0.1.0 LANGUAGES C CXX)
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Isolated native host trial requires Windows x64")
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT TARGET juce::juce_audio_utils)
+    if(NOT EXISTS "${JUCE_PATH}/CMakeLists.txt")
+        message(FATAL_ERROR "Point JUCE_PATH at the verified JUCE 8.0.12 cache")
+    endif()
+    add_subdirectory("${JUCE_PATH}" JUCE)
+endif()
+juce_add_plugin(SkellIsolatedBridge
+    COMPANY_NAME "Skell Audio" BUNDLE_ID "audio.skell.isolatedtrial"
+    PLUGIN_MANUFACTURER_CODE SkAu PLUGIN_CODE SkIb FORMATS VST3
+    PRODUCT_NAME "Skell Isolated Bridge Trial" IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE COPY_PLUGIN_AFTER_BUILD FALSE)
+juce_generate_juce_header(SkellIsolatedBridge)
+target_sources(SkellIsolatedBridge PRIVATE BridgeProcessor.cpp)
+target_compile_definitions(SkellIsolatedBridge PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 NOMINMAX)
+target_link_libraries(SkellIsolatedBridge PRIVATE juce::juce_audio_utils)
+juce_add_console_app(SkellIsolatedVST3Worker PRODUCT_NAME "SkellIsolatedVST3Worker")
+juce_generate_juce_header(SkellIsolatedVST3Worker)
+target_sources(SkellIsolatedVST3Worker PRIVATE VST3Worker.cpp)
+target_compile_definitions(SkellIsolatedVST3Worker PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 NOMINMAX JUCE_MODAL_LOOPS_PERMITTED=1)
+target_link_libraries(SkellIsolatedVST3Worker PRIVATE juce::juce_audio_utils)

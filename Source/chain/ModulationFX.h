@@ -1,10 +1,12 @@
 #pragma once
+#include "PreparedBuffer.h"
 // Original, zero-PDC stereo modulation effects, independently implemented
 // after reviewing GPL-3.0 VML. No GPL implementation is copied.
 // Each effect allocates its delay buffers in prepare(), never in process().
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace skellpreset::dsp {
@@ -27,7 +29,7 @@ struct FractionalLine {
     std::vector<float> data;
     size_t head=0;
     void prepare(double sr,float maxMs) {
-        data.assign((size_t)std::ceil(sr*.001*maxMs)+8,0.f);head=0;
+        prepareZeroed(data,(size_t)std::ceil(sr*.001*maxMs)+8);head=0;
     }
     void reset() noexcept {std::fill(data.begin(),data.end(),0.f);head=0;}
     float read(float samples) const noexcept {
@@ -56,6 +58,10 @@ struct VocalChorus {
     float rate=.7f,depthMs=5.f,voices=3.f,spread=.55f;
     float smRate=.7f,smDepth=5.f,smVoices=3.f,smSpread=.55f,glide=.001f;
     std::array<modulation_detail::FractionalLine,2> line;
+    float cachedSpread=-1.f,cachedVoices=-1.f,spreadSin=0.f,spreadCos=1.f;
+    float sumWeight=1.f;
+    int count=2;
+    std::array<float,5> weights{};
     void prepare(double sampleRate) {
         sr=std::clamp(std::isfinite(sampleRate)?sampleRate:48000.,8000.,192000.);
         glide=1.f-(float)std::exp(-1./(sr*.016));
@@ -87,29 +93,40 @@ struct VocalChorus {
         // The original spacing and smooth per-voice weight transitions remain.
         const float phaseAngle=(float)(modulation_detail::tau*phase);
         const float rootSin=std::sin(phaseAngle),rootCos=std::cos(phaseAngle);
-        const float spreadAngle=(float)(modulation_detail::tau*.17*smSpread);
-        const float spreadSin=std::sin(spreadAngle),spreadCos=std::cos(spreadAngle);
+        if(cachedSpread!=smSpread){
+            cachedSpread=smSpread;
+            const float spreadAngle=(float)(modulation_detail::tau*.17*smSpread);
+            spreadSin=std::sin(spreadAngle);spreadCos=std::cos(spreadAngle);
+        }
+        if(cachedVoices!=smVoices){
+            cachedVoices=smVoices;
+            count=std::clamp((int)std::ceil(smVoices),2,5);
+            sumWeight=0.f;
+            for(int voice=0;voice<count;++voice){
+                const float weight=std::clamp(smVoices-(float)voice,0.f,1.f);
+                weights[(size_t)voice]=weight;
+                if(weight>=.000001f)sumWeight+=weight;
+            }
+            sumWeight=std::max(1.f,sumWeight);
+        }
         constexpr float stepSin=.9510565162951536f,stepCos=.3090169943749474f;
-        const int count=std::clamp((int)std::ceil(smVoices),2,5);
         std::array<float,2> result{};
         for(int c=0;c<2;++c){
-            float mixed=0.f,sumWeight=0.f;
+            float mixed=0.f;
             float oscSin=c==0?rootSin:rootSin*spreadCos+rootCos*spreadSin;
             float oscCos=c==0?rootCos:rootCos*spreadCos-rootSin*spreadSin;
             for(int voice=0;voice<count;++voice){
-                const float weight=std::clamp(smVoices-(float)voice,0.f,1.f);
-                if(weight>=.000001f){
+                const float weight=weights[(size_t)voice];
+                if(weight>=.000001f)
                     mixed+=weight*line[(size_t)c].read(base+depth*oscSin);
-                    sumWeight+=weight;
-                }
                 const float nextSin=oscSin*stepCos+oscCos*stepSin;
                 oscCos=oscCos*stepCos-oscSin*stepSin;
                 oscSin=nextSin;
             }
-            result[(size_t)c]=modulation_detail::safe(mixed/std::max(1.f,sumWeight));
+            result[(size_t)c]=modulation_detail::safe(mixed/sumWeight);
             line[(size_t)c].write(input[c]);
         }
-        phase+=smRate/sr;phase-=std::floor(phase);
+        phase+=smRate/sr;if(phase>=1. || phase<0.)phase-=std::floor(phase);
         return result;
     }
 };
@@ -136,6 +153,26 @@ struct VocalFlanger {
         feedback=modulation_detail::bound(feedbackAmount,-.85f,.85f);
         spread=modulation_detail::bound(stereo,0.f,1.f);
     }
+    // Match-only silent seek on a freshly prepared flanger. Match the
+    // rack's initial parameter glide before advancing the steady LFO.
+    // The history and feedback are still zero; no audio samples are skipped.
+    void advanceInitialSilence(std::uint64_t frames) noexcept {
+        const auto total=frames;
+        while(frames){
+            const std::array<float,4> old{smRate,smDepth,smFeedback,smSpread};
+            smRate+=(rate-smRate)*glide;
+            smDepth+=(depthMs-smDepth)*glide;
+            smFeedback+=(feedback-smFeedback)*glide;
+            smSpread+=(spread-smSpread)*glide;
+            if(old==std::array<float,4>{smRate,smDepth,smFeedback,smSpread}){
+                phase+=static_cast<double>(frames)*smRate/sr;
+                phase-=std::floor(phase);break;
+            }
+            phase+=smRate/sr;if(phase>=1. || phase<0.)phase-=std::floor(phase);--frames;
+        }
+        for(auto& history:line)if(!history.data.empty())
+            history.head=(history.head+static_cast<std::size_t>(total%history.data.size()))%history.data.size();
+    }
     std::array<float,2> process(float l,float r) noexcept {
         smRate+=(rate-smRate)*glide;
         smDepth+=(depthMs-smDepth)*glide;
@@ -152,7 +189,7 @@ struct VocalFlanger {
             line[(size_t)c].write(next);
             feedbackMemory[(size_t)c]=modulation_detail::safe(wet[(size_t)c]);
         }
-        phase+=smRate/sr;phase-=std::floor(phase);
+        phase+=smRate/sr;if(phase>=1. || phase<0.)phase-=std::floor(phase);
         return wet;
     }
 };
