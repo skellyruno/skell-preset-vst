@@ -276,6 +276,14 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     installedBrowser.onDismiss=[this]{externalBrowsePending=false;syncEmptyActions();repaint();};
     installedBrowser.onBrowseFile=[this]{chooseVST3File();};
     loadExternal.onClick=[this] {
+        if(processor.hasNativeFLEquivalent(slot)){
+            if(nativeReturnCapture)return;
+            skellpreset::host::HostedNativeFL::CaptureTicket ticket;
+            if(onBeforeNativeEdit)onBeforeNativeEdit();
+            const auto result=processor.beginUseNativeFL(slot,ticket);
+            if(result.failed()){if(onAfterNativeEdit)onAfterNativeEdit();skellpreset::flimport::warning(result.getErrorMessage());return;}
+            nativeReturnSlot=slot;nativeReturnCapture=ticket;return;
+        }
         if(installedBrowser.isVisible())installedBrowser.hide();
         else {
             if(modulePicker.isVisible())modulePicker.hide();
@@ -284,6 +292,10 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
         }
     };
     editExternal.onClick=[this] {
+        if(originalEditorDetached){
+            if(processor.slotType(slot)==SkellPresetAudioProcessor::ExternalVST3)processor.closeHostedVST3Editor(slot);
+            originalEditorDetached=false;syncEmbeddedEditor();refreshIfChanged();repaint();return;
+        }
         // Explicit detach/fallback for native editors that prefer a normal
         // top-level window. Never open a second view of one processor.
         originalEditorDetached=true;releaseEmbeddedEditor();
@@ -345,6 +357,13 @@ SlotEditor::SlotEditor(SkellPresetAudioProcessor& p):
     eqQSlider.setRange(0.,1.,.001);
     eqQSlider.setTooltip("Select an EQ node to edit its independent bandwidth (Q 0.4-8)");
     addAndMakeVisible(eqQSlider);
+    eqOutputGain.setSliderStyle(juce::Slider::LinearHorizontal);
+    eqOutputGain.setTextBoxStyle(juce::Slider::TextBoxRight,false,82,24);
+    eqOutputGain.setRange(-18.,18.,.01);eqOutputGain.setDoubleClickReturnValue(true,0.);
+    eqOutputGain.setTextValueSuffix(" dB");eqOutputGain.setComponentID("eq-output-gain");
+    eqOutputGain.setTooltip("This EQ's output gain, before slot wet/dry. Double-click for 0 dB.");
+    eqOutputGain.onValueChange=[this]{repaint();};
+    addChildComponent(eqOutputGain);eqOutputLabel.setText("OUTPUT",juce::dontSendNotification);addChildComponent(eqOutputLabel);
     eqQSlider.setVisible(false);
     const char* details[]{"Dynamic depth","Threshold (dBFS)","Attack (ms)","Release (ms)","Cut slope"};
     for(size_t i=0;i<eqDetails.size();++i){auto& s=eqDetails[i];s.setSliderStyle(juce::Slider::LinearHorizontal);s.setTextBoxStyle(juce::Slider::TextBoxRight,false,54,19);s.setTooltip(details[i]);addAndMakeVisible(s);s.setVisible(false);}
@@ -1100,14 +1119,14 @@ void SlotEditor::syncEmbeddedEditor(){
         }
         layoutEmbeddedEditor();return;
     }
-    originalEditor.reset();originalEditorDetached=false;
+    originalEditor.reset();
     if(processor.slotType(slot)!=SkellPresetAudioProcessor::ExternalVST3){
         releaseEmbeddedEditor();return;
     }
     auto* instance=processor.hostedVST3InstanceForUI(slot);
     if(embeddedHost==instance && embeddedEditor){layoutEmbeddedEditor();return;}
     releaseEmbeddedEditor();
-    if(!hostedPresentation || !isShowing() || modulePicker.isVisible() ||
+    if(originalEditorDetached || !hostedPresentation || !isShowing() || modulePicker.isVisible() ||
        installedBrowser.isVisible() || hostedClassMenuOpen)return;
     if(!instance || !instance->hasEditor())return;
     // Do not take an editor already displayed by a floating host window.
@@ -1203,6 +1222,12 @@ void SlotEditor::applyTheme() {
         s->setColour(juce::Slider::textBoxBackgroundColourId,Theme::panelAlt);
         s->setColour(juce::Slider::textBoxOutlineColourId,Theme::stroke);
     }
+    eqOutputGain.setColour(juce::Slider::trackColourId,Theme::green);
+    eqOutputGain.setColour(juce::Slider::thumbColourId,Theme::white);
+    eqOutputGain.setColour(juce::Slider::textBoxTextColourId,Theme::white);
+    eqOutputGain.setColour(juce::Slider::textBoxBackgroundColourId,Theme::panelAlt);
+    eqOutputGain.setColour(juce::Slider::textBoxOutlineColourId,Theme::stroke);
+    eqOutputLabel.setColour(juce::Label::textColourId,Theme::muted);
     layoutParameterControls(processor.slotType(slot));
     upgradeEq.setColour(juce::TextButton::buttonColourId,Theme::green.withAlpha(.18f));
     upgradeEq.setColour(juce::TextButton::textColourOffId,Theme::green);
@@ -1313,6 +1338,8 @@ void SlotEditor::showEqBank(int firstBand) {
                 processor.state,prefix+"p"+juce::String(param),knobs[(size_t)k]);
     }
     eqQAttachment.reset();
+    eqOutputAttachment.reset();
+    eqOutputAttachment=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.state,prefix+"eqOutputDb",eqOutputGain);
     eqQAttachment=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.state,prefix+"eqQ"+juce::String(activeEqBand+1),eqQSlider);
     for(auto& a:eqDetailAttachments)a.reset();
@@ -1664,7 +1691,7 @@ SlotEditor::~SlotEditor(){processor.requestSlotVisual(-1);endGraphGesture();rele
 void SlotEditor::select(int newSlot) {
     endGraphGesture();
     eqNodeMenu.close();
-    if(slot!=newSlot){releaseEmbeddedEditor();originalEditorDetached=false;}
+    if(slot!=newSlot){releaseEmbeddedEditor();originalEditorDetached=false;nativeReturnCapture.reset();}
     slot=juce::jlimit(0,SkellPresetAudioProcessor::slotCount-1,newSlot);
     eqBank=0;activeEqBand=0;matchPage=0;limiterPage=0;
     lastPeakLevel=-1;lastGainReductionStep=-1;lastDeessStep=-1;
@@ -1746,54 +1773,38 @@ void SlotEditor::syncPresentation() {
 }
 void SlotEditor::chooseFlImport(){
     using namespace skellpreset::flimport;
-    const int selected=slot;const auto target=effectForModule(processor.slotType(selected));
-    const bool hosted=processor.slotType(selected)==SkellPresetAudioProcessor::ExternalVST3;
-    const bool original=processor.slotType(selected)==SkellPresetAudioProcessor::OriginalFLFX;
-    const auto originalIdentity=processor.state.state.getProperty("s"+juce::String(selected+1)+"_originalFLId").toString();
-    if(flImportBusy||(!hosted&&!original&&target==Effect::unknown))return;
-    if(hosted&&!processor.hasHostedVST3(selected)){warning("Load the matching installed VST3 effect first.");return;}
+    if(flImportBusy)return;
+    const int selected=slot,previousType=processor.slotType(slot);
+    const auto target=effectForModule(previousType);
     flImportBusy=true;flImport.setEnabled(false);
-    flChooser=std::make_unique<juce::FileChooser>("Import effect settings / preset",juce::File{},hosted?"*.fst;*.vstpreset":"*.fst");
+    flChooser=std::make_unique<juce::FileChooser>("Import effect settings / preset",juce::File{},"*.fst;*.vstpreset");
     juce::Component::SafePointer<SlotEditor> safe(this);
     flChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-        [safe,selected,target,hosted,original,originalIdentity](const juce::FileChooser& chooser){
+        [safe,selected,previousType,target](const juce::FileChooser& chooser){
             if(!safe)return;
             auto release=[safe]{if(safe){safe->flImportBusy=false;safe->flImport.setEnabled(true);}};
             const auto file=chooser.getResult();if(file==juce::File{}){release();return;}
-            if(original){
-                release();if(safe->slot!=selected||safe->processor.state.state.getProperty("s"+juce::String(selected+1)+"_originalFLId").toString()!=originalIdentity){warning("The selected effect changed. Import again.");return;}
-                const auto result=safe->processor.importOriginalFlPreset(selected,file);if(result.failed())warning(result.getErrorMessage());return;
-            }
-            if(hosted){
-                release();
-                if(safe->slot!=selected||safe->processor.slotType(selected)!=SkellPresetAudioProcessor::ExternalVST3){warning("The selected effect changed. Import again.");return;}
-                if(file.hasFileExtension("vstpreset")){
-                    juce::MemoryBlock bytes;
-                    if(file.getSize()<=0||file.getSize()>(juce::int64)skellpreset::hostedPreset::maxBytes||!file.loadFileAsData(bytes)){warning("Invalid VST3 preset file.");return;}
-                    const auto result=safe->processor.importHostedPreset(selected,bytes,true);
-                    if(result.failed()){warning(result.getErrorMessage());return;}
-                    safe->releaseEmbeddedEditor();safe->syncEmbeddedEditor();safe->select(selected);return;
+            if(safe->slot!=selected||safe->processor.slotType(selected)!=previousType){release();warning("The selected effect changed. Import again.");return;}
+            if(file.hasFileExtension("fst")){
+                auto inventory=readFile(file);
+                if(!inventory.error.empty()){release();warning(inventory.error);return;}
+                if(inventory.mixer||inventory.records.size()!=1){release();warning("Import mixer chains from the rack or preset browser. Choose a single effect here.");return;}
+                if(inventory.records.front().name.empty()){
+                    chooseRecord(std::move(inventory),target,safe->flImport,[safe,selected,previousType,release](Settings settings,bool){
+                        release();if(!safe)return;
+                        if(safe->slot!=selected||safe->processor.slotType(selected)!=previousType){warning("The selected effect changed. Import again.");return;}
+                        if(safe->onBeforeNativeEdit)safe->onBeforeNativeEdit();
+                        const auto result=safe->processor.importFlEffect(selected,settings,true);
+                        if(safe->onAfterNativeEdit)safe->onAfterNativeEdit();
+                        if(result.failed())warning(result.getErrorMessage());else safe->select(selected);
+                    },release);return;
                 }
-                const auto inv=readFile(file);
-                if(!inv.error.empty()){warning(inv.error);return;}
-                if(inv.mixer||inv.records.size()!=1){warning("Choose a single wrapped VST3 effect preset, not a mixer preset.");return;}
-                const auto result=safe->processor.importHostedFlVst3(selected,inv.records.front());
-                if(result.failed()){warning(result.getErrorMessage());return;}
-                if(safe){safe->releaseEmbeddedEditor();safe->syncEmbeddedEditor();safe->select(selected);safe->repaint();}
-                return;
             }
-            if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){release();warning("The selected effect changed. Import again.");return;}
-            chooseRecord(readFile(file),target,safe->flImport,[safe,selected,target,release,file](Settings settings,bool){
-                if(!safe)return;
-                release();
-                if(settings.mainDb!=0.f){const auto result=safe->processor.importPresetFile(file,selected);if(result.failed())warning(result.getErrorMessage());return;}
-                if(safe->slot!=selected||effectForModule(safe->processor.slotType(selected))!=target){warning("The selected effect changed. Import again.");return;}
-                if(safe->onBeforeNativeEdit)safe->onBeforeNativeEdit();
-                const auto result=safe->processor.importFlEffect(selected,settings);
-                if(safe->onAfterNativeEdit)safe->onAfterNativeEdit();
-                if(result.failed()){warning(result.getErrorMessage());return;}
-                if(safe){safe->select(selected);safe->repaint();}
-            },release);
+            release();if(safe->onBeforeNativeEdit)safe->onBeforeNativeEdit();
+            safe->releaseEmbeddedEditor();const auto result=safe->processor.importPresetFile(file,selected);
+            if(safe->onAfterNativeEdit)safe->onAfterNativeEdit();
+            if(result.failed())warning(result.getErrorMessage());
+            if(safe){safe->select(selected);safe->repaint();}
         });
 }
 void SlotEditor::refreshNativeDelayControls(int type){
@@ -1903,6 +1914,12 @@ void SlotEditor::refreshNativeDelayControls(int type){
     layoutNativeDelayControls(type);repaint();
 }
 void SlotEditor::refreshIfChanged() {
+    if(nativeReturnCapture){
+        bool ready=false;const auto result=processor.pollUseNativeFL(nativeReturnSlot,*nativeReturnCapture,ready);
+        if(result.failed()||ready){nativeReturnCapture.reset();if(onAfterNativeEdit)onAfterNativeEdit();
+            if(result.failed())skellpreset::flimport::warning(result.getErrorMessage());
+            else {releaseEmbeddedEditor();select(slot);return;}}
+    }
     const auto prefix="s"+juce::String(slot+1)+"_";
     const int type=processor.slotType(slot);
     if(eqNodeMenu.isVisible() &&
@@ -2125,8 +2142,9 @@ void SlotEditor::refreshIfChanged() {
     syncEmbeddedEditor();
     const bool original=type==SkellPresetAudioProcessor::OriginalFLFX;
     loadExternal.setVisible(external||original);
-    loadExternal.setButtonText(original?"RELINK ORIGINAL":processor.missingHostedVST3(slot)?"RELINK VST3":"LOAD VST3");
-    editExternal.setButtonText(original?"DETACH UI":"OPEN UI");
+    loadExternal.setButtonText(nativeReturnCapture?"READING SETTINGS...":original?(processor.hasNativeFLEquivalent(slot)?"USE SKELL VERSION":"RELINK ORIGINAL"):processor.missingHostedVST3(slot)?"RELINK VST3":"LOAD VST3");
+    loadExternal.setEnabled(!nativeReturnCapture.has_value());
+    editExternal.setButtonText(originalEditorDetached?"REATTACH UI":"DETACH UI");
     editExternal.setEnabled(original||processor.hasHostedVST3(slot));
     editExternal.setTooltip(original?"Open the actual FL interface in its isolated worker":"Open the hosted VST3 editor");
     editExternal.setVisible(original||(external && processor.hasHostedVST3(slot) && processor.hostedVST3InstanceForUI(slot)->hasEditor()));
@@ -2141,6 +2159,7 @@ void SlotEditor::refreshIfChanged() {
     if(!SkellPresetAudioProcessor::supportsEffectSidechain(type))duckPanel.setVisible(false);
     eqQSlider.setVisible(isPagedEQ(type));
     const bool studioEq=type==SkellPresetAudioProcessor::StudioEQFX;
+    eqOutputGain.setVisible(studioEq);eqOutputLabel.setVisible(studioEq);
     for(size_t i=0;i<eqDetails.size();++i)eqDetails[i].setVisible(studioEq && (i==4?(studioEqBandType(activeEqBand)==1||studioEqBandType(activeEqBand)==2):studioEqBandType(activeEqBand)==0));
     for(auto& control:eqCutSliders)control.setVisible(type==SkellPresetAudioProcessor::EightBandToneFX);
     for(int index=0;index<8;++index)
@@ -2190,6 +2209,7 @@ void SlotEditor::resized() {
         effectCategories[i].setBounds(48+col*274,184+row*106,262,98);
     }
     eqQSlider.setBounds(672,114,186,26);
+    eqOutputGain.setBounds(658,82,200,26);eqOutputLabel.setBounds(602,85,56,20);
     for(int i=0;i<4;++i)eqDetails[(size_t)i].setBounds(79+i*132,124,87,25);
     eqDetails[4].setBounds(85,124,175,25);
     eqCutSliders[0].setBounds(68,125,270,23);
@@ -3159,6 +3179,7 @@ void SlotEditor::paint(juce::Graphics&g) {
             }
             std::array<float,8> slopes{};for(int band=0;band<8;++band){const auto* v=processor.state.getRawParameterValue("s"+juce::String(slot+1)+"_studioEqSlope"+juce::String(band+1));slopes[(size_t)band]=v?v->load():0.f;}
             eq.set(p,q,kinds,enabled,slopes);
+            eq.setOutputDb(processor.state.getRawParameterValue("s"+juce::String(slot+1)+"_eqOutputDb")->load());
             const std::array<juce::Colour,8> colours{{juce::Colour(0xffe77b91),juce::Colour(0xffe7ac6a),juce::Colour(0xffe5d66c),juce::Colour(0xff92d789),juce::Colour(0xff60c6ce),juce::Colour(0xff739fec),juce::Colour(0xffab8ce5),juce::Colour(0xffe78bc6)}};
             for(int band=0;band<8;++band){
                 if(!enabled[(size_t)band])continue;

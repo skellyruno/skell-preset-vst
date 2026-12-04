@@ -63,7 +63,7 @@ public:
         stages.fill(0);
         for(auto& d:dynamic){d={};d.cut.prepare(sr);d.attackPole=std::exp(-1./(.012*sr));d.releasePole=std::exp(-1./(.110*sr));}
         cadence=std::max(8,(int)(sr*.002));
-        initialized=false;neutral=true;
+        initialized=false;neutral=true;outputInitialized=false;outputGain=outputTarget=1.f;outputRemaining=0;
     }
     void reset() noexcept {for(auto& f:filters)f.reset();for(auto& row:extras)for(auto& f:row)f.reset();for(auto& d:dynamic){d.detector.reset();d.cut.reset();d.env=0.;d.applied=0.f;d.counter=0;d.cut.aim(skellpreset::dsp::Biquad{});}refreshNeutral();}
     static constexpr std::array<int,8> defaultKinds{{3,0,0,0,0,0,4,0}};
@@ -172,7 +172,20 @@ public:
         }
         refreshNeutral();
     }
+    void setOutputDb(float db) noexcept {
+        db=std::isfinite(db)?std::clamp(db,-18.f,18.f):0.f;
+        const float target=db==0.f?1.f:skellpreset::dsp::dbToGain(db);
+        if(!outputInitialized){outputInitialized=true;outputGain=outputTarget=target;outputRemaining=0;return;}
+        if(target==outputTarget)return;
+        outputTarget=target;outputRemaining=std::max(1,(int)(sr*.01));outputStep=(target-outputGain)/outputRemaining;
+    }
     std::array<float,2> process(float l,float r) noexcept {
+        const auto y=processFiltered(l,r);
+        if(outputRemaining>0){outputGain+=outputStep;if(--outputRemaining==0)outputGain=outputTarget;}
+        if(outputGain==1.f)return y;
+        return {y[0]*outputGain,y[1]*outputGain};
+    }
+    std::array<float,2> processFiltered(float l,float r) noexcept {
         // All bands at exact settled unity are a common rack state. Check
         // once at control updates rather than traversing eight filters plus
         // their optional slopes/detectors for every sample. The original
@@ -214,7 +227,7 @@ public:
         return db;
     }
     double magnitudeDb(double frequency) const noexcept {
-        double total=0.;
+        double total=outputTarget==1.f?0.:20.*std::log10((double)outputTarget);
         for(size_t k=0;k<filters.size();++k)total+=bandMagnitudeDb(k,frequency);
         return std::isfinite(total)?total:0.;
     }
@@ -234,6 +247,7 @@ private:
         neutral=true;
     }
     double sr=48000.;bool initialized=false,neutral=true;
+    bool outputInitialized=false;float outputGain=1.f,outputTarget=1.f,outputStep=0.f;int outputRemaining=0;
     std::array<float,16> lastP{};
     std::array<float,8> lastWidths{};
     std::array<int,8> lastKinds=defaultKinds;

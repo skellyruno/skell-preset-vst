@@ -114,6 +114,7 @@ juce::Result validate(const Document& d) {
         used[(size_t)slot.slotId] = true;
         for (const auto v : slot.params)
             if (! finiteRange(v, 0, 1)) return juce::Result::fail("Invalid slot parameter");
+        if(!finiteRange(slot.eqOutputDb,-18.f,18.f))return juce::Result::fail("Invalid EQ output gain");
         for (const auto q : slot.eqQ)
             if (! finiteRange(q,0,1))return juce::Result::fail("Invalid EQ bandwidth");
         for(int k=0;k<8;++k)
@@ -200,6 +201,7 @@ juce::var toJson(const Document& d) {
         if(slot.nativeMatchState.isNotEmpty())item->setProperty("nativeMatchState",slot.nativeMatchState);
         if(slot.nativeDelayState.isNotEmpty())item->setProperty("nativeDelayState",slot.nativeDelayState);
         if(slot.hostState.isNotEmpty()){item->setProperty("hostBundle",slot.hostBundle);item->setProperty("hostClass",slot.hostClass);item->setProperty("hostState",slot.hostState);}
+        item->setProperty("eqOutputDb",slot.eqOutputDb);
         juce::Array<juce::var> eqQ;
         for(float value:slot.eqQ)eqQ.add(value);
         item->setProperty("eqQ",juce::var(eqQ));
@@ -419,6 +421,7 @@ juce::Result fromJson(const juce::var& root, Document& out) {
                 return juce::Result::fail("Invalid module parameter");
         // Optional extension is compatible with native schema-v1/v2 presets.
         // Malformed Q arrays are rejected transactionally instead of ignored.
+        if(hasJsonProperty(item,"eqOutputDb")&&!decodeFloat(item.getProperty("eqOutputDb",{}),-18.f,18.f,slot.eqOutputDb))return juce::Result::fail("Invalid EQ output gain");
         const auto eqQ=item.getProperty("eqQ",{});
         if(hasJsonProperty(item,"eqQ")) {
             if(!eqQ.isArray() || eqQ.getArray()->size()!=8)

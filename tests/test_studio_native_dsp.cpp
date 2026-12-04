@@ -166,5 +166,17 @@ int main(){
         const double lowPassBass=rms(40.),lowPassTreble=rms(4000.);
         SKELL_REQUIRE(lowPassTreble>=0.&&lowPassBass>=0.&&lowPassTreble<lowPassBass*.15);
     }
+    // Output gain belongs inside this EQ, including at exact neutral filter
+    // settings. Initial imported gain applies from sample one; live changes ramp.
+    for(double sr:{32000.,44100.,48000.,96000.,192000.})for(float db:{-18.f,-2.65f,0.f,2.65f,18.f}){
+        ParametricEQ eq;eq.prepare(sr);std::array<float,16> p{};p.fill(.5f);
+        std::array<float,8> q{};q.fill(.5f);auto enabled=ParametricEQ::defaultEnabled;enabled.fill(false);
+        eq.set(p,q,ParametricEQ::defaultKinds,enabled);eq.setOutputDb(db);
+        const float expected=.125f*std::pow(10.f,db/20.f);
+        SKELL_REQUIRE(std::abs(eq.process(.125f,-.125f)[0]-expected)<1.e-6f);
+        eq.setOutputDb(-db);
+        for(int i=0;i<(int)(sr*.02);++i){const auto y=eq.process(.125f,-.125f);SKELL_REQUIRE(std::isfinite(y[0])&&y[0]==-y[1]);}
+        SKELL_REQUIRE(std::abs(eq.process(.125f,-.125f)[0]-.125f*std::pow(10.f,-db/20.f))<1.e-6f);
+    }
     std::cout<<"Studio native EQ/comp/gate/dist reference and safety tests passed\n";
 }

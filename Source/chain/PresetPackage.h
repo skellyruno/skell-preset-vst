@@ -15,6 +15,7 @@ struct Slot {
     int type = 0;
     bool enabled = false;
     float wet = 1.0f;
+    float eqOutputDb=0.f;
     juce::String originalFLId,originalFLInstall,originalFLState;
     juce::String importedFLName,importedFLState; // bounded original source for mapped native effects
     juce::String nativeFlState; // original state plus selected Soundgoodizer bank

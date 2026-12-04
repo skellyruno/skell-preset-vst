@@ -81,6 +81,8 @@ inline int fl26WorkflowAudit(const juce::File& file){
             ++original;
         }else if(nativeFl::isType(actual.type)){
             const auto restored=nativeFl::decode(actual.type,actual.nativeFlState);if(!restored||restored->original!=record.payload)return 13;
+        }else if(record.name=="Fruity Parametric EQ 2"){
+            if(actual.type!=SkellPresetAudioProcessor::StudioEQFX||std::abs(actual.eqOutputDb-float(skell::state::read32(record.payload,144))/100.f)>.0001f)return 25;
         }
         std::printf("FL26 slot=%d name=%s enabled=%d wet=%.8f type=%d\n",slot+1,record.name.c_str(),actual.enabled,actual.wet,actual.type);
     }
@@ -94,7 +96,7 @@ inline int fl26WorkflowAudit(const juce::File& file){
     if(clone->importPreset(saved.getFile()).failed()||!wait(*clone))return 17;
     package::Document recalled;if(clone->makePresetDocument(recalled).failed())return 18;
     for(const auto& record:inventory.records){const auto slot=(size_t)record.mixerSlot;const auto& a=current.slots[slot];const auto& b=recalled.slots[slot];
-        if(a.type!=b.type||a.enabled!=b.enabled||a.wet!=b.wet||a.slotId!=b.slotId||a.hostClass!=b.hostClass)return 19;
+        if(a.type!=b.type||a.enabled!=b.enabled||a.wet!=b.wet||a.slotId!=b.slotId||a.hostClass!=b.hostClass||a.eqOutputDb!=b.eqOutputDb)return 19;
         if(a.type==SkellPresetAudioProcessor::OriginalFLFX&&a.originalFLState!=b.originalFLState)return 20;
         if(a.type==SkellPresetAudioProcessor::ExternalVST3){
             if(auto* instance=clone->hostedVST3InstanceForUI((int)slot)){

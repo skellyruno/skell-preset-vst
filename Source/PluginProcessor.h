@@ -188,6 +188,10 @@ public:
     juce::Result importOriginalFlPreset(int slot,const juce::File&);
     juce::Result importPresetFile(const juce::File&,int targetSlot);
     juce::Result useImportedOriginalFL(int slot);
+    bool hasNativeFLEquivalent(int slot)const;
+    juce::Result beginUseNativeFL(int slot,skellpreset::host::HostedNativeFL::CaptureTicket&);
+    juce::Result pollUseNativeFL(int slot,const skellpreset::host::HostedNativeFL::CaptureTicket&,bool& ready);
+    void closeHostedVST3Editor(int slot);
     void openHostedVST3Editor(int slot);
     void closeHostedVST3Editors();
     juce::String hostedVST3Name(int slot) const {
@@ -422,6 +426,7 @@ private:
         std::atomic<float>* auxLane=nullptr,*auxLaneExtra=nullptr;
         std::atomic<float>* wet=nullptr;
         std::atomic<float>* eqLowCut=nullptr,*eqHighCut=nullptr;
+        std::atomic<float>* eqOutputDb=nullptr;
         std::atomic<float>* duckOn=nullptr,*duckDepth=nullptr;
         std::atomic<float>* rightFirst=nullptr,*dubDuckOn=nullptr,*duckSource=nullptr,*parallelReturn=nullptr,*duckExternal=nullptr,*duckEffect=nullptr,*duckRack=nullptr,*duckRackExtra=nullptr;
         std::atomic<float>* duckThreshold=nullptr,*duckRelease=nullptr,

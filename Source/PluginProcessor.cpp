@@ -139,6 +139,7 @@ SkellPresetAudioProcessor::SkellPresetAudioProcessor()
         for(int k=0;k<12;++k)r.chorusRaw[(size_t)k]=state.getRawParameterValue(prefix+"chorusRaw"+juce::String(k+1));
         r.flangusPrecise=state.getRawParameterValue(prefix+"flangusPrecise");
         for(int k=0;k<8;++k)r.flangusRaw[(size_t)k]=state.getRawParameterValue(prefix+"flangusRaw"+juce::String(k+1));
+        r.eqOutputDb=state.getRawParameterValue(prefix+"eqOutputDb");
         for(int k=0;k<8;++k){
             r.q[(size_t)k]=state.getRawParameterValue(prefix+"eqQ"+juce::String(k+1));
             r.studioEqKind[(size_t)k]=state.getRawParameterValue(prefix+"studioEqKind"+juce::String(k+1));
@@ -549,6 +550,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkellPresetAudioProcessor::c
         juce::ParameterID{"rackSound"+juce::String(k+1),1},
         "Rack "+juce::StringArray{"Tone","Punch","Space","Grit"}[k],
         juce::NormalisableRange<float>(-1.f,1.f,.001f),0.f));
+    // Append new parameters so existing host parameter indexes/IDs stay stable.
+    for(int s=1;s<=slotCount;++s)fl("s"+juce::String(s)+"_eqOutputDb","Slot "+juce::String(s)+" EQ output gain",-18.f,18.f,0.f,.01f);
     return p;
 }
 void SkellPresetAudioProcessor::EngineSlot::prepare(double sampleRate) {
@@ -1118,6 +1121,7 @@ void SkellPresetAudioProcessor::setSlotType(int slot,int type) {
             setSlotParam(slot,3,1.f);
         }
         if(chosen==StudioEQFX) {
+            setReal(id+"eqOutputDb",0.f);
             // Separate nodes on the x-axis instead of stacking 7 identical
             // green dots at 632 Hz when selecting a fresh EQ.
             const float frequencies[]{.12f,.27f,.39f,.50f,.61f,.72f,.86f,.94f};
@@ -1258,6 +1262,7 @@ void SkellPresetAudioProcessor::openHostedVST3Editor(int slot) {
 void SkellPresetAudioProcessor::closeHostedVST3Editors() {
     for(auto& window:hostedEditorWindows)window.reset();
 }
+void SkellPresetAudioProcessor::closeHostedVST3Editor(int slot){if(slot>=0&&slot<slotCount)hostedEditorWindows[(size_t)slot].reset();}
 void SkellPresetAudioProcessor::refreshHostedLatency() {
     // Message thread only; independent of the editor's animation lifecycle.
     liveMatchCapture.reclaimIdle();
@@ -1649,6 +1654,7 @@ void SkellPresetAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,ju
                 e.phaseRotation.set(c.p[0],c.p[1],c.p[2],c.p[3]);
                 break;
             case StudioEQFX:
+                e.studioEq.setOutputDb(raw.eqOutputDb->load());
                 e.studioEq.set(c.p,c.q,c.studioEqKinds,c.studioEqEnabled,c.studioEqSlope);
                 e.studioEq.setDynamics(c.studioEqDynamic,c.studioEqThreshold,c.studioEqAttack,c.studioEqRelease);
                 break;
@@ -2588,7 +2594,7 @@ void SkellPresetAudioProcessor::loadFactoryPreset(int index) {
     activeSlots.store(defaultSlotCount,std::memory_order_release);
     state.state.setProperty("rackSlots",defaultSlotCount,nullptr);
     for(int s=0;s<slotCount;s++){
-        setSlotType(s,Empty);setSlotOn(s,false);setReal(slotPrefix(s)+"wet",1);
+        setSlotType(s,Empty);setSlotOn(s,false);setReal(slotPrefix(s)+"wet",1);setReal(slotPrefix(s)+"eqOutputDb",0.f);
         for(int k=0;k<16;k++)setSlotParam(s,k,.5f);
         for(int band=1;band<=8;++band){
             setReal(slotPrefix(s)+"eqQ"+juce::String(band),.5f);
@@ -2947,6 +2953,7 @@ juce::Result SkellPresetAudioProcessor::makePresetDocument(
         }
         dst.enabled=value(prefix+"on")>.5f;
         dst.wet=value(prefix+"wet");
+        dst.eqOutputDb=value(prefix+"eqOutputDb");
         dst.duckOn=value(prefix+"duckOn")>.5f;
         dst.rightFirst=value(prefix+"rightFirst")>.5f;
         dst.dubDuckOn=value(prefix+"dubDuckOn")>.5f;
@@ -3022,14 +3029,14 @@ void fillFlSlot(skellpreset::package::Slot& slot,const skellpreset::flimport::Se
     slot.flangusPrecise=s.effect==skellpreset::flimport::Effect::flangus;
     if(skellpreset::nativeFl::isType(slot.type))slot.nativeFlState=skellpreset::nativeFl::encode({skellpreset::nativeFl::kind(slot.type),s.nativeState,s.nativeBank});
     if(skellpreset::nativeDelay::isType(slot.type))slot.nativeDelayState=skellpreset::nativeDelay::encode(s.nativeState);
-    if(s.effect==skellpreset::flimport::Effect::eq2){slot.eqQ=s.q;slot.studioEqKind=s.kind;slot.studioEqOn=s.on;slot.studioEqExtraShape=s.shape;}
+    if(s.effect==skellpreset::flimport::Effect::eq2){slot.eqOutputDb=s.mainDb;slot.eqQ=s.q;slot.studioEqKind=s.kind;slot.studioEqOn=s.on;slot.studioEqExtraShape=s.shape;}
 }
 }
 juce::Result SkellPresetAudioProcessor::importFlStandalone(const skellpreset::flimport::Settings& s,const juce::String& importedName){
     if(!validFlSettings(s))return juce::Result::fail("Invalid FL effect settings.");
     for(int n=0;n<slotCount;++n)if(slotType(n)==ExternalVST3)return juce::Result::fail("Save your DAW project and remove hosted effects before replacing this rack.");
     skellpreset::package::Document doc;doc.name=importedName.substring(0,80);doc.bank="My Presets";
-    fillFlSlot(doc.slots[0],s);doc.outputDb=s.mainDb;
+    fillFlSlot(doc.slots[0],s);
     return applyValidatedPresetDocument(doc);
 }
 bool SkellPresetAudioProcessor::hasOriginalFlMixer() const {
@@ -3097,9 +3104,6 @@ juce::Result SkellPresetAudioProcessor::insertSkellay(int physicalSlot){
 juce::Result SkellPresetAudioProcessor::importFlEffect(int physicalSlot,const skellpreset::flimport::Settings& s,bool replace){
     if(!validFlSettings(s)||physicalSlot<0||physicalSlot>=slotCount||(!replace&&skellpreset::flimport::effectForModule(slotType(physicalSlot))!=s.effect))
         return juce::Result::fail("FL preset does not match the current effect.");
-    // EQ global gain belongs to the imported EQ. Until a per-EQ gain control
-    // exists, do not change the master or an adjacent effect to approximate it.
-    if(s.mainDb!=0.f)return juce::Result::fail("This EQ preset includes main gain. Import it from the main preset menu instead.");
     const auto prefix=slotPrefix(physicalSlot);
     const int nativeType=skellpreset::flimport::module(s.effect);
     if(skellpreset::nativeFl::isType(nativeType)){
@@ -3133,6 +3137,7 @@ juce::Result SkellPresetAudioProcessor::importFlEffect(int physicalSlot,const sk
         for(int k=0;k<count;++k)setReal(prefix+"flangusRaw"+juce::String(k+1),s.params[static_cast<std::size_t>(k)]);
         setReal(prefix+"flangusPrecise",1.f);
     }else for(int k=0;k<count;++k)setSlotParam(physicalSlot,k,s.params[static_cast<std::size_t>(k)]);
+    if(s.effect==skellpreset::flimport::Effect::eq2)setReal(prefix+"eqOutputDb",s.mainDb);
     if(s.effect==skellpreset::flimport::Effect::eq2)for(int b=0;b<8;++b){
         const auto k=static_cast<std::size_t>(b);const auto n=juce::String(b+1);
         setReal(prefix+"eqQ"+n,s.q[k]);setReal(prefix+"studioEqKind"+n,float(s.kind[k]));
@@ -3260,6 +3265,7 @@ juce::Result SkellPresetAudioProcessor::applyValidatedPresetDocument(
         setReal(prefix+"duckRelease",slot.duckRelease);
         setReal(prefix+"duckAttack",slot.duckAttack);
         setReal(prefix+"limitAttack",slot.limitAttack);setReal(prefix+"limitRelease",slot.limitRelease);
+        setReal(prefix+"eqOutputDb",slot.eqOutputDb);
         setReal(prefix+"flangusPrecise",slot.type==NativeFlangusFX&&slot.flangusPrecise?1.f:0.f);
         for(int k=0;k<16;++k)setSlotParam(slot.slotId,k,slot.params[(size_t)k]);
         for(int band=0;band<8;++band){
@@ -3515,6 +3521,7 @@ void SkellPresetAudioProcessor::setStateInformation(const void* data,int size) {
         for(int slot=1;slot<=slotCount;++slot) {
             const auto prefix="s"+juce::String(slot)+"_";
             ensureDefault(prefix+"limitAttack",0.f);
+            ensureDefault(prefix+"eqOutputDb",0.f);
             ensureDefault(prefix+"limitRelease",70.f);
             ensureDefault(prefix+"flangusPrecise",0.f);
             ensureDefault(prefix+"nativeComp",0.f);
@@ -3590,6 +3597,7 @@ void SkellPresetAudioProcessor::addProgramIdentityListeners() {
     }
     for(int slot=0;slot<slotCount;++slot) {
         const auto prefix=slotPrefix(slot);
+        add(prefix+"eqOutputDb");
         for(const auto* suffix:{"type","on","wet","lane","auxLane","auxLaneExtra","fxExt","fxExt2",
                                 "fxExt3","fxExt4","fxExt5","fxExt6","fxExt7",
                                 "fxExt8","fxExt9","fxExt10","fxExt11","fxExt12","fxExt13","fxExt14","fxExt15","fxExt16","nativeDelayType","eqLowCut","eqHighCut",

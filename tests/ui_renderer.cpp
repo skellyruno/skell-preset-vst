@@ -1143,7 +1143,8 @@ int main(int argc, char** argv) {
             check(processor.makePresetDocument(doc).wasOk()&&doc.slots[2].type==34&&doc.slots[2].enabled&&std::abs(doc.slots[2].wet-.5f)<.001f&&doc.slots[8].type==47&&!doc.slots[8].enabled&&doc.slots[0].type==0,"rack positions wet bypass");
             juce::MemoryBlock saved;processor.getStateInformation(saved);processor.clearRackToEmpty();processor.setStateInformation(saved.getData(),static_cast<int>(saved.getSize()));
             check(processor.slotType(2)==34&&processor.slotType(8)==47,"state recall");
-            eq.mainDb=1.f;check(processor.importFlEffect(2,eq).failed(),"per-effect gain rejection");
+            const auto masterBefore=processor.state.getRawParameterValue("output")->load();
+            eq.mainDb=2.65f;check(processor.importFlEffect(2,eq).wasOk()&&std::abs(processor.state.getRawParameterValue("s3_eqOutputDb")->load()-2.65f)<.001f&&processor.state.getRawParameterValue("output")->load()==masterBefore,"per-EQ output gain preserves master");
             editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(2,0);shot("eq2-import");
             F::Settings chorus;chorus.effect=F::Effect::chorus;chorus.params.fill(.5f);chorus.q.fill(.5f);
             using C=skellpreset::studio::Chorus;

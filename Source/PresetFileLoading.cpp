@@ -53,13 +53,15 @@ juce::Result SkellPresetAudioProcessor::importHostedPreset(int slot,const juce::
     const auto found=preserveClass?juce::Result::fail("Load the matching VST3 first."):presetClass(preset,resolved,resolvedIdentity,bundleHint);
     if(found.wasOk()){path=resolved;identity=resolvedIdentity;}
     const bool wasEmpty=slotType(slot)==Empty;
-    if(found.failed()&&(slotType(slot)!=ExternalVST3||path==juce::File{})){
+    if(found.failed()&&(!preserveClass||slotType(slot)!=ExternalVST3||path==juce::File{})){
         if(preserveClass)return found;
         skellpreset::package::Slot saved;fillHostedSlot(saved,preset,bundleHint,labelHint);
+        hostedEditorWindows[(size_t)slot].reset();hosted.detach(slot);
         setSlotType(slot,ExternalVST3);if(wasEmpty)setSlotOn(slot,true);
         const auto key=juce::String(slot+1);state.state.setProperty("hostBundle"+key,saved.hostBundle,nullptr);
         state.state.setProperty("hostPortableClass"+key,saved.hostClass,nullptr);state.state.setProperty("hostPreset"+key,saved.hostState,nullptr);state.state.setProperty("hostLabel"+key,saved.hostLabel,nullptr);
         state.state.removeProperty("hostPath"+key,nullptr);state.state.removeProperty("hostClass"+key,nullptr);state.state.removeProperty("hostState"+key,nullptr);
+        state.state.setProperty("uiHostError"+key,"The saved VST3 is unavailable. Its settings are retained for relinking.",nullptr);
         updateHostLatency();return juce::Result::ok();
     }
     const auto result=hosted.load(slot,path,rate,hostChunkCapacity,identity,nullptr,&preset,nullptr,hostingLatencyBudget());
@@ -84,6 +86,28 @@ juce::Result SkellPresetAudioProcessor::importOriginalFlPreset(int slot,const ju
     for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==id)
         return loadOriginalFL(slot,effect,juce::MemoryBlock(record.payload.data(),record.payload.size()).toBase64Encoding());
     return juce::Result::fail("This original effect is no longer installed.");
+}
+bool SkellPresetAudioProcessor::hasNativeFLEquivalent(int slot)const{
+    if(slot<0||slot>=slotCount||slotType(slot)!=OriginalFLFX)return false;
+    return skellpreset::flimport::namedEffect(state.state.getProperty(slotPrefix(slot)+"originalFLId").toString().toStdString())!=skellpreset::flimport::Effect::unknown;
+}
+juce::Result SkellPresetAudioProcessor::beginUseNativeFL(int slot,skellpreset::host::HostedNativeFL::CaptureTicket& ticket){
+    if(!hasNativeFLEquivalent(slot))return juce::Result::fail("This original effect has no Skell equivalent.");
+    std::array<skellpreset::host::OriginalFLState,slotCount> wanted{};wanted[(size_t)slot]=originalFL.saved(slot);
+    if(wanted[(size_t)slot].identity.isEmpty())return juce::Result::fail("Wait for the original effect to finish loading.");
+    return originalFL.beginStateCapture(wanted,ticket);
+}
+juce::Result SkellPresetAudioProcessor::pollUseNativeFL(int slot,const skellpreset::host::HostedNativeFL::CaptureTicket& ticket,bool& ready){
+    ready=false;if(!hasNativeFLEquivalent(slot))return juce::Result::fail("The selected original effect changed.");
+    std::array<skellpreset::host::OriginalFLState,slotCount> fresh{};
+    const auto captured=originalFL.pollStateCapture(ticket,fresh,ready);if(captured.failed()||!ready)return captured;
+    const auto& saved=fresh[(size_t)slot];
+    if(saved.identity!=state.state.getProperty(slotPrefix(slot)+"originalFLId").toString())return juce::Result::fail("The original effect changed. Its state was retained.");
+    const auto bytes=skellpreset::host::HostedNativeFL::decodePayload(saved.payload);if(!bytes)return juce::Result::fail("Invalid original effect state.");
+    const auto* data=static_cast<const std::uint8_t*>(bytes->getData());skellpreset::flimport::Record record;
+    record.name=saved.identity.toStdString();record.payload.assign(data,data+bytes->getSize());
+    const auto settings=skellpreset::flimport::translate(record,skellpreset::flimport::namedEffect(record.name),skellpreset::flimport::installedSoundgoodizerBank);
+    return importFlEffect(slot,settings,true);
 }
 juce::Result SkellPresetAudioProcessor::useImportedOriginalFL(int slot){
     if(slot<0||slot>=slotCount)return juce::Result::fail("Invalid effect slot.");
@@ -120,6 +144,7 @@ juce::Result SkellPresetAudioProcessor::useImportedOriginalFL(int slot){
             if(raw.studioEqOn[i]->load()>.5f)mask|=1<<k;
         }
         skell::state::put32(bytes,0x13e,mask);
+        skell::state::put32(bytes,144,juce::roundToInt(raw.eqOutputDb->load()*100.f));
     }else if(state.state.getProperty(slotPrefix(slot)+"importedFLName").toString()==skellpreset::flimport::label(effect)){
         juce::MemoryBlock raw;const auto text=state.state.getProperty(slotPrefix(slot)+"importedFLState").toString();
         if(skellpreset::stateEncoding::declaredSize(text.toRawUTF8(),1,4096)&&raw.fromBase64Encoding(text)&&raw.toBase64Encoding()==text){const auto* p=(const std::uint8_t*)raw.getData();bytes.assign(p,p+raw.getSize());}
@@ -161,11 +186,6 @@ juce::Result SkellPresetAudioProcessor::importPresetFile(const juce::File& file,
                 return loadOriginalFL(target,effect,juce::MemoryBlock(record.payload.data(),record.payload.size()).toBase64Encoding());
             return juce::Result::fail(settings.error);
         }
-        if(settings.mainDb!=0.f){
-            for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==skellpreset::flimport::label(settings.effect))
-                return loadOriginalFL(target,effect,juce::MemoryBlock(record.payload.data(),record.payload.size()).toBase64Encoding());
-            return juce::Result::fail("The installed original FL EQ is required to preserve this preset's main gain.");
-        }
         const bool empty=slotType(target)==Empty;auto result=importFlEffect(target,settings,true);if(result.wasOk()&&empty)setSlotOn(target,true);return result;
     }
     // Construct a complete native package before replacing the rack. Wrapped
@@ -183,7 +203,7 @@ juce::Result SkellPresetAudioProcessor::importPresetFile(const juce::File& file,
             const juce::MemoryBlock preset(candidate.bytes.data(),candidate.bytes.size());fillHostedSlot(dst,preset,wrapperBundle(record),wrapperLabel(record));
         }else{
             const auto settings=skellpreset::flimport::translate(record,skellpreset::flimport::namedEffect(record.name),skellpreset::flimport::installedSoundgoodizerBank);
-            if(!settings.error.empty()||settings.mainDb!=0.f){
+            if(!settings.error.empty()){
                 bool found=false;for(const auto& effect:skellpreset::nativecatalog::installedEffects())if(skellpreset::nativecatalog::displayPath(effect.name)==juce::String(record.name)){
                     dst.type=OriginalFLFX;dst.originalFLId=record.name;dst.originalFLInstall=skellpreset::nativecatalog::displayPath(effect.root.filename());dst.originalFLState=juce::MemoryBlock(record.payload.data(),record.payload.size()).toBase64Encoding();found=true;break;}
                 if(!found)return juce::Result::fail(juce::String(record.name)+": "+settings.error);
@@ -192,7 +212,7 @@ juce::Result SkellPresetAudioProcessor::importPresetFile(const juce::File& file,
                 if((dst.type==34||dst.type==47||dst.type==49||dst.type==53)&&!settings.importedOriginal.empty()){dst.importedFLName=record.name;dst.importedFLState=juce::MemoryBlock(settings.importedOriginal.data(),settings.importedOriginal.size()).toBase64Encoding();}
                 if(skellpreset::nativeFl::isType(dst.type))dst.nativeFlState=skellpreset::nativeFl::encode({skellpreset::nativeFl::kind(dst.type),settings.nativeState,settings.nativeBank});
                 if(skellpreset::nativeDelay::isType(dst.type))dst.nativeDelayState=skellpreset::nativeDelay::encode(settings.nativeState);
-                if(settings.effect==skellpreset::flimport::Effect::eq2){dst.eqQ=settings.q;dst.studioEqKind=settings.kind;dst.studioEqOn=settings.on;dst.studioEqExtraShape=settings.shape;}
+                if(settings.effect==skellpreset::flimport::Effect::eq2){dst.eqOutputDb=settings.mainDb;dst.eqQ=settings.q;dst.studioEqKind=settings.kind;dst.studioEqOn=settings.on;dst.studioEqExtraShape=settings.shape;}
             }
         }
     }

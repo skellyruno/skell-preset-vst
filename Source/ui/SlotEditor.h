@@ -304,6 +304,8 @@ private:
     std::unique_ptr<juce::Component> hostedViewport;
     std::unique_ptr<juce::Component> originalEditor;
     bool originalEditorDetached=false;
+    std::optional<skellpreset::host::HostedNativeFL::CaptureTicket> nativeReturnCapture;
+    int nativeReturnSlot=-1;
     juce::AudioPluginInstance* embeddedHost=nullptr;
     bool hostedPresentation=false,hostedClassMenuOpen=false;
     void hideEmbeddedEditor(){if(embeddedEditor)embeddedEditor->setVisible(false);if(hostedViewport)hostedViewport->setVisible(false);if(originalEditor)originalEditor->setVisible(false);}
@@ -313,6 +315,9 @@ private:
     void syncEmbeddedEditor();
     void layoutEmbeddedEditor();
     juce::Slider eqQSlider;
+    juce::Slider eqOutputGain;
+    juce::Label eqOutputLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> eqOutputAttachment;
     std::array<juce::Slider,5> eqDetails;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,5> eqDetailAttachments;
     std::array<juce::Slider,2> eqCutSliders;
