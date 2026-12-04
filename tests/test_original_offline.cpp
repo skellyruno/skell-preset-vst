@@ -64,7 +64,7 @@ static bool processorExport(const nativecatalog::Effect& effect){
     auto restored=std::make_unique<SkellPresetAudioProcessor>();restored->setStateInformation(state.getData(),static_cast<int>(state.getSize()));restored->setNonRealtime(true);restored->prepareToPlay(96000.,8192);
     for(auto* p:{processor.get(),restored.get()}){
         const double rate=p==processor.get()?48000.:96000.;juce::MidiBuffer midi;juce::AudioBuffer<float> audio(2,8192);double energy=0;
-        const int expectedLatency=p->getLatencySamples();if(expectedLatency<static_cast<int>(isolated::delayFrames))return false;
+        const int expectedLatency=p->getLatencySamples();if(expectedLatency<256)return false;
         const auto start=Clock::now();
         for(unsigned at=0;at<static_cast<unsigned>(rate*2);at+=8192){for(int ch=0;ch<2;++ch)for(int n=0;n<8192;++n)audio.setSample(ch,n,source(at+static_cast<unsigned>(n),rate,ch));p->processBlock(audio,midi);
             for(int ch=0;ch<2;++ch)for(int n=0;n<8192;++n){const auto x=audio.getSample(ch,n);if(!std::isfinite(x))return false;energy+=x*x;}}

@@ -712,7 +712,10 @@ void SkellPresetAudioProcessor::prepareToPlay(double sampleRate,int samplesPerBl
     micGateWet.reset(rate,.020);
     micGateWet.setCurrentAndTargetValue(rawMic.gateOn->load()>.5f?1.f:0.f);
     hosted.prepare(rate,hostChunkCapacity);
-    originalFL.setBlockSize(samplesPerBlock);
+    // Export block sizes are throughput hints, not a new live latency setting.
+    // Keep the negotiated live quantum when rebuilding workers for export;
+    // a cold offline instance retains the conservative default quantum.
+    if(!isNonRealtime())originalFL.setBlockSize(samplesPerBlock);
     pendingNativeDelayRestore.store(false);restoreNativeDelays();
     pendingNativeFlRestore.store(false);restoreNativeFl();
     pendingNativeMatchRestore.store(false);restoreNativeMatch();
