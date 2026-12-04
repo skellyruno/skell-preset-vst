@@ -157,5 +157,16 @@ inline int fl26NativeReturnAudit(const juce::File& file){
         if(!pumpNativeAuditUntil([&]{p->refreshHostedLatency();return p->slotType(4)==SkellPresetAudioProcessor::OriginalFLFX;},15000))return 13;
         std::puts("PASS single Convolver FST falls back to installed original");
     }
+    if(auto* instance=p->hostedVST3InstanceForUI(0)){
+        package::Document saved;if(p->makePresetDocument(saved).failed())return 14;
+        const auto preset=hostedPreset::decode(saved.slots[0].hostState);if(!preset)return 15;
+        juce::String indexedName;const bool metadataResolved=host::InstalledVST3Index::resolvePreset(*preset,indexedName)!=juce::File{};
+        std::vector<float> parameters;for(auto* parameter:instance->getParameters())parameters.push_back(parameter->getValue());
+        const auto imported=p->importHostedPreset(0,*preset);
+        if(imported.failed()||!p->hasHostedVST3(0)){std::fprintf(stderr,"Loaded-class preset import: %s\n",imported.getErrorMessage().toRawUTF8());return 16;}
+        auto* restored=p->hostedVST3InstanceForUI(0);if(restored->getParameters().size()!=(int)parameters.size())return 17;
+        for(int i=0;i<(int)parameters.size();++i)if(std::abs(restored->getParameters()[i]->getValue()-parameters[(size_t)i])>1.e-5f)return 18;
+        std::printf("PASS generic VST3 preset import retains matching loaded class/state; module_metadata_resolved=%d\n",metadataResolved);
+    }
     return 0;
 }

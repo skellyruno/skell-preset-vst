@@ -52,8 +52,17 @@ juce::Result SkellPresetAudioProcessor::importHostedPreset(int slot,const juce::
     juce::File resolved;juce::String resolvedIdentity;
     const auto found=preserveClass?juce::Result::fail("Load the matching VST3 first."):presetClass(preset,resolved,resolvedIdentity,bundleHint);
     if(found.wasOk()){path=resolved;identity=resolvedIdentity;}
+    bool matchesLoaded=false;
+    if(!preserveClass&&found.failed()&&slotType(slot)==ExternalVST3&&path!=juce::File{})if(auto* instance=hosted.get(slot)){
+        // Some installed bundles have no moduleinfo.json. A matching instance
+        // already loaded by the user supplies a trusted class/path hint.
+        juce::PluginDescription description;instance->fillInPluginDescription(description);
+        const auto full=skellpreset::hostedPreset::fullClassKey(preset);
+        matchesLoaded=skellpreset::host::HostedVST3::matchesClass(description,full);
+        if(matchesLoaded)identity=full; // restoration still checks the full FUID
+    }
     const bool wasEmpty=slotType(slot)==Empty;
-    if(found.failed()&&(!preserveClass||slotType(slot)!=ExternalVST3||path==juce::File{})){
+    if(found.failed()&&!matchesLoaded&&(!preserveClass||slotType(slot)!=ExternalVST3||path==juce::File{})){
         if(preserveClass)return found;
         skellpreset::package::Slot saved;fillHostedSlot(saved,preset,bundleHint,labelHint);
         hostedEditorWindows[(size_t)slot].reset();hosted.detach(slot);
