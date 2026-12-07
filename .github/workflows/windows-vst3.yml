@@ -97,7 +97,7 @@ jobs:
           retention-days: 1
 
   quick4-source-cache:
-    if: github.event_name == 'pull_request' && (github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' || github.head_ref == 'codex/stability-audit-20261201')
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.number == 102 || github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' || github.head_ref == 'codex/stability-audit-20261201')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -113,9 +113,14 @@ jobs:
           git archive HEAD | tar -x -C "$(mkdir -p "$root/plugin"; echo "$root/plugin")"
           git rev-parse HEAD > "$root/PLUGIN_COMMIT"
           fetch() {
-            local url="$1" ref="$2" name="$3"
+            local url="$1" ref="$2" name="$3" sparse="${4:-}"
             git init -q "$root/$name"
-            git -C "$root/$name" fetch --depth 1 "$url" "$ref"
+            if [[ -n "$sparse" ]]; then
+              git -C "$root/$name" sparse-checkout set --cone "$sparse"
+              git -C "$root/$name" fetch --depth 1 "$url" "$ref"
+            else
+              git -C "$root/$name" fetch --depth 1 "$url" "$ref"
+            fi
             git -C "$root/$name" checkout -q --detach FETCH_HEAD
             printf '%s %s %s\n' "$name" "$ref" "$(git -C "$root/$name" rev-parse HEAD)" >> "$root/DEPENDENCIES"
             rm -rf "$root/$name/.git"
@@ -128,6 +133,12 @@ jobs:
           fetch https://github.com/skellyruno/skellay.git ceb72dd8c87b57fa50b1cfe23224dce2ae9564f9 skellay
           fetch https://github.com/Ka1-S/LYNX-SHARE.git 88ec555ea2bce9714c92707cc06a5abfd317c900 native-fl-four
           fetch https://github.com/skellyruno/skell-flang-vst.git a5e5d9e3ba411c28229824bfd19e3e9362f2cf61 flang
+          fetch https://github.com/skellyruno/skellcore-vst-template.git ea87e7896b7189289bd363798310f3364f48ff3f matched-core
+          fetch https://github.com/skellyruno/skell-studio.git bc857c1808378410420cdd40d8585b0be6fbfbb4 matched-room plugins/ml-plasma/vendor/gridline
+          mv "$root/matched-room/plugins/ml-plasma/vendor/gridline" "$root/matched-gridline"
+          rm -rf "$root/matched-room"
+          test -f "$root/matched-core/SkellCore/include/SkellCore/backends/vocal/NativeVocalStyleChain.h"
+          test -f "$root/matched-gridline/src/engine/FullReverbRef.h"
           mv "$root/flang/Source/NativeFlangus" "$root/native-flangus"
           rm -rf "$root/flang"
           test -f "$root/native-flangus/Flangus.cpp"
@@ -143,7 +154,7 @@ jobs:
 
   quick4-linux-local-runner:
     needs: [quick4-source-cache, artwork-cache]
-    if: ${{ !cancelled() && needs.quick4-source-cache.result == 'success' && needs.artwork-cache.result == 'success' && github.event_name == 'pull_request' && (github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' || github.head_ref == 'codex/stability-audit-20261201') }}
+    if: ${{ !cancelled() && needs.quick4-source-cache.result == 'success' && needs.artwork-cache.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.number == 102 || github.head_ref == 'feature/studio-dynamics-delay-ui-20261121' || github.head_ref == 'codex/stability-audit-20261201') }}
     runs-on: ubuntu-latest
     container: debian:13
     timeout-minutes: 45
@@ -181,6 +192,8 @@ jobs:
             -DFETCHCONTENT_SOURCE_DIR_SKELLWORLDPRESENCEHEADERS="$root/presence" \
             -DFETCHCONTENT_SOURCE_DIR_SKELLADLIBFXHEADERS="$root/adlib" \
             -DSKELL_FLANGUS_SOURCE_DIR="$root/native-flangus" \
+            -DSKELL_MATCH_CORE_SOURCE_DIR="$root/matched-core" \
+            -DSKELL_MATCH_GRIDLINE_SOURCE_DIR="$root/matched-gridline" \
             -DSKELLAY_SOURCE_DIR="$root/skellay" -DSKELL_NATIVE_FL_SOURCE_DIR="$root/native-fl-four" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
           cmake --build "$root/build" --target SkellPresetUIRenderer --parallel 2
           mkdir -p Quick4-Linux
