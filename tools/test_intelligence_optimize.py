@@ -6,8 +6,8 @@ from intelligence_optimize import CORE_COMMIT, SOURCE_BLOBS, load_candidates, se
 
 class OptimizeTests(unittest.TestCase):
     def test_training_only(self):
-        a={'id':'a','training_score':1.,'diagnostic':{'holdout_after':{'level_error_db':99}}}
-        b={'id':'b','training_score':2.,'diagnostic':{'holdout_after':{'level_error_db':0}}}
+        a={'id':'a','training_score':1.,'diagnostic':{'training_estimated_peak_db':-2.,'holdout_after':{'level_error_db':99}}}
+        b={'id':'b','training_score':2.,'diagnostic':{'training_estimated_peak_db':-2.,'holdout_after':{'level_error_db':0}}}
         self.assertEqual(select_training([b,a])['id'],'a')
     def test_all_invalid(self):
         self.assertIsNone(select_training([{'id':'a','training_score':None}]))

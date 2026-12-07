@@ -26,9 +26,7 @@ def training_score(metrics):
             + metrics['crest_error_db']/6 + 2*metrics['side_ratio_error'])
 
 
-def select_training(records):
-    eligible = [r for r in records if r.get('training_score') is not None]
-    return min(eligible, key=lambda r: (r['training_score'], r['id'])) if eligible else None
+from skell_match_core.handoff import select_training
 
 
 def load_candidates(preview):
