@@ -7,3 +7,5 @@ Native assistant discovery/advice headers pinned from SkellCore 22efa1b56c5e9df4
 Reference-match stress gate pinned from SkellCore 4f201e0757caaf05d4773bf540b5b21e6fcfe378, exact blob 142f01275f5300b76cc53b9034e939dfb7b9fd67. Worker-only native policy; separate from the existing offline Python module pin. Do not edit this vendored header independently.
 
 Cumulative quality gate from Core f7c0d76dd5ecfab6acc1be0a7f38f4ad77cbe94a, exact blob ae395ecc1991ad5156c67cbb57e6208328ad9bf6. Caller-specific live profile metric adapter is local to Preset. No paired metric scale conversion.
+
+Sparse echo native renderer pinned from Core f2878d60055881dabf9e461b7ce132642f05e54d, exact blob 30b1f6f0f60d7ff10e24b1eb989c4dba4429e9ca. Experimental reusable primitive only; no rack module/state or live Match selection change in this revision.
