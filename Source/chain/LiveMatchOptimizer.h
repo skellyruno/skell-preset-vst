@@ -1,5 +1,7 @@
 #pragma once
 #include "LiveVocalMatch.h"
+#include "../shared/intelligence/MatchStressGate.h"
+#include <memory>
 #include "MatchEchoEvidence.h"
 #include "MatchMotionEvidence.h"
 #include "StudioNativeDSP.h"
@@ -322,6 +324,16 @@ inline bool fullRenderSafe(const Audio& a,const Recipe& recipe,const std::atomic
         if(!std::isfinite(v[0])||!std::isfinite(v[1])||std::max(std::abs(v[0]),std::abs(v[1]))>=.999f)return false;
     }
     return !(cancel&&cancel->load(std::memory_order_relaxed));
+}
+// Reference dispatch calls this after all post-search refinements. Keep the
+// ordinary Match path's existing behavior; this worker render never runs in processBlock.
+inline bool referenceFullRenderSafe(const Audio& a,const Recipe& recipe,const std::atomic<bool>* cancel=nullptr) {
+    if(!validMatchAudio(a,cancel))return false;
+    return skellcore::soundmatch::referenceStressSafe(a.stereo.data(),a.frames(),[&] {
+        return [chain=std::make_unique<NativeCandidate>(a.rate,recipe)](float l,float r) {
+            return chain->process(l,r);
+        };
+    },cancel);
 }
 inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* ref=nullptr,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,const Audio* referenceAudio=nullptr,bool reuseIdentical=true,const EchoEvidence* knownEcho=nullptr) {
     Optimization o;

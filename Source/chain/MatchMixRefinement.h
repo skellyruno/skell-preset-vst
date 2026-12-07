@@ -186,6 +186,9 @@ inline ReferenceMixResult optimizeReferenceMix(const Audio& a,const Profile& dry
             if(cancel&&cancel->load(std::memory_order_relaxed))return {};
             if(dist.accepted)adopt(dist.recipe,dist.holdBefore.total,dist.holdAfter.total,6);}
     }
+    // All paired and cross-performance refinements have finished. A later
+    // recipe change must not escape the shared full-capture stress veto.
+    if(o.valid&&!referenceFullRenderSafe(a,o.recipe,cancel))o.valid=false;
     return out;
 }
 
