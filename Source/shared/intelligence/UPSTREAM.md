@@ -5,3 +5,5 @@ Exact upstream commit 3f08d081df9283f7fa87d45fd386b80c339c501b. Vendored headers
 Native assistant discovery/advice headers pinned from SkellCore 22efa1b56c5e9df44ed7c350dea0526423e5c8dd. Existing analyzer pin unchanged. Shared canonical catalog and advisory logic; no new DSP or automation changes. Native editor build remains a separate gate.
 
 Reference-match stress gate pinned from SkellCore 4f201e0757caaf05d4773bf540b5b21e6fcfe378, exact blob 142f01275f5300b76cc53b9034e939dfb7b9fd67. Worker-only native policy; separate from the existing offline Python module pin. Do not edit this vendored header independently.
+
+Cumulative quality gate from Core f7c0d76dd5ecfab6acc1be0a7f38f4ad77cbe94a, exact blob ae395ecc1991ad5156c67cbb57e6208328ad9bf6. Caller-specific live profile metric adapter is local to Preset. No paired metric scale conversion.

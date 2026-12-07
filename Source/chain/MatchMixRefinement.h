@@ -3,6 +3,7 @@
 #include "MatchStyleTransfer.h"
 #include "MatchCharacterRefinement.h"
 #include "MatchPairedLead.h"
+#include "../shared/intelligence/MatchRegressionGate.h"
 namespace skellpreset::liveMatch {
 // Separate mix-only refinement. No tuning or singer/pitch estimation.
 // Train on both the selected phrase and a wider earlier interval, so isolated
@@ -105,6 +106,33 @@ inline MixRefinement refineReferenceMix(const Audio& a,const Audio& b,const Reci
 }
 // Reference mode dispatch. Direct identity is a prerequisite for paired
 // reconstruction; unrelated performances are never aligned or pitch-corrected.
+// Final cumulative gate uses the same native Core comparator as offline
+// research. Live profile units are intentionally not paired composite units.
+inline bool cumulativeReferencePass(const Audio& a,const Audio& b,const Recipe& anchor,const Recipe& candidate,bool paired,const std::atomic<bool>* cancel){
+    if(trialKey(anchor)==trialKey(candidate))return true;
+    const std::array<double,8> budget{{.10,.25,.15,.30,.30,paired?.30:.015,.05,.15}};
+    for(int part=0;part<2;++part){
+        if(cancel&&cancel->load(std::memory_order_relaxed))return false;
+        const auto s=part==0?selectReferenceSegment(a,0,a.frames()/2):selectReferenceSegment(a,a.frames()/2,a.frames());
+        const auto rs=paired?s:(part==0?Segment{0,b.frames()/2}:Segment{b.frames()/2,b.frames()});
+        const auto dry=measure(a,s,nullptr,cancel,true),ref=measure(b,rs,nullptr,cancel,true);
+        const auto base=measure(a,s,&anchor,cancel,true),trial=measure(a,s,&candidate,cancel,true);
+        if(!usableSegment(dry)||!usableSegment(ref)||!usableSegment(base)||!usableSegment(trial)
+           ||!ref.detailed||!base.detailed||!trial.detailed)return false;
+        auto target=targetFor(dry,&ref);target.level=ref.rmsDb;
+        auto errors=[&](const Profile& p)->std::array<double,8>{
+            return {{paired?referenceLoss(p,target,&ref):transferLoss(p,ref,dry),
+                std::abs(p.rmsDb-ref.rmsDb),bandError(p,ref),std::abs(p.crest-ref.crest),
+                std::abs(p.activeContrast-ref.activeContrast),
+                paired?std::abs(std::max(-60.f,p.sideDb)-std::max(-60.f,ref.sideDb)):std::abs(transferSideAmplitude(p)-transferSideAmplitude(ref)),
+                paired?std::abs(p.correlation-ref.correlation):0.,
+                paired?temporalError(p,ref):0.}};
+        };
+        const auto x=errors(base),y=errors(trial);
+        if(x[0]>=1.e5||y[0]>=1.e5||skellcore::soundmatch::componentRegressions(x.data(),y.data(),budget.data(),budget.size())!=0)return false;
+    }
+    return !(cancel&&cancel->load(std::memory_order_relaxed));
+}
 struct ReferenceMixResult {Optimization result;bool paired=false;};
 inline ReferenceMixResult optimizeReferenceMix(const Audio& a,const Profile& dry,const Audio& b,const Profile& target,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,bool reuseSourceMeasurements=true){
     SourceMeasureScope measurements(reuseSourceMeasurements);
@@ -136,6 +164,7 @@ inline ReferenceMixResult optimizeReferenceMix(const Audio& a,const Profile& dry
         o.recipe=clean;o.valid=o.final+.025f<o.dryScore&&o.holdoutFinal+.025f<o.dryHoldout&&(!out.paired||referencePass(ch,h))&&fullRenderSafe(a,clean,cancel);
         if(!o.valid)return out;
     }
+    const auto refinementAnchor=o.recipe;
     const auto refined=refineReferenceMix(a,*use,o.recipe,out.paired,cancel,progress,o.tested);
     if(cancel&&cancel->load(std::memory_order_relaxed))return {};
     o.tested+=refined.tested;o.renderedCandidates+=refined.tested-refined.cacheHits;o.cacheHits+=refined.cacheHits;o.prefixHits+=refined.prefixHits;
@@ -188,6 +217,10 @@ inline ReferenceMixResult optimizeReferenceMix(const Audio& a,const Profile& dry
     }
     // All paired and cross-performance refinements have finished. A later
     // recipe change must not escape the shared full-capture stress veto.
+    // Later diagnostics may veto the final chain, never select a fallback.
+    if(o.valid&&!cumulativeReferencePass(a,*use,refinementAnchor,o.recipe,out.paired,cancel)){
+        o.valid=false;o.referenceRejected=true;
+    }
     if(o.valid&&!referenceFullRenderSafe(a,o.recipe,cancel))o.valid=false;
     return out;
 }
