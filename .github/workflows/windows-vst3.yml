@@ -133,7 +133,7 @@ jobs:
           fetch https://github.com/skellyruno/skellay.git ceb72dd8c87b57fa50b1cfe23224dce2ae9564f9 skellay
           fetch https://github.com/Ka1-S/LYNX-SHARE.git 88ec555ea2bce9714c92707cc06a5abfd317c900 native-fl-four
           fetch https://github.com/skellyruno/skell-flang-vst.git a5e5d9e3ba411c28229824bfd19e3e9362f2cf61 flang
-          fetch https://github.com/skellyruno/skellcore-vst-template.git 49954ddbebbb851a99dd80c709c84055539a3c04 matched-core
+          fetch https://github.com/skellyruno/skellcore-vst-template.git 328b17ec1d2647ae1169e452f14838e1123a4d90 matched-core
           fetch https://github.com/skellyruno/skell-studio.git bc857c1808378410420cdd40d8585b0be6fbfbb4 matched-room plugins/ml-plasma/vendor/gridline
           mv "$root/matched-room/plugins/ml-plasma/vendor/gridline" "$root/matched-gridline"
           rm -rf "$root/matched-room"
