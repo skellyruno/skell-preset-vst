@@ -2,11 +2,13 @@
 #include <JuceHeader.h>
 #include "NativeMatchedVocalDSP.h"
 #include <optional>
+#include <cstring>
+#include <cstdint>
 #include <type_traits>
 namespace skellpreset::nativeMatch {
 namespace jsonDetail {
 inline bool bounded(const juce::String& text){
-    if(text.isEmpty()||text.getNumBytesAsUTF8()>24000)return false;
+    if(text.isEmpty()||text.getNumBytesAsUTF8()>1100000)return false;
     int depth=0;bool quote=false,escape=false;
     for(auto c:text){if(quote){if(escape)escape=false;else if(c=='\\')escape=true;else if(c=='"')quote=false;}else if(c=='"')quote=true;else if(c=='{'||c=='['){if(++depth>16)return false;}else if(c=='}'||c==']'){if(--depth<0)return false;}}
     return depth==0&&!quote;
@@ -21,6 +23,21 @@ inline std::optional<State> decode(int type,const juce::String& text){
     using namespace jsonDetail;if(type!=59||!bounded(text))return {};
     const auto root=juce::JSON::parse(text);if(!root.isObject())return {};
     const auto schema=root.getProperty("schema",{}).toString();
+    if(schema=="skell.native-vocal-model.v1"){
+        const auto r=root.getProperty("recipe",{});if(!r.isObject())return {};
+        double k=0,lead=0,n=0,rate=0;
+        if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>2||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
+        auto model=std::make_shared<skellcore::matched::HistoricalModelSettings>();model->kind=int(k);model->lead=int(lead);
+        if(!field(r,"output_db",model->outputDb)||!field(r,"side_db",model->sideDb)||!field(r,"slope",model->slope)||!field(r,"threshold",model->threshold)||!optional(r,"limit_db",model->limitDb)||!optional(r,"release_ms",model->releaseMs))return {};
+        const auto encoded=r.getProperty("coefficients_f32le",{});if(!encoded.isString())return {};
+        const std::size_t bytes=std::size_t(n)*std::size_t(2*model->basisCount())*4;
+        const auto str=encoded.toString();if(str.length()!=int(4*((bytes+2)/3)))return {};
+        juce::MemoryOutputStream buffer;if(!juce::Base64::convertFromBase64(buffer,str)||buffer.getDataSize()!=bytes||juce::Base64::toBase64(buffer.getData(),bytes)!=str)return {};
+        const auto* data=static_cast<const unsigned char*>(buffer.getData());model->taps.resize(bytes/4);
+        for(std::size_t i=0;i<model->taps.size();++i){std::uint32_t v=std::uint32_t(data[4*i])|(std::uint32_t(data[4*i+1])<<8)|(std::uint32_t(data[4*i+2])<<16)|(std::uint32_t(data[4*i+3])<<24);std::memcpy(&model->taps[i],&v,4);}
+        State state;state.historical=std::move(model);state.json=text.toStdString();std::string error;if(!validate(state,error))return {};return state;
+    }
+    if(text.getNumBytesAsUTF8()>24000)return {};
     if(schema!="skell.native-vocal-style.v1"&&schema!="skell.native-vocal-style.v2"&&schema!="skell.native-vocal-style.v3")return {};
     const auto r=root.getProperty("recipe",{}),d=r.getProperty("direct",{});if(!r.isObject()||!d.isObject())return {};
     State state;state.json=text.toStdString();auto& s=state.settings;auto& ds=s.direct;

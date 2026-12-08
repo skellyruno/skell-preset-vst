@@ -1,10 +1,11 @@
 #pragma once
 #include <SkellCore/backends/vocal/NativeVocalStyleChain.h>
 #include <memory>
+#include <SkellCore/backends/vocal/MatchedHistoricalModel.h>
 #include <string>
 namespace skellpreset::nativeMatch {
 enum class Kind { vocal };
-struct State {Kind kind=Kind::vocal;skellcore::matched::VocalStyleSettings settings;std::string json;};
+struct State {Kind kind=Kind::vocal;skellcore::matched::VocalStyleSettings settings;std::shared_ptr<const skellcore::matched::HistoricalModelSettings> historical;std::string json;};
 class Engine {
 public:
     virtual ~Engine()=default;

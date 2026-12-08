@@ -3348,7 +3348,7 @@ static int matchedVocalStateSmoke(const juce::File& file){
     const auto recipe=skellpreset::nativeMatch::decode(59,doc.slots[0].nativeMatchState);
     if(!recipe)return 1;
     // The shared residual saturation adds delay only when drive is nonzero.
-    const int expectedLatency=recipe->settings.direct.drive>0.?20:0;
+    const int expectedLatency=recipe->historical?recipe->historical->lead:(recipe->settings.direct.drive>0.?20:0);
     auto a=std::make_unique<SkellPresetAudioProcessor>();
     if(a->importPreset(file).failed())return 1;
     juce::MemoryBlock saved;a->getStateInformation(saved);
