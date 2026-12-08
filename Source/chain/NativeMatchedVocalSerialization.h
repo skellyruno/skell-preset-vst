@@ -23,7 +23,7 @@ inline std::optional<State> decode(int type,const juce::String& text){
     using namespace jsonDetail;if(type!=59||!bounded(text))return {};
     const auto root=juce::JSON::parse(text);if(!root.isObject())return {};
     const auto schema=root.getProperty("schema",{}).toString();
-    if(schema=="skell.native-vocal-model.v1"){
+    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"){
         const auto r=root.getProperty("recipe",{});if(!r.isObject())return {};
         double k=0,lead=0,n=0,rate=0;
         if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>2||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
@@ -35,6 +35,13 @@ inline std::optional<State> decode(int type,const juce::String& text){
         juce::MemoryOutputStream buffer;if(!juce::Base64::convertFromBase64(buffer,str)||buffer.getDataSize()!=bytes||juce::Base64::toBase64(buffer.getData(),bytes)!=str)return {};
         const auto* data=static_cast<const unsigned char*>(buffer.getData());model->taps.resize(bytes/4);
         for(std::size_t i=0;i<model->taps.size();++i){std::uint32_t v=std::uint32_t(data[4*i])|(std::uint32_t(data[4*i+1])<<8)|(std::uint32_t(data[4*i+2])<<16)|(std::uint32_t(data[4*i+3])<<24);std::memcpy(&model->taps[i],&v,4);}
+        if(schema=="skell.native-vocal-model.v2"){
+            const auto f=r.getProperty("finish",{});if(!f.isObject())return {};
+            auto& fs=model->finish;fs.enabled=true;
+            const auto post=f.getProperty("post_enabled",{});if(!post.isBool())return {};fs.postEnabled=bool(post);
+            auto readEq=[](const juce::var& value,std::vector<float>& out){const auto* a=value.getArray();if(!a||a->size()>513)return false;out.resize(std::size_t(a->size()));for(int i=0;i<a->size();++i){double x=0;if(!number(a->getReference(i),x)||x<-8||x>8)return false;out[std::size_t(i)]=float(x);}return true;};
+            if(!readEq(f.getProperty("pre_eq",{}),fs.preEq)||!readEq(f.getProperty("post_eq",{}),fs.postEq)||!array(f.getProperty("weights",{}),fs.weights)||!field(f,"strength",fs.strength)||!field(f,"side_db",fs.sideDb)||!field(f,"clip",fs.clip)||!field(f,"output_db",fs.outputDb)||!field(f,"limit_db",fs.limitDb)||!field(f,"release_ms",fs.releaseMs))return {};
+        }else if(r.hasProperty("finish"))return {};
         State state;state.historical=std::move(model);state.json=text.toStdString();std::string error;if(!validate(state,error))return {};return state;
     }
     if(text.getNumBytesAsUTF8()>24000)return {};
