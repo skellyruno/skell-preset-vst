@@ -1,8 +1,13 @@
 #pragma once
 // Compatible with the actually compiled SkellCore 6a2077b limiter. Only
-// append-only timing and metering are added; the default kernel is unchanged.
+// append-only timing and metering; the phase SIMD path preserves each
+// detector sum and the original maximum/reduction order.
 #include <SkellCore/Core.h>
 #include <cstdint>
+#if (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)) && !defined(__FMA__) && !defined(__AVX2__) && !defined(SKELL_LIMITER_SCALAR_REFERENCE)
+#include <emmintrin.h>
+#define SKELL_LIMITER_PHASE_SSE2 1
+#endif
 namespace skellpreset::dsp {
 class CompatibleLimiter {
 public:
@@ -143,6 +148,18 @@ private:
     template<int Taps, int Phases>
     double interpolatedPeak(const std::array<double, taps * 2>& hist, int h,
                             double peak) const noexcept {
+#if defined(SKELL_LIMITER_PHASE_SSE2)
+        __m128d a=_mm_setzero_pd(),b=_mm_setzero_pd();
+        for(int j=0;j<Taps;++j){
+            const __m128d value=_mm_set1_pd(hist[static_cast<std::size_t>(h+taps-j)]);
+            const auto k=static_cast<std::size_t>(j);
+            a=_mm_add_pd(a,_mm_mul_pd(value,_mm_setr_pd(kernel_[0][k],kernel_[1][k])));
+            if constexpr(Phases==4)b=_mm_add_pd(b,_mm_mul_pd(value,_mm_setr_pd(kernel_[2][k],kernel_[3][k])));
+        }
+        alignas(16) double phases[4]{};_mm_store_pd(phases,a);
+        if constexpr(Phases==4)_mm_store_pd(phases+2,b);
+        for(int phase=0;phase<Phases;++phase)peak=std::max(peak,std::abs(phases[phase]));
+#else
         for (int phase = 0; phase < Phases; ++phase) {
             const auto& coeff = kernel_[static_cast<std::size_t>(phase)];
             double value = 0.0;
@@ -150,6 +167,7 @@ private:
                 value += coeff[static_cast<std::size_t>(j)] * hist[static_cast<std::size_t>(h + taps - j)];
             peak = std::max(peak, std::abs(value));
         }
+#endif
         return peak;
     }
     void refreshQuietBound() noexcept {
@@ -179,3 +197,7 @@ private:
     std::array<std::array<double, taps>, 4> kernel_ {};
 };
 }
+
+#ifdef SKELL_LIMITER_PHASE_SSE2
+#undef SKELL_LIMITER_PHASE_SSE2
+#endif
