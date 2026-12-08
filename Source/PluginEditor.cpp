@@ -308,6 +308,7 @@ public:
         };
         for(int k=0;k<4;k++){
             auto& s=macro[(size_t)k];
+            s.setLookAndFeel(&drawerSkin);
             s.onReadoutVisibilityChange=[this] {
                 // Values live on the Canvas behind the hosted slider.
                 // Repaint only the dial window, never the whole Simple page.
@@ -322,6 +323,8 @@ public:
             const juce::StringArray more{"Brighter","Stronger transients","Wider + ambience","More drive"};
             s.setTooltip("Whole rack "+macroLabels[k]+": "+less[k]+" / 0 unchanged / "+more[k]+". Double-click resets to 0.");
             s.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+            s.setPopupDisplayEnabled(true,true,this,700);
+            s.setColour(juce::TooltipWindow::textColourId,juce::Colour(0xffeff5f2));
             s.setColour(juce::Slider::trackColourId,Theme::green);
             s.setColour(juce::Slider::thumbColourId,Theme::white);
             addAndMakeVisible(s);
@@ -338,19 +341,28 @@ public:
                 return juce::jlimit(-1.,1.,value.getDoubleValue()/100.);
             };
             s.updateText();
-            s.onValueChange=[this]{if(drawerVisible())repaint(slot.getBounds().withTrimmedTop(slot.getHeight()-206));};
+            s.refreshPresentation();
+            s.onValueChange=[this,k]{
+                Theme::select(selectedTheme);
+                macro[(size_t)k].refreshPresentation();
+                if(drawerVisible())repaint(workspaceBounds().withTrimmedTop(workspaceBounds().getHeight()-206));
+            };
         }
         for(auto* s:{&input,&mix,&output}) {
             // Three true rotary controls, with larger percent readouts painted
             // separately to avoid JUCE text-box clipping at 70% scale.
             // Preserve the exact physical APVTS parameters/automation IDs.
+            s->setLookAndFeel(&drawerSkin);
             s->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             s->setRotaryParameters(1.25f*juce::MathConstants<float>::pi,
                                     2.75f*juce::MathConstants<float>::pi,true);
             s->setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+            s->setPopupDisplayEnabled(true,true,this,700);
+            s->setColour(juce::TooltipWindow::textColourId,juce::Colour(0xffeff5f2));
             s->setScrollWheelEnabled(true);
             s->setDoubleClickReturnValue(true, s==&mix?1.:0.);
             s->setColour(juce::Slider::trackColourId,Theme::green);
+            s->setColour(juce::Slider::rotarySliderFillColourId,Theme::green);
             s->setColour(juce::Slider::thumbColourId,Theme::white);
             s->setColour(juce::Slider::textBoxTextColourId,Theme::white);
             s->setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
@@ -618,9 +630,11 @@ public:
         for(auto& s:macro){
             s.setColour(juce::Slider::trackColourId,Theme::green);
             s.setColour(juce::Slider::thumbColourId,Theme::white);
+            s.refreshPresentation();
         }
         for(auto* s:{&input,&mix,&output}){
             s->setColour(juce::Slider::trackColourId,Theme::green);
+            s->setColour(juce::Slider::rotarySliderFillColourId,Theme::green);
             s->setColour(juce::Slider::thumbColourId,Theme::white);
             s->setColour(juce::Slider::textBoxTextColourId,Theme::white);
             s->setColour(juce::Slider::textBoxBackgroundColourId,Theme::panelAlt);
@@ -792,9 +806,10 @@ public:
     void updateStageForScreenshot(double nowMs){
         updateHeaderMeters(true);
         idle.setAudioFresh(processor.liveScopeSampleCount()>0);
-        idle.setMeasuredPeaks(processor.getInputPeak(),processor.getOutputPeak());
+        idle.setMeasuredPeaks(processor.getInputPeak(),processor.getOutputPeak(),true);
         idle.tickAnimation(nowMs,true);
     }
+    std::array<float,6> hologramMetricsForScreenshot() const {return idle.hologramMetricsForTest();}
     bool showHistoryForScreenshot(bool redoAvailable){
         undoStates.clear();redoStates.clear();pendingHistory.reset();updateHistoryButtons();
         processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
@@ -1045,20 +1060,27 @@ public:
         const float x=(float)region.getX()+38.f;
         const auto draw=[&](const char* label,float y,float value){
             Theme::fittedText(g,label,{region.getX(),(int)y-3,30,14},10.5f,Theme::white.withAlpha(.84f),true,juce::Justification::centredRight);
-            const juce::Rectangle<float> track(x,y,(float)meterWidth,8.f);
-            g.setColour(Theme::panelAlt);g.fillRoundedRectangle(track,2.f);
-            g.setColour(Theme::stroke.withAlpha(.70f));g.drawRoundedRectangle(track,2.f,.75f);
+            // Physical 60 dB meter scale, with small dark gaps between LED
+            // cells. Actual peak pixels and overload detection stay unchanged.
+            constexpr int cells=28;
+            constexpr float gap=1.7f;
+            const float step=(float)meterWidth/cells;
             const int pixels=meterPixels(value);
-            if(pixels>0){
+            const juce::Colour safe(0xff55dc78), warning(0xffffbe52), hot(0xfff36a66);
+            for(int i=0;i<cells;++i){
+                const float left=step*i;
+                const juce::Rectangle<float> cell(x+left,y,step-gap,8.f);
+                g.setColour(Theme::panelAlt.brighter(.05f));g.fillRoundedRectangle(cell,1.15f);
+                g.setColour(Theme::stroke.withAlpha(.36f));g.drawRoundedRectangle(cell,1.15f,.6f);
+                const float lit=juce::jlimit(0.f,cell.getWidth(),(float)pixels-left);
+                if(lit<=0.f)continue;
+                const float db=-60.f+60.f*(i+.5f)/cells;
+                const auto colour=db>=-3.f?hot:db>=-12.f?warning:safe;
                 juce::Graphics::ScopedSaveState clip(g);
-                g.reduceClipRegion(track.withWidth((float)pixels).toNearestInt());
-                juce::ColourGradient scale(Theme::green.withAlpha(.83f),x,y,Theme::red,x+meterWidth,y,false);
-                scale.addColour(.74,Theme::green);scale.addColour(.90,Theme::amber);
-                g.setGradientFill(scale);g.fillRoundedRectangle(track,1.5f);
-                g.setColour(Theme::white.withAlpha(.20f));g.drawHorizontalLine((int)y+1,x+1.f,x+meterWidth-1.f);
+                g.reduceClipRegion(cell.withWidth(lit).toNearestInt());
+                g.setGradientFill(juce::ColourGradient(colour.brighter(.16f),cell.getTopLeft(),colour.darker(.26f),cell.getBottomLeft(),false));
+                g.fillRoundedRectangle(cell,1.15f);
             }
-            for(int db=-55;db<0;db+=5){const float tx=x+meterWidth*(db+60)/60.f;
-                g.setColour(Theme::bg.withAlpha(.50f));g.drawLine(tx,y,tx,y+8.f,.65f);}
             g.setColour(isMeterOverloaded(value)?Theme::red:Theme::stroke.withAlpha(.55f));
             g.fillRoundedRectangle(x+meterWidth+4.f,y,5.f,8.f,1.5f);
         };
@@ -1263,6 +1285,17 @@ public:
                 issues.add("Simple macro percentage display regressed");
             if(!processor.state.getParameter("macro"+juce::String(i+1)))
                 issues.add("Legacy macro automation ID was removed");
+            auto& dial=macro[(size_t)i];
+            const double previous=dial.getValue();
+            dial.setValue(0.,juce::sendNotificationSync);
+            const bool neutral=dial.isNeutral() && dial.findColour(juce::Slider::rotarySliderFillColourId)!=Theme::green;
+            dial.setValue(.37,juce::sendNotificationSync);
+            const auto* bound=processor.state.getRawParameterValue("rackSound"+juce::String(i+1));
+            const bool active=!dial.isNeutral() && dial.findColour(juce::Slider::rotarySliderFillColourId)==Theme::green
+                && bound && std::abs(bound->load()-.37f)<.005f;
+            dial.setValue(previous,juce::sendNotificationSync);
+            if(!neutral||!active|| &dial.getLookAndFeel()!= &input.getLookAndFeel())
+                issues.add("Shared drawer rotary or neutral/active automation regressed");
         }
         powerButton.onClick();
         if(!powerButton.isBypassed() || !chain.isVisible())
@@ -1406,6 +1439,8 @@ public:
             ChainPanel fixtureDock(*dockFixture);
             if(!fixtureDock.testSidechainDock())
                 issues.add("Sidechain dock failed to link/unlink supported physical effects without changing rack wet/order");
+            if(!fixtureDock.testSafeRemovalTarget())
+                issues.add("Former rack removal hit target is destructive or menu removal is unavailable");
         }
         if(!chain.triggerReplaceForTest(0) || !slot.modulePickerVisibleForTest())
             issues.add("Rack double-click replacement did not open effect library");
@@ -1697,6 +1732,7 @@ public:
         g.fillAll(Theme::bg);
         // Keep the working canvas black. Preset artwork belongs in cards.
         const auto header=juce::Rectangle<float>(14.f,5.f,(float)Theme::width-28.f,69.f);
+        if(g.clipRegionIntersects(header.toNearestInt())) {
         Theme::panelBox(g,header,9.f);
         // Layer the same workspace contour over a restrained satin face.
         // Keep the border continuous around the logo and rightmost switch.
@@ -1705,6 +1741,7 @@ public:
         g.setColour(Theme::white.withAlpha(.08f));g.drawHorizontalLine(8,header.getX()+12.f,header.getRight()-12.f);
         // One typographic run avoids the clipped hyphen and inconsistent gaps.
         // PRESET stays neon green in the main Obsidian skin.
+        if(g.clipRegionIntersects({70,10,240,58})) {
         juce::AttributedString brand;
         brand.setJustification(juce::Justification::centredLeft);
         brand.append("SKELL",Theme::white);
@@ -1730,8 +1767,11 @@ public:
             10.5f,Theme::muted,true,juce::Justification::centredLeft);
         Theme::text(g,"v.01",{right-editionWidth,subY,editionWidth,subHeight},
             10.5f,Theme::green,true,juce::Justification::centredRight);
-        Theme::text(g,"PRESET",{623,8,268,15},11.f,Theme::muted,true);
-        paintHeaderMeters(g);
+        }
+        if(g.clipRegionIntersects({preset.getX(),8,preset.getWidth(),18}))
+            Theme::text(g,"PRESET",{preset.getX()+3,12,preset.getWidth()-6,12},10.5f,Theme::muted,true);
+        if(g.clipRegionIntersects(headerMeterBounds()))paintHeaderMeters(g);
+        }
         if(focusVisible()){
             const auto deck=workspaceBounds();
             const auto frame=(drawerVisible()?deck.withTrimmedBottom(212):deck).toFloat();
@@ -1746,7 +1786,14 @@ public:
         if(drawerVisible()) {
             const auto deck=workspaceBounds();
             const int x=deck.getX(),y=deck.getBottom()-206,w=deck.getWidth();
-            Theme::panelBox(g,juce::Rectangle<float>((float)x,(float)y,(float)w,206.f),8.f,true);
+            const juce::Rectangle<float> drawerFrame((float)x,(float)y,(float)w,206.f);
+            if(!g.clipRegionIntersects(drawerFrame.toNearestInt()))return;
+            Theme::panelBox(g,drawerFrame,8.f);
+            // Subtle anodised tool marks: bounded, stationary and drawn only
+            // when the drawer itself is invalidated.
+            g.setColour(Theme::white.withAlpha(.013f));
+            for(int row=y+38;row<y+201;row+=3)g.drawHorizontalLine(row,(float)x+11.f,(float)(x+w-11));
+            Theme::workspaceFrame(g,drawerFrame,8.f);
             Theme::fittedText(g,"SOUND CONTROLS",{x+16,y+8,w-32,20},12.f,Theme::white,true);
             Theme::fittedText(g,"WHOLE RACK   /   CENTER = UNCHANGED",{x+w-310,y+8,294,20},10.f,Theme::muted,true,juce::Justification::centredRight);
             g.setColour(Theme::stroke.withAlpha(.60f));
@@ -1755,10 +1802,14 @@ public:
             const char* labels[]{"TONE","PUNCH","SPACE","GRIT","INPUT","MIX","OUTPUT"};
             for(int k=0;k<7;++k){
                 const int cellLeft=x+10+k*(w-20)/7,cellRight=x+10+(k+1)*(w-20)/7;
-                Theme::fittedText(g,labels[k],{cellLeft,y+38,cellRight-cellLeft,22},13.f,Theme::white,true,juce::Justification::centred);
+                const bool neutral=k<4 && macro[(size_t)k].isNeutral();
+                Theme::fittedText(g,labels[k],{cellLeft,y+38,cellRight-cellLeft,22},13.f,
+                    neutral?Theme::muted:Theme::white,true,juce::Justification::centred);
                 if(k<4){
                     Theme::fittedText(g,macro[(size_t)k].getTextFromValue(macro[(size_t)k].getValue()),
-                        {cellLeft,y+160,cellRight-cellLeft,24},17.f,Theme::green,true,juce::Justification::centred);
+                        {cellLeft,y+160,cellRight-cellLeft,24},14.f,neutral?Theme::muted:Theme::green,true,juce::Justification::centred);
+                    if(neutral)Theme::fittedText(g,"NEUTRAL",{cellLeft,y+184,cellRight-cellLeft,12},8.5f,
+                        Theme::muted.withAlpha(.72f),true,juce::Justification::centred);
                 }
             }
             g.setColour(Theme::stroke.withAlpha(.6f));
@@ -2004,17 +2055,13 @@ public:
             idle.setAudioFresh(count>0);
             // The former top LIVE status was removed; do not repaint the
             // static SKELL title/version every incoming scope update.
-            if(drawerVisible())repaint(slot.getBounds().withTrimmedTop(slot.getHeight()-206));
         } else if(lastScopeFrameTimeMs!=0u &&
                   (unsigned)(juce::Time::getMillisecondCounter()-
                              lastScopeFrameTimeMs)>=400u) {
             // The host can stop sending blocks without resetting its scope
             // buffer. Clear the Stage LIVE indicator and drawn trace once;
             // the visible stage has a separate elapsed-time animation clock.
-            if(idle.hasFreshAudio()){
-                idle.setAudioFresh(false);
-                if(drawerVisible())repaint(slot.getBounds().withTrimmedTop(slot.getHeight()-206));
-            }
+            if(idle.hasFreshAudio())idle.setAudioFresh(false);
         }
         // Motion does not depend on audio block cadence. Hidden views do not
         // paint and resume without a time jump. Existing UI timer stays 30 Hz.
@@ -2454,6 +2501,7 @@ private:
     SkullThemeButton themeButton;
     BypassShade bypassShade;
     std::unique_ptr<skellcore::ui::LookAndFeel> skin;
+    SkellDrawerDial drawerSkin;
     bool themeStyled=false;
     int selectedTheme=Theme::Obsidian,previousMode=1;
     bool rackOnRight=false,editingIdle=true,macroOpen=false,rackHidden=false,routingReturnIdle=true;
@@ -2593,6 +2641,7 @@ void SkellPresetAudioProcessorEditor::showRoutingForScreenshot(){canvas->showRou
 void SkellPresetAudioProcessorEditor::configureEdgesForScreenshot(bool right,bool hide,bool controls,bool sidechain){canvas->configureEdgesForScreenshot(right,hide,controls,sidechain);}
 bool SkellPresetAudioProcessorEditor::updateLiveVisualForScreenshot(){return canvas->updateLiveVisualForScreenshot();}
 void SkellPresetAudioProcessorEditor::updateStageForScreenshot(double nowMs){canvas->updateStageForScreenshot(nowMs);}
+std::array<float,6> SkellPresetAudioProcessorEditor::hologramMetricsForScreenshot() const{return canvas->hologramMetricsForScreenshot();}
 bool SkellPresetAudioProcessorEditor::showHistoryForScreenshot(bool redoAvailable){return canvas->showHistoryForScreenshot(redoAvailable);}
 void SkellPresetAudioProcessorEditor::showHomeForScreenshot() {
     canvas->showHomeForScreenshot();

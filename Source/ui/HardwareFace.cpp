@@ -1,5 +1,6 @@
 #include "SlotEditor.h"
 #include "HardwareLayout.h"
+#include "SkellEffectIdentity.h"
 #include "../chain/EffectRegistry.h"
 
 namespace {
@@ -13,10 +14,16 @@ void meter(juce::Graphics& g,juce::Rectangle<float> r,float amount,
     else rail=rail.withHeight(15.f).withY(r.getCentreY()-3.f);
     constexpr int segments=26;
     const float level=juce::jlimit(0.f,1.f,amount);
+    // Recessed meter glass; no change to measured amount or scale.
+    g.setColour(Theme::bg.withAlpha(.92f));g.fillRoundedRectangle(rail.expanded(3.f,3.f),2.f);
+    g.setColour(Theme::stroke.withAlpha(.55f));g.drawRoundedRectangle(rail.expanded(3.f,3.f),2.f,.7f);
     for(int i=0;i<segments;++i) {
         const float f=(float)i/(float)segments;
-        const auto lit=i>21?Theme::amber:Theme::green;
-        g.setColour(f<level?lit.withAlpha(.85f):Theme::stroke.withAlpha(.37f));
+        const auto lit=i>23?Theme::red:i>19?Theme::amber:Theme::green;
+        // Only actual signal level uses clipping colours; gain reduction
+        // uses a uniform amber scale rather than implying audio clipping.
+        const auto ink=name=="REDUCTION"?Theme::amber:lit;
+        g.setColour(f<level?ink.withAlpha(.87f):Theme::stroke.withAlpha(.29f));
         if(vertical) {
             const float h=rail.getHeight()/segments;
             g.fillRoundedRectangle(rail.getX(),rail.getBottom()-(i+1)*h,rail.getWidth(),h-2.f,1.f);
@@ -28,25 +35,52 @@ void meter(juce::Graphics& g,juce::Rectangle<float> r,float amount,
     Theme::fittedText(g,value,{(int)(r.getHeight()<60.f?r.getCentreX():r.getX()+8.f),(int)(r.getHeight()<60.f?r.getY()+3.f:r.getBottom()-28.f),(int)(r.getHeight()<60.f?r.getWidth()*.5f-8.f:r.getWidth()-16.f),22},
                       r.getHeight()<60.f?12.f:15.f,Theme::white,true,juce::Justification::centred);
 }
+void reductionNeedle(juce::Graphics& g,juce::Rectangle<float> r,float db,bool active){
+    Theme::panelBox(g,r,6.f);
+    auto glass=r.reduced(5.f);
+    g.setGradientFill(juce::ColourGradient(Theme::panelAlt.interpolatedWith(Theme::amber,.105f),glass.getTopLeft(),Theme::bg,glass.getBottomRight(),false));
+    g.fillRoundedRectangle(glass,4.f);
+    g.setColour(Theme::amber.withAlpha(.28f));g.drawRoundedRectangle(glass,4.f,.8f);
+    Theme::fittedText(g,"REDUCTION / dB",glass.withHeight(20.f).toNearestInt(),10.5f,Theme::muted,true,juce::Justification::centred);
+    const float cx=glass.getCentreX(),cy=glass.getY()+glass.getHeight()*.71f;
+    const float radius=std::min(glass.getWidth()*.46f,glass.getHeight()*.49f);
+    constexpr float a0=-1.12f,a1=1.12f;
+    const auto pt=[&](float angle,float rad){return juce::Point<float>{cx+std::sin(angle)*rad,cy-std::cos(angle)*rad};};
+    juce::Path arc;arc.addCentredArc(cx,cy,radius,radius,0.f,a0,a1,true);
+    g.setColour(Theme::amber.withAlpha(.53f));g.strokePath(arc,juce::PathStrokeType(1.1f));
+    for(int n=0;n<=12;++n){const float a=a0+(a1-a0)*n/12.f;const auto i=pt(a,radius-(n%3==0?7.f:3.5f)),o=pt(a,radius);
+        g.setColour(Theme::muted.withAlpha(n%3==0?.95f:.45f));g.drawLine(i.x,i.y,o.x,o.y,n%3==0?1.f:.65f);
+        if(n%3==0){const auto label=pt(a,radius-16.f);Theme::text(g,juce::String(n*2),{(int)label.x-12,(int)label.y-6,24,12},9.f,Theme::muted,false,juce::Justification::centred);}}
+    if(active){const float a=a0+(a1-a0)*juce::jlimit(0.f,1.f,db/24.f);const auto tip=pt(a,radius-8.f);g.setColour(Theme::amber.withAlpha(.15f));g.drawLine(cx,cy,tip.x,tip.y,4.f);g.setColour(Theme::amber);g.drawLine(cx,cy,tip.x,tip.y,1.6f);}
+    g.setColour(Theme::stroke.brighter(.25f));g.fillEllipse(cx-4.f,cy-4.f,8.f,8.f);g.setColour(Theme::bg);g.fillEllipse(cx-2.f,cy-2.f,4.f,4.f);
+    Theme::fittedText(g,active?juce::String(db,1)+" dB":"STANDBY",glass.withTrimmedTop(glass.getHeight()*.77f).toNearestInt(),15.f,active?Theme::amber:Theme::muted,true,juce::Justification::centred);
+}
+
 }
 
 void SlotEditor::paintHardware(juce::Graphics& g,int type) {
     using namespace skellpreset::face;
     const auto panel=juce::Rectangle<float>(19.f,142.f,868.f,378.f);
-    g.setGradientFill(juce::ColourGradient(Theme::panelAlt.brighter(.08f),panel.getTopLeft(),
-                                          Theme::bg,panel.getBottomRight(),false));
-    g.fillRoundedRectangle(panel,9.f);
-    g.setColour(Theme::white.withAlpha(.017f));
-    for(int y=148;y<518;y+=4)g.drawHorizontalLine(y,25.f,880.f);
-    g.setColour(Theme::stroke.withAlpha(.5f));g.drawRoundedRectangle(panel,9.f,1.f);
-    for(float x:{28.f,878.f})for(float y:{151.f,510.f}) {
-        g.setColour(Theme::bg);g.fillEllipse(x-3.f,y-3.f,6.f,6.f);
-        g.setColour(Theme::muted.withAlpha(.4f));g.drawLine(x-1.7f,y+1.f,x+1.7f,y-1.f,.8f);
+    skellpreset::identity::chassis(g,panel,skellpreset::identity::plate(type).form);
+    // Independent instrument banks on the dual pitch/formant and three-band
+    // faces. Recessed borders sit behind the unchanged JUCE hit targets.
+    if(type==30){
+        for(float x:{57.f,422.f})skellpreset::identity::chassis(g,{x,150.f,320.f,360.f},skellpreset::identity::Form::pitch);
+    }else if(type==17){
+        for(int band=0;band<4;++band){const float x=28.f+band*216.f;g.setColour(Theme::bg.withAlpha(.24f));g.fillRoundedRectangle(x,155.f,209.f,314.f,6.f);g.setColour(Theme::stroke.withAlpha(.46f));g.drawRoundedRectangle(x,155.f,209.f,314.f,6.f,.8f);}
     }
     auto labels=titlesForHardware(type);
     for(int i=0;i<4;++i) {
         if(!visible(type,i))continue;
         const auto r=control(type,i);
+        const auto& id=skellpreset::identity::plate(type);
+        if(wideInstrument(type)||type==2||type==36||type==5||type==6||limiter(type)||type==48){
+            const auto well=r.toFloat().expanded(3.f,4.f);
+            const auto tint=skellpreset::identity::accent(id.form);
+            g.setGradientFill(juce::ColourGradient(Theme::bg.withAlpha(.17f),well.getTopLeft(),Theme::panelAlt.withAlpha(.15f),well.getBottomRight(),false));
+            g.fillRoundedRectangle(well,5.f);g.setColour(Theme::stroke.withAlpha(.42f));g.drawRoundedRectangle(well,5.f,.75f);
+            g.setColour(tint.withAlpha(.24f));g.drawHorizontalLine((int)well.getBottom()-2,well.getX()+8.f,well.getRight()-8.f);
+        }
         Theme::fittedText(g,labels[(size_t)i].toUpperCase(),
             {r.getX()-3,r.getY()-25,r.getWidth()+6,20},12.f,Theme::white,true,juce::Justification::centred);
     }
@@ -56,42 +90,49 @@ void SlotEditor::paintHardware(juce::Graphics& g,int type) {
     const float reduction=processor.getSlotGainReductionDb(slot);
     const auto output=peak>0.00001f?juce::String(db,1)+" dBFS":juce::String("-inf dBFS");
     const auto gr=juce::String(reduction,1)+" dB";
+    const bool active=livePanel.hasFreshCapture();
+    const auto levelName=active?"OUTPUT":"LAST PEAK";
+    const auto grName=active?"REDUCTION":"LAST GR";
     if(limiter(type)) {
-        meter(g,{754.f,177.f,106.f,310.f},level,"OUTPUT",output,true);
-        meter(g,{61.f,471.f,639.f,43.f},reduction/24.f,"REDUCTION",gr);
+        meter(g,{754.f,177.f,106.f,310.f},active?level:0.f,levelName,output,true);
+        meter(g,{61.f,471.f,639.f,43.f},active?reduction/24.f:0.f,grName,gr);
     } else if(type==48) {
-        meter(g,{60.f,471.f,385.f,43.f},level,"OUTPUT",output);
-        meter(g,{461.f,471.f,385.f,43.f},reduction/24.f,"REDUCTION",gr);
+        meter(g,{60.f,471.f,385.f,43.f},active?level:0.f,levelName,output);
+        meter(g,{461.f,471.f,385.f,43.f},active?reduction/24.f:0.f,grName,gr);
     } else if(dynamics(type)) {
         // Wide reduction meter above the two timing controls. Atomic telemetry
         // comes from this slot's actual envelope, never a transfer-curve proxy.
         const bool measured=type==2 || type==36 || type==43;
         if(type==2 || type==36){
             livePanel.paintCompressorTransfer(g,{42.f,154.f,270.f,182.f},processor,slot,type);
-            livePanel.paintHistory(g,{326.f,154.f,534.f,182.f},true);
+            livePanel.paintHistory(g,{324.f,154.f,356.f,182.f},true);
+            reductionNeedle(g,{690.f,154.f,170.f,182.f},livePanel.measuredReductionDb(),active);
         }else livePanel.paintHistory(g,{548.f,169.f,306.f,88.f},measured);
         if(type==36)Theme::text(g,"SOFT KNEE",{430,107,116,20},11.5f,Theme::white,true);
     } else if(type==4 || type==29) {
         livePanel.paintHistory(g,{342.f,170.f,496.f,83.f},false);
-        const bool open=peak>.0001f;
+        const bool fresh=livePanel.hasFreshCapture();
+        const bool open=fresh && peak>.0001f;
         g.setColour(open?Theme::green:Theme::stroke);
         g.fillEllipse(330.f,485.f,6.f,6.f);
-        Theme::text(g,open?"PASSING AUDIO":"BELOW FLOOR",{346,477,470,22},11.f,Theme::muted,true);
+        Theme::text(g,!fresh?"WAITING FOR AUDIO":open?"OUTPUT PRESENT":"OUTPUT SILENT",{346,477,470,22},11.f,Theme::muted,true);
     } else if(type==11 || type==28) {
         const float hz=type==11?3500.f+8000.f*processor.getSlotParam(slot,0):
             1800.f+6200.f*processor.getSlotParam(slot,0);
-        Theme::text(g,"SIBILANCE FOCUS",{346,162,360,19},11.f,Theme::muted,true);
-        Theme::text(g,juce::String(hz/1000.f,2)+" kHz",{343,183,390,45},31.f,Theme::green,true);
-        meter(g,{624.f,171.f,214.f,81.f},type==11?reduction/24.f:level,
-              type==11?"REDUCTION":"OUTPUT",type==11?gr:output);
+        livePanel.paintSibilance(g,{342.f,160.f,271.f,96.f},hz);
+        meter(g,{624.f,171.f,214.f,81.f},active?(type==11?reduction/24.f:level):0.f,
+              type==11?grName:levelName,type==11?gr:output);
     } else if(space(type)) {
         if(type==6)livePanel.paintSpace(g,{42.f,154.f,818.f,182.f});
-        else {livePanel.paintSpace(g,{344.f,166.f,493.f,109.f});
-            meter(g,{66.f,478.f,215.f,37.f},level,"RETURN",output);}
+        else {
+            const auto glass=juce::Rectangle<float>(344.f,166.f,493.f,109.f);
+            if(type==18)livePanel.paintSpace(g,glass);else livePanel.paintEchoInstrument(g,glass);
+            // This is the measured slot output, not an isolated wet-return peak.
+            meter(g,{66.f,478.f,215.f,37.f},livePanel.hasFreshCapture()?level:0.f,livePanel.hasFreshCapture()?"OUTPUT":"LAST PEAK",output);
+        }
     } else if(type==30) {
-        Theme::text(g,"PITCH",{111,140,245,20},11.f,Theme::muted,true);
-        Theme::text(g,"FORMANT",{476,140,245,20},11.f,Theme::muted,true);
-        g.setColour(Theme::stroke);g.drawVerticalLine(440,176.f,495.f);
+        // The real parameter captions above the controls already identify
+        // both channels; no duplicate PITCH / FORMANT engraving.
     } else if(type==17) {
         for(int band=0;band<3;++band) {
             const int x=45+band*216;
@@ -99,7 +140,7 @@ void SlotEditor::paintHardware(juce::Graphics& g,int type) {
                         juce::Justification::centred);
         }
         Theme::text(g,"TIMING",{693,166,170,28},18.f,Theme::muted,true,juce::Justification::centred);
-        meter(g,{64.f,476.f,771.f,39.f},level,"OUTPUT",output);
+        meter(g,{64.f,476.f,771.f,39.f},active?level:0.f,levelName,output);
     } else if(type==44) {
         std::array<float,skellpreset::visual::LiveSpectrumCapture::capacity> input{},spectrumOutput{};
         processor.getLiveSpectrumInput(input);processor.getLiveSpectrumOutput(spectrumOutput);
@@ -117,11 +158,11 @@ void SlotEditor::paintHardware(juce::Graphics& g,int type) {
         for(int i=0;i<5;++i) {
             const float rms=processor.getSuiteReturnRms(slot,i);
             const float fraction=juce::jlimit(0.f,1.f,(skellpreset::dsp::gainToDb(rms)+55.f)/55.f);
-            meter(g,{43.f+165.f*i,460.f,156.f,49.f},fraction,returns[i],
-                  rms>.00001f?juce::String(skellpreset::dsp::gainToDb(rms),1)+" dBFS":"-inf dBFS");
+            meter(g,{43.f+165.f*i,460.f,156.f,49.f},active?fraction:0.f,returns[i],
+                  active?(rms>.00001f?juce::String(skellpreset::dsp::gainToDb(rms),1)+" dBFS":"-inf dBFS"):juce::String("NO SIGNAL"));
         }
     } else if(type==31 || type==40 || type==42) {
-        meter(g,{65.f,477.f,773.f,38.f},level,"OUTPUT",output);
+        meter(g,{65.f,477.f,773.f,38.f},active?level:0.f,levelName,output);
     } else if(saturator(type)) {
         // Dedicated saturation face. Drive and Character are the only two
         // parameters the DSP reads, so the centre of the panel is a truthful
@@ -176,25 +217,41 @@ void SlotEditor::paintHardware(juce::Graphics& g,int type) {
         Theme::text(g,"CORE SHAPE / LIVE I/O +/-1",{54,159,246,16},10.f,Theme::muted,true);
         livePanel.paintDriveSpectrum(g,{326.f,154.f,534.f,182.f});
     } else {
-        // Dedicated central hardware instrument, with a live level ring and
-        // a purpose-specific description. No generic frequency/XY graph.
-        const float cx=453.f,cy=307.f;
-        g.setGradientFill(juce::ColourGradient(Theme::stroke.withAlpha(.30f),cx-90.f,cy-80.f,
-                                              Theme::bg,cx+90.f,cy+100.f,false));
-        g.fillEllipse(cx-115.f,cy-115.f,230.f,230.f);
-        for(int i=0;i<40;++i) {
-            const float angle=juce::MathConstants<float>::twoPi*i/40.f;
-            g.setColour(i<(int)(level*40.f)?Theme::green.withAlpha(.72f):Theme::stroke);
-            g.drawLine(cx+103.f*std::sin(angle),cy-103.f*std::cos(angle),
-                       cx+109.f*std::sin(angle),cy-109.f*std::cos(angle),1.7f);
+        // Individual instrument glass and typography. All plotted values
+        // still originate from the selected slot's measured telemetry.
+        using Form=skellpreset::identity::Form;
+        const auto& id=skellpreset::identity::plate(type);
+        const auto ink=skellpreset::identity::accent(id.form);
+        using Scope=SkellLiveEffectPanel::ScopeMode;
+        const bool temporal=id.form==Form::pulse || type==14 || type==21 || type==47;
+        const bool spectral=!temporal && (id.form==Form::spectrum||id.form==Form::radio||id.form==Form::forge||id.form==Form::curve||id.form==Form::vocal);
+        const bool history=id.form==Form::press||id.form==Form::gate||id.form==Form::ceiling;
+        const auto mode=spectral?Scope::spectrum:temporal?Scope::waveform:Scope::stereo;
+        const bool wide=wideInstrument(type);
+        const auto instrument=wide?juce::Rectangle<float>(42.f,154.f,818.f,type==59?350.f:182.f):
+            type==8?juce::Rectangle<float>(324.f,165.f,536.f,327.f):juce::Rectangle<float>(238.f,165.f,430.f,327.f);
+        skellpreset::identity::chassis(g,instrument,id.form);
+        const float x=instrument.getX(),y=instrument.getY(),w=instrument.getWidth(),h=instrument.getHeight();
+        const bool fresh=livePanel.hasFreshCapture();
+        skellpreset::identity::sigil(g,{x+13.f,y+9.f,wide?17.f:23.f,wide?17.f:23.f},id.form,ink.withAlpha(.85f));
+        Theme::fittedText(g,id.function,{(int)x+45,(int)y+4,(int)w-(wide?290:65),wide?26:34},wide?12.f:14.f,Theme::white,true);
+        if(wide){
+            // Compact status meter shares the header rail, leaving the entire
+            // instrument width available for the measured time/frequency plot.
+            const auto rail=juce::Rectangle<float>(x+w-214.f,y+13.f,104.f,6.f);
+            g.setColour(Theme::bg);g.fillRoundedRectangle(rail,2.f);g.setColour(Theme::stroke.withAlpha(.55f));g.drawRoundedRectangle(rail,2.f,.7f);
+            if(fresh){g.setColour(ink.withAlpha(.85f));g.fillRoundedRectangle(rail.withWidth(level*rail.getWidth()),2.f);}
+            Theme::fittedText(g,(fresh?juce::String("OUT "):juce::String("LAST "))+output,{(int)(x+w-102),(int)y+3,92,24},10.f,Theme::muted,true,juce::Justification::centredRight);
+            auto glass=juce::Rectangle<float>(x+10.f,y+32.f,w-20.f,h-42.f);
+            if(history)livePanel.paintHistory(g,glass,false);
+            else livePanel.paintInstrumentScope(g,glass,mode,ink);
+        }else{
+            g.setColour(ink.withAlpha(.26f));g.drawHorizontalLine((int)y+43,x+13.f,x+w-13.f);
+            auto glass=juce::Rectangle<float>(x+14.f,y+57.f,w-28.f,208.f);
+            if(history)livePanel.paintHistory(g,glass,false);
+            else livePanel.paintInstrumentScope(g,glass,mode,ink);
+            meter(g,{x+14.f,y+h-51.f,w-28.f,41.f},fresh?level:0.f,fresh?"OUTPUT":"LAST PEAK",output);
         }
-        const juce::String caption=type==10?"DOUBLE":type==13?"RADIO":type==14?"CRUSH":
-            type==15?"PULSE":type==16?"WIDTH":(type==20||type==49)?"ENSEMBLE":type==21?"FLANGE":
-            type==22?"CARRIER":type==25?"VIBRATO":type==39?"CHOP":type==41?"FILTER":
-            type==8?"AIR":type==33?"ENHANCE":type==45?"PHASE":type==46?"POLISH":"CHARACTER";
-        livePanel.paintSignalOrb(g,{cx,cy-10.f},76.f);
-        Theme::fittedText(g,caption,{337,192,232,25},15.f,Theme::white,true,juce::Justification::centred);
-        Theme::fittedText(g,output,{352,382,202,26},13.f,Theme::green,true,juce::Justification::centred);
-        Theme::text(g,"MEASURED M/S FIELD",{353,410,200,15},9.f,Theme::muted,false,juce::Justification::centred);
+
     }
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "Theme.h"
+#include "SkellProjectionLight.h"
 #include <cmath>
 #include <cstdint>
 #include <array>
@@ -480,12 +481,24 @@ public:
                 soil.cubicTo(edge+side*width*.035f,horizonY+40.f,edge-side*width*.035f,height*.82f,edge-side*width*.095f,height);
                 soil.lineTo(width*(side<0?0.f:1.f),height);soil.closeSubPath();
                 juce::Graphics::ScopedSaveState dirt(g);g.reduceClipRegion(soil);
-                g.setGradientFill(juce::ColourGradient(juce::Colour(0xff26352d),edge,horizonY,juce::Colour(0xff0b1414),edge,height,false));g.fillPath(soil);
+                // Feather the original soil silhouettes into the central
+                // boards. Their former opaque curved edge looked like a
+                // hard circular hologram halo. All graves, fence, trees and
+                // moon geometry remain exactly where they were.
+                const auto earth=juce::Colour(0xff1d2e26);
+                const float outer=side<0?0.f:width,inner=width*(side<0?.235f:.765f);
+                juce::ColourGradient earthFade(earth.withAlpha(.82f),outer,horizonY,
+                    earth.withAlpha(0.f),inner,horizonY,false);
+                earthFade.addColour(.55,earth.withAlpha(.63f));earthFade.addColour(.82,earth.withAlpha(.13f));
+                g.setGradientFill(earthFade);g.fillPath(soil);
                 for(int n=0;n<155;++n){
                     const float x=width*hash01(n*617+side*73+220),t=hash01(n*193+97),y=horizonY+(height-horizonY)*t;
+                    const float distance=side<0?x:width-x;
+                    const float feather=juce::jlimit(0.f,1.f,(width*.235f-distance)/(width*.10f));
+                    if(feather<=0.f)continue;
                     const float scale=.6f+1.7f*t;
-                    g.setColour((n%4?stone:deep).withAlpha(.10f+.08f*t));g.fillEllipse(x,y,scale*3.f,scale);
-                    if(n%5==0){g.setColour(juce::Colour(0xff435348).withAlpha(.45f));for(int blade=0;blade<3;++blade)g.drawLine(x,y,x+(blade-1)*scale*2.f,y-scale*(3.f+hash01(n*31+blade)*3.f),.6f);}
+                    g.setColour((n%4?stone:deep).withAlpha((.10f+.08f*t)*feather));g.fillEllipse(x,y,scale*3.f,scale);
+                    if(n%5==0){g.setColour(juce::Colour(0xff435348).withAlpha(.45f*feather));for(int blade=0;blade<3;++blade)g.drawLine(x,y,x+(blade-1)*scale*2.f,y-scale*(3.f+hash01(n*31+blade)*3.f),.6f);}
                 }
             }
             // Additional foreground markers, deliberately outside the
@@ -633,8 +646,11 @@ public:
         // Green spectral moonlight on the low mist, not the whole sky.
         if(react>.001f){
             const float cx=bounds.getCentreX(),cy=worldSkyline+12.f,r=width*.48f;
-            g.setGradientFill(juce::ColourGradient(Theme::green.withAlpha(.17f*react),cx,cy,Theme::green.withAlpha(0.f),cx+r,cy,true));
-            g.fillEllipse(cx-r,cy-r,r*2.f,r*2.f);
+            // Native-size feathered ground mist, rather than an enormous
+            // per-frame radial disk. Exclude the actual moon from this layer.
+            juce::Graphics::ScopedSaveState ground(g);
+            g.excludeClipRegion(moonBounds(bounds,horizon).expanded(3.f).getSmallestIntegerContainer());
+            moonlight.draw(g,{cx-r,cy-53.f,r*2.f,106.f},Theme::green,.12f*react);
         }
         // Grave fireflies: a dozen slow pulses just above the headstones.
         for(int i=0;i<14;++i) {
@@ -654,6 +670,7 @@ public:
 private:
     std::array<juce::Image,Theme::paletteCount> plates;
     std::array<juce::Image,3> liveMist;
+    ProjectionLight moonlight;
     int lastWidth=0,lastHeight=0;float lastHorizon=-1.f;
     unsigned cacheBuilds=0;
 };

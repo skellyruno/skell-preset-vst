@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include <memory>
@@ -28,6 +29,7 @@ public:
     void configureEdgesForScreenshot(bool right,bool hide,bool controls,bool sidechain);
     bool updateLiveVisualForScreenshot();
     void updateStageForScreenshot(double nowMs);
+    std::array<float,6> hologramMetricsForScreenshot() const;
     bool showHistoryForScreenshot(bool redoAvailable);
     void showHomeForScreenshot();
     bool openRackContextMenuForScreenshot(int visualRow);

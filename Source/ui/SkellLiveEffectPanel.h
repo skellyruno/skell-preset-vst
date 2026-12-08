@@ -13,29 +13,44 @@ public:
         const int type=p.slotType(slot);
         const bool selectionChanged=slot!=lastSlot || type!=lastType;
         if(selectionChanged){lastSlot=slot;lastType=type;reset();lastRevision=0;}
-        const auto oldTransfer=transfer;
-        const auto oldComp=compressorCurve;
+        bool curveChanged=false;
         const float oldDeess=deessHz,oldGate=gateDb,oldClose=gateCloseDb;
         deessHz=3500.f+p.getSlotParam(slot,0)*8000.f;
-        if(type==P::Saturator){
-            const auto* grit=p.state.getRawParameterValue("macro4");
-            const float drive=std::pow(10.f,(p.getSlotParam(slot,0)*24.f+10.f*((grit?grit->load():.5f)-.5f))/20.f);
-            for(size_t n=0;n<transfer.size();++n){const float x=2.f*(float)n/(transfer.size()-1)-1.f;
-                transfer[n]=skellpreset::visual::saturatorCore(x,drive,.5f+p.getSlotParam(slot,1),std::max(.5f,drive*.6f));}
-        }else if(type==P::StudioFastDistFX){
-            curveDist.set(p.getSlotParam(slot,0),p.getSlotParam(slot,1),p.getSlotParam(slot,2),p.getSlotParam(slot,3),p.getSlotParam(slot,4));
-            for(size_t n=0;n<transfer.size();++n)transfer[n]=curveDist.sample(2.f*(float)n/(transfer.size()-1)-1.f);
+        const auto oldLow=radioLowHz,oldHigh=radioHighHz;
+        if(type==P::Radio){
+            // Mirror the existing BroadcastRadio target limits, including at low rates.
+            const float rate=(float)std::clamp(p.preparedAudioRate(),8000.,192000.);
+            radioLowHz=std::clamp(100.f+1400.f*p.getSlotParam(slot,0),100.f,std::min(2400.f,rate*.24f));
+            radioHighHz=std::clamp(1800.f+10000.f*p.getSlotParam(slot,1),std::max(radioLowHz*1.5f,350.f),rate*.44f);
+        }
+        // Response curves depend on parameters, not the audio capture clock.
+        // Keep an exact parameter key and only rebuild on a change or selection.
+        std::array<float,6> key{};
+        if(type==P::Saturator || type==P::StudioFastDistFX || type==P::Compressor){
+            for(int i=0;i<5;++i)key[(size_t)i]=p.getSlotParam(slot,i);
+            if(type==P::Saturator || type==P::Compressor){
+                const auto* macro=p.state.getRawParameterValue(type==P::Saturator?"macro4":"macro2");
+                key[5]=macro?macro->load():.5f;
+            }
+            if(selectionChanged || key!=responseKey){
+                responseKey=key;curveChanged=true;
+                if(type==P::Saturator){
+                    const float drive=std::pow(10.f,(key[0]*24.f+10.f*(key[5]-.5f))/20.f);
+                    for(size_t n=0;n<transfer.size();++n){const float x=2.f*(float)n/(transfer.size()-1)-1.f;
+                        transfer[n]=skellpreset::visual::saturatorCore(x,drive,.5f+key[1],std::max(.5f,drive*.6f));}
+                }else if(type==P::StudioFastDistFX){
+                    curveDist.set(key[0],key[1],key[2],key[3],key[4]);
+                    for(size_t n=0;n<transfer.size();++n)transfer[n]=curveDist.sample(2.f*(float)n/(transfer.size()-1)-1.f);
+                }else{
+                    const float threshold=-48.f+key[0]*42.f-12.f*(key[5]-.5f);
+                    skellcore::visual::buildCompressorCurve(compressorCurve.data(),compressorCurve.size(),-60.f,0.f,
+                        threshold,1.f+key[1]*11.f,(key[4]-.5f)*24.f,0.f);
+                }
+            }
         }
         gateDb=-75.f+p.getSlotParam(slot,0)*70.f;
         gateCloseDb=skellcore::visual::gateThresholds(gateDb,p.getSlotParam(slot,3)*8.f).closeDb;
-        if(type==P::Compressor){
-            const auto* punch=p.state.getRawParameterValue("macro2");
-            const float threshold=-48.f+p.getSlotParam(slot,0)*42.f-12.f*((punch?punch->load():.5f)-.5f);
-            skellcore::visual::buildCompressorCurve(compressorCurve.data(),compressorCurve.size(),-60.f,0.f,
-                threshold,1.f+p.getSlotParam(slot,1)*11.f,(p.getSlotParam(slot,4)-.5f)*24.f,0.f);
-        }
-        const bool controlsChanged=oldTransfer!=transfer || oldComp!=compressorCurve ||
-            oldDeess!=deessHz || oldGate!=gateDb || oldClose!=gateCloseDb;
+        const bool controlsChanged=curveChanged || oldDeess!=deessHz || oldGate!=gateDb || oldClose!=gateCloseDb || oldLow!=radioLowHz || oldHigh!=radioHighHz;
         const auto now=juce::Time::getMillisecondCounter();
         skellpreset::visual::SlotVisualCapture::Frame frame;
         const bool available=p.getSlotVisual(slot,frame);
@@ -130,7 +145,9 @@ public:
         return true;
     }
     bool hasSignal() const noexcept {return fresh && inputRms>1.e-6f;}
+    bool hasFreshCapture() const noexcept {return fresh;}
     float measuredInputRms() const noexcept {return fresh?inputRms:0.f;}
+    float measuredReductionDb() const noexcept {return fresh&&std::isfinite(gr)?std::max(0.f,gr):0.f;}
     // Round the display-bin contour without overshooting measured values.
     template<class Points> static juce::Path smoothContour(const Points& points) {
         juce::Path line;
@@ -207,7 +224,8 @@ public:
         }
     }
     void paintHistory(juce::Graphics& g,juce::Rectangle<float> area,bool reduction) const {
-        Theme::panelBox(g,area,6.f,true);
+        Theme::panelBox(g,area,6.f);
+        g.setColour((reduction?Theme::amber:Theme::blue).withAlpha(.25f));g.drawRoundedRectangle(area.reduced(1.4f),5.f,.8f);
         auto plot=area.reduced(10.f,7.f);
         auto title=plot.removeFromTop(15.f);
         // ASCII range labels are portable across the Linux and Windows fonts.
@@ -246,9 +264,34 @@ public:
             if(lastType!=P::Compressor && lastType!=P::StudioCompressorFX && duck>0.f)draw(duckHistory,Theme::amber,true);}
         else if(reduction)Theme::fittedText(g,"WAITING FOR AUDIO",plot.toNearestInt(),11.f,Theme::muted,true,juce::Justification::centred);
         else if(fresh){draw(inputHistory,Theme::muted,false);draw(outputHistory,Theme::green,false);}
+        else Theme::fittedText(g,"WAITING FOR AUDIO",plot.toNearestInt(),10.f,Theme::muted,true,juce::Justification::centred);
+        if(!reduction && lastType==P::Gate){
+            // Static configured detector thresholds, on the level axis. The
+            // traces remain measured RMS rather than claiming detector peak.
+            for(float threshold:{gateDb,gateCloseDb}){const float y=plot.getBottom()-plot.getHeight()*juce::jlimit(0.f,1.f,(threshold+72.f)/72.f);
+                g.setColour(Theme::amber.withAlpha(threshold==gateDb?.8f:.36f));
+                for(float x=plot.getX();x<plot.getRight()-3.f;x+=8.f)g.drawLine(x,y,x+4.f,y,.85f);}
+        }
+    }
+    void paintSibilance(juce::Graphics& g,juce::Rectangle<float> area,float hz) const {
+        Theme::panelBox(g,area,5.f);auto chart=area.reduced(9.f,6.f);
+        auto title=chart.removeFromTop(17.f);
+        Theme::fittedText(g,"SIBILANCE / I/O",title.withTrimmedRight(76.f).toNearestInt(),10.f,Theme::muted,true);
+        Theme::fittedText(g,juce::String(hz/1000.f,2)+" kHz",title.removeFromRight(76.f).toNearestInt(),12.f,Theme::amber,true,juce::Justification::centredRight);
+        const auto footer=chart.removeFromBottom(12.f);chart.reduce(0.f,2.f);
+        const auto frequencyX=[&](float f){return chart.getX()+chart.getWidth()*juce::jlimit(0.f,1.f,std::log(f/1000.f)/std::log(9.f));};
+        const float mark=frequencyX(hz);
+        g.setColour(Theme::amber.withAlpha(.09f));g.fillRect(chart.withLeft(mark));
+        if(fresh){for(size_t n=0;n<inBands.size();++n){const auto f=Analyzer::frequency((int)n);if(f<1000.f)continue;const float x=frequencyX(f),w=std::max(1.f,chart.getWidth()*.038f);
+            const float a=inBands[n]*chart.getHeight(),b=outBands[n]*chart.getHeight();g.setColour(Theme::muted.withAlpha(.55f));g.fillRect(x-w,chart.getBottom()-a,w*.47f,a);g.setColour(Theme::amber.withAlpha(.86f));g.fillRect(x-w*.45f,chart.getBottom()-b,w*.43f,b);}}
+        else Theme::fittedText(g,"WAITING FOR AUDIO",chart.toNearestInt(),9.f,Theme::muted,true,juce::Justification::centred);
+        g.setColour(Theme::amber.withAlpha(.65f));g.drawVerticalLine((int)mark,chart.getY(),chart.getBottom());
+        Theme::text(g,"1 kHz",footer.withWidth(50.f).toNearestInt(),8.5f,Theme::muted);
+        Theme::fittedText(g,"9 kHz",footer.withTrimmedLeft(50.f).toNearestInt(),8.5f,Theme::muted,false,juce::Justification::centredRight);
     }
     void paintSpace(juce::Graphics& g,juce::Rectangle<float> area) const {
-        Theme::panelBox(g,area,6.f,true);
+        Theme::panelBox(g,area,6.f);
+        g.setColour(Theme::blue.withAlpha(.30f));g.drawRoundedRectangle(area.reduced(1.4f),5.f,.8f);
         auto plot=area.reduced(10.f,7.f);
         auto title=plot.removeFromTop(15.f);
         Theme::fittedText(g,isolatedHistory?"WET RETURN WATERFALL  /  80 Hz - 9 kHz":"OUTPUT WATERFALL  /  80 Hz - 9 kHz",title.toNearestInt(),10.f,Theme::muted,true);
@@ -350,11 +393,49 @@ public:
             g.setColour(Theme::green.withAlpha(.86f));g.fillRect(x+dx*.46f,area.getBottom()-after,dx*.40f,after);
         }
     }
-    void paintSignalOrb(juce::Graphics& g,juce::Point<float> centre,float radius) const {
-        const auto tint=Theme::green;
-        g.setGradientFill(juce::ColourGradient(tint.withAlpha(.08f),centre.x,centre.y,Theme::bg.withAlpha(0.f),centre.x+radius,centre.y,true));
-        g.fillEllipse(centre.x-radius,centre.y-radius,2.f*radius,2.f*radius);
-        g.setColour(tint.withAlpha(.23f));g.drawEllipse(centre.x-radius,centre.y-radius,2.f*radius,2.f*radius,1.f);
+    enum class ScopeMode { stereo, spectrum, waveform };
+    void paintSignalOrb(juce::Graphics& g,juce::Point<float> centre,float radius,
+                        ScopeMode mode=ScopeMode::stereo,juce::Colour tint=Theme::green) const {
+        const auto face=juce::Rectangle<float>(centre.x-radius,centre.y-radius,2.f*radius,2.f*radius);
+        g.setColour(Theme::bg.withAlpha(.92f));g.fillEllipse(face.expanded(2.f));
+        g.setGradientFill(juce::ColourGradient(Theme::plot.interpolatedWith(tint,.085f),centre.x,centre.y,Theme::bg,centre.x+radius,centre.y,true));
+        g.fillEllipse(face);
+        g.setColour(Theme::stroke.withAlpha(.65f));g.drawEllipse(face,1.3f);
+        g.setColour(tint.withAlpha(.21f));g.drawEllipse(face.reduced(3.f),.8f);
+        g.setColour(Theme::stroke.withAlpha(.38f));
+        if(mode!=ScopeMode::stereo){
+            const auto chart=juce::Rectangle<float>(centre.x-radius*.69f,centre.y-radius*.43f,radius*1.38f,radius*.86f);
+            for(int i=0;i<=4;++i){const float y=chart.getY()+chart.getHeight()*i/4.f;g.drawLine(chart.getX(),y,chart.getRight(),y,.6f);}
+            for(int i=0;i<=4;++i){const float x=chart.getX()+chart.getWidth()*i/4.f;g.drawLine(x,chart.getY(),x,chart.getBottom(),.55f);}
+            Theme::fittedText(g,"IN",{(int)chart.getX(),(int)chart.getY()-15,24,13},9.5f,Theme::muted,true);
+            Theme::fittedText(g,"OUT",{(int)chart.getRight()-30,(int)chart.getY()-15,30,13},9.5f,tint,true,juce::Justification::centredRight);
+            if(!fresh||inputRms<1.e-6f){Theme::fittedText(g,"NO SIGNAL",chart.toNearestInt(),10.f,Theme::muted,true,juce::Justification::centred);return;}
+            if(mode==ScopeMode::spectrum){
+                constexpr int count=18;
+                const float dx=chart.getWidth()/count;
+                for(int i=0;i<count;++i){
+                    const size_t begin=(size_t)i*inBands.size()/count,end=(size_t)(i+1)*inBands.size()/count;
+                    float a=0.f,b=0.f;for(size_t k=begin;k<end;++k){a=std::max(a,inBands[k]);b=std::max(b,outBands[k]);}
+                    const float x=chart.getX()+i*dx;
+                    g.setColour(Theme::muted.withAlpha(.60f));g.fillRect(x,chart.getBottom()-a*chart.getHeight(),dx*.40f,a*chart.getHeight());
+                    g.setColour(tint.withAlpha(.88f));g.fillRect(x+dx*.44f,chart.getBottom()-b*chart.getHeight(),dx*.42f,b*chart.getHeight());
+                }
+            }else{
+                const auto draw=[&](const auto& samples,juce::Colour ink){
+                    juce::Path line;for(size_t i=0;i<samples.size();++i){
+                        const float x=chart.getX()+chart.getWidth()*(float)i/(samples.size()-1);
+                        const float y=chart.getCentreY()-std::clamp(samples[i],-1.f,1.f)*chart.getHeight()*.49f;
+                        if(i==0)line.startNewSubPath(x,y);else line.lineTo(x,y);
+                    }
+                    g.setColour(ink);g.strokePath(line,juce::PathStrokeType(1.f));
+                };
+                draw(inputWave,Theme::muted.withAlpha(.65f));draw(wave,tint);
+            }
+            return;
+        }
+        g.drawEllipse(face.reduced(radius*.48f),.65f);
+        g.drawLine(centre.x-radius*.81f,centre.y,centre.x+radius*.81f,centre.y,.55f);
+        g.drawLine(centre.x,centre.y-radius*.81f,centre.x,centre.y+radius*.81f,.55f);
         if(!fresh)return;
         // Previous actual samples form a short persistence trail.
         for(size_t i=0;i<previousMid.size();++i){
@@ -370,6 +451,114 @@ public:
             if(energy<.00001f)continue;
             g.setColour(tint.withAlpha(.12f+.26f*energy));g.fillEllipse(x-3.f,y-3.f,6.f,6.f);
             g.setColour(Theme::white.withAlpha(.38f+.55f*energy));g.fillEllipse(x-1.f,y-1.f,2.f,2.f);
+        }
+    }
+    // Rack instrument glass: meaningful measured scopes, with a readable
+    // legend and units at small scales. Bounded geometry, no render-time DSP.
+    void paintInstrumentScope(juce::Graphics& g,juce::Rectangle<float> area,
+                              ScopeMode mode,juce::Colour ink) const {
+        g.setColour(Theme::bg.withAlpha(.95f));g.fillRoundedRectangle(area,6.f);
+        g.setGradientFill(juce::ColourGradient(Theme::plot.interpolatedWith(ink,.045f),area.getTopLeft(),Theme::bg,area.getBottomRight(),false));
+        g.fillRoundedRectangle(area.reduced(2.f),4.f);
+        g.setColour(Theme::stroke.withAlpha(.82f));g.drawRoundedRectangle(area,6.f,1.f);
+        g.setColour(Theme::white.withAlpha(.06f));g.drawHorizontalLine((int)area.getY()+3,area.getX()+8,area.getRight()-8);
+        auto inner=area.reduced(12.f,9.f);
+        const bool has=fresh && (inputRms>1.e-6f || outputRms>1.e-6f);
+        if(mode==ScopeMode::stereo){
+            const auto title=inner.removeFromTop(17.f);
+            const char* legend=lastType==P::AdlibDoubler?"DOUBLE IMAGE / M/S":lastType==P::StereoWidth?"STEREO LENS / M/S":lastType==P::VocalChorusFX||lastType==P::NativeChorusFX?"ENSEMBLE FIELD / M/S":lastType==P::AdlibMotion?"MOTION FIELD / M/S":"M/S STEREO FIELD";
+            Theme::fittedText(g,legend,title.toNearestInt(),10.5f,Theme::muted,true);
+            const auto footer=inner.removeFromBottom(17.f);
+            auto lens=inner.removeFromLeft(190.f);const float r=std::min(lens.getWidth(),lens.getHeight())*.48f;
+            paintSignalOrb(g,lens.getCentre(),r,ScopeMode::stereo,ink);
+            inner.removeFromLeft(12.f);
+            const auto drawRms=[&](const char* label,float rms){
+                auto row=inner.removeFromTop(41.f);
+                Theme::text(g,label,row.withHeight(16.f).toNearestInt(),10.f,Theme::muted,true);
+                const auto rail=row.withTrimmedTop(19.f).withHeight(7.f);
+                g.setColour(Theme::stroke.withAlpha(.45f));g.fillRoundedRectangle(rail,2.f);
+                if(has){g.setColour(ink.withAlpha(.9f));g.fillRoundedRectangle(rail.withWidth(rail.getWidth()*level(rms)),2.f);}
+            };
+            drawRms("LEFT RMS",leftRms);drawRms("RIGHT RMS",rightRms);
+            Theme::fittedText(g,"CORRELATION",inner.removeFromTop(15.f).toNearestInt(),9.5f,Theme::muted,true);
+            const auto rail=inner.removeFromTop(12.f).reduced(2.f,3.f);
+            g.setColour(Theme::stroke);g.fillRoundedRectangle(rail,2.f);
+            g.setColour(Theme::muted.withAlpha(.4f));g.drawVerticalLine((int)rail.getCentreX(),rail.getY()-2,rail.getBottom()+2);
+            if(has){const float x=rail.getX()+rail.getWidth()*std::clamp((correlation+1.f)*.5f,0.f,1.f);g.setColour(ink);g.fillEllipse(x-3.f,rail.getCentreY()-3.f,6.f,6.f);}
+            auto reading=inner.removeFromTop(18.f);
+            Theme::text(g,"-1",reading.withWidth(20.f).toNearestInt(),9.f,Theme::muted);
+            Theme::fittedText(g,"+1",reading.withTrimmedLeft(reading.getWidth()-20.f).toNearestInt(),9.f,Theme::muted,false,juce::Justification::centredRight);
+            Theme::fittedText(g,has?juce::String(correlation,2):juce::String("NO SIGNAL"),reading.reduced(22.f,0.f).toNearestInt(),11.f,has?ink:Theme::muted,true,juce::Justification::centred);
+            Theme::fittedText(g,"MID / SIDE    -1 TO +1 CORRELATION",footer.toNearestInt(),9.f,Theme::muted,false,juce::Justification::centred);
+            return;
+        }
+        const auto title=inner.removeFromTop(17.f);
+        const char* caption=lastType==P::Radio?"TUNING / PAIRED SPECTRUM":lastType==P::RetroCrush?"SAMPLE-HOLD / ACTUAL I/O":lastType==P::VocalFlangerFX||lastType==P::NativeFlangusFX?"SWEEP / ACTUAL I/O":lastType==P::Tremolo?"AMPLITUDE / ACTUAL I/O":lastType==P::RingModFX?"CARRIER / ACTUAL I/O":lastType==P::VocalVibratoFX?"PITCH MOTION / ACTUAL I/O":mode==ScopeMode::spectrum?"PAIRED SPECTRUM":"PAIRED WAVEFORM";
+        Theme::fittedText(g,caption,title.withTrimmedRight(76.f).toNearestInt(),10.5f,Theme::muted,true);
+        Theme::text(g,"IN",title.withTrimmedLeft(title.getWidth()-68.f).withWidth(22.f).toNearestInt(),9.5f,Theme::muted,true);
+        Theme::text(g,"OUT",title.withTrimmedLeft(title.getWidth()-33.f).toNearestInt(),9.5f,ink,true);
+        auto footer=inner.removeFromBottom(18.f);
+        const auto chart=inner.reduced(1.f,3.f);
+        for(int n=0;n<=4;++n){g.setColour(Theme::stroke.withAlpha(.35f));const float y=chart.getY()+chart.getHeight()*n/4.f;g.drawLine(chart.getX(),y,chart.getRight(),y,.6f);}
+        for(int n=0;n<=6;++n){g.setColour(Theme::stroke.withAlpha(.27f));const float x=chart.getX()+chart.getWidth()*n/6.f;g.drawLine(x,chart.getY(),x,chart.getBottom(),.6f);}
+        if(mode==ScopeMode::spectrum){
+            // Actual configured cutoff settings, not a claimed response curve.
+            if(lastType==P::Radio){
+                const auto freqX=[&](float hz){return chart.getX()+chart.getWidth()*juce::jlimit(0.f,1.f,std::log(hz/80.f)/std::log(112.5f));};
+                const float lo=freqX(radioLowHz),hi=freqX(radioHighHz);
+                g.setColour(ink.withAlpha(.11f));g.fillRect(chart.withLeft(lo).withRight(hi));
+                g.setColour(ink.withAlpha(.72f));g.drawVerticalLine((int)lo,chart.getY(),chart.getBottom());g.drawVerticalLine((int)hi,chart.getY(),chart.getBottom());
+                Theme::fittedText(g,"LOW "+juce::String(radioLowHz,0)+" Hz",{(int)lo+4,(int)chart.getY()+3,112,14},9.f,ink,true);
+                Theme::fittedText(g,"HIGH "+juce::String(radioHighHz/1000.f,2)+" kHz"+(radioHighHz>9000.f?" >":""),{(int)hi-145,(int)chart.getBottom()-15,140,14},9.f,ink,true,juce::Justification::centredRight);
+            }
+            const float dx=chart.getWidth()/(float)inBands.size();
+            if(has)for(size_t k=0;k<inBands.size();++k){
+                const float x=chart.getX()+dx*k,a=inBands[k]*chart.getHeight(),b=outBands[k]*chart.getHeight();
+                g.setColour(Theme::muted.withAlpha(.52f));g.fillRect(x,chart.getBottom()-a,dx*.39f,a);
+                g.setColour(ink.withAlpha(.85f));g.fillRect(x+dx*.44f,chart.getBottom()-b,dx*.42f,b);
+            }
+            const char* labels[]{"80 Hz","200","500","1k","3k","9k"};
+            constexpr float freq[]{80,200,500,1000,3000,9000};
+            for(int n=0;n<6;++n){const float x=chart.getX()+chart.getWidth()*std::log(freq[n]/80.f)/std::log(112.5f);const int px=juce::jlimit((int)footer.getX(),(int)footer.getRight()-39,(int)x-19);Theme::fittedText(g,labels[n],{px,(int)footer.getY(),39,17},9.f,Theme::muted,false,juce::Justification::centred);}
+        }else{
+            g.setColour(Theme::stroke.withAlpha(.65f));g.drawHorizontalLine((int)chart.getCentreY(),chart.getX(),chart.getRight());
+            const auto trace=[&](const auto& samples,juce::Colour colour){juce::Path p;for(size_t n=0;n<samples.size();++n){const float x=chart.getX()+chart.getWidth()*(float)n/(samples.size()-1),y=chart.getCentreY()-std::clamp(samples[n],-1.f,1.f)*chart.getHeight()*.49f;if(n==0)p.startNewSubPath(x,y);else p.lineTo(x,y);}g.setColour(colour);g.strokePath(p,juce::PathStrokeType(1.1f));};
+            if(has){trace(inputWave,Theme::muted.withAlpha(.66f));trace(wave,ink);
+                if(lastType==P::RetroCrush){g.setColour(ink.withAlpha(.82f));for(size_t i=0;i<wave.size();i+=4){const float x=chart.getX()+chart.getWidth()*(float)i/(wave.size()-1),y=chart.getCentreY()-std::clamp(wave[i],-1.f,1.f)*chart.getHeight()*.49f;g.fillEllipse(x-1.f,y-1.f,2.f,2.f);}}
+            }
+            Theme::fittedText(g,"128 CAPTURED SAMPLES / +/-1 FS",footer.toNearestInt(),9.f,Theme::muted,false,juce::Justification::centred);
+        }
+        if(!has)Theme::fittedText(g,"WAITING FOR AUDIO",chart.toNearestInt(),11.f,Theme::muted,true,juce::Justification::centred);
+    }
+    void paintEchoInstrument(juce::Graphics& g,juce::Rectangle<float> area) const {
+        Theme::panelBox(g,area,6.f);
+        auto inner=area.reduced(10.f,6.f);
+        const bool taps=lastType==P::Delay||lastType==P::StudioDelayFX;
+        Theme::fittedText(g,taps?"STEREO ECHO / MEASURED WET RETURN":"STEREO ECHO / CAPTURED LEVEL HISTORY",inner.removeFromTop(15.f).toNearestInt(),10.f,Theme::muted,true);
+        if(!fresh || (taps&&!wetAvailable)){Theme::fittedText(g,taps?"WAITING FOR WET AUDIO":"WAITING FOR AUDIO",inner.toNearestInt(),11.f,Theme::muted,true,juce::Justification::centred);return;}
+        if(!taps){
+            auto footer=inner.removeFromBottom(12.f);
+            Theme::fittedText(g,wetAvailable?"WET RETURN / -72 TO 0 dBFS":"SLOT OUTPUT / -72 TO 0 dBFS",footer.toNearestInt(),8.5f,Theme::muted,false,juce::Justification::centred);
+            for(int ch=0;ch<2;++ch){auto row=inner.removeFromTop(inner.getHeight()/(2-ch));const auto tint=ch==0?Theme::blue:Theme::green;
+                Theme::text(g,ch==0?"L":"R",row.removeFromLeft(15.f).toNearestInt(),9.f,tint,true);
+                const auto& values=ch==0?leftHistory:rightHistory;juce::Path trace;for(size_t n=0;n<values.size();++n){const float x=row.getX()+row.getWidth()*(float)n/(values.size()-1),y=row.getBottom()-values[n]*row.getHeight();if(n==0)trace.startNewSubPath(x,y);else trace.lineTo(x,y);}
+                g.setColour(Theme::stroke.withAlpha(.55f));g.drawHorizontalLine((int)row.getBottom()-1,row.getX(),row.getRight());g.setColour(tint);g.strokePath(trace,juce::PathStrokeType(1.2f));}
+            return;
+        }
+        const float maxMs=std::max(100.f,std::ceil(std::max(tapMs[0],tapMs[1])/100.f)*100.f);
+        auto footer=inner.removeFromBottom(13.f);
+        Theme::text(g,"0 ms",footer.withTrimmedLeft(21.f).withWidth(60.f).toNearestInt(),8.5f,Theme::muted);
+        Theme::fittedText(g,juce::String(maxMs,0)+" ms",footer.withTrimmedRight(88.f).toNearestInt(),8.5f,Theme::muted,false,juce::Justification::centredRight);
+        for(int ch=0;ch<2;++ch){
+            auto row=inner.removeFromTop(inner.getHeight()/(2-ch));const auto tint=ch==0?Theme::blue:Theme::green;
+            Theme::text(g,ch==0?"L":"R",row.removeFromLeft(16.f).toNearestInt(),10.f,tint,true);
+            Theme::fittedText(g,juce::String(tapMs[(size_t)ch],1)+" ms",row.removeFromRight(86.f).toNearestInt(),10.5f,Theme::white,true,juce::Justification::centredRight);
+            auto track=row.reduced(5.f,0.f).withHeight(8.f).withCentre(row.getCentre());
+            g.setColour(Theme::bg);g.fillRoundedRectangle(track,3.f);g.setColour(Theme::stroke.withAlpha(.7f));g.drawRoundedRectangle(track,3.f,.8f);
+            for(int tick=0;tick<=4;++tick){const float x=track.getX()+track.getWidth()*tick/4.f;g.drawVerticalLine((int)x,track.getY()-3.f,track.getBottom()+3.f);}
+            const float x=track.getX()+std::clamp(tapMs[(size_t)ch]/maxMs,0.f,1.f)*track.getWidth();const float strength=level(wetRms[(size_t)ch]);
+            g.setColour(tint.withAlpha(.16f+.30f*strength));g.fillRoundedRectangle(track.withWidth(std::max(0.f,x-track.getX())),2.f);
+            g.setColour(tint.withAlpha(.45f+.55f*strength));g.fillEllipse(x-3.5f,track.getCentreY()-3.5f,7.f,7.f);
         }
     }
     bool testLayoutForTest() const noexcept {return getWidth()>=600 && getHeight()>=190;}
@@ -654,6 +843,7 @@ private:
     skellpreset::visual::TailReading tail;
     skellpreset::studio::FastDist curveDist;
     std::array<float,129> transfer{},compressorCurve{};
+    std::array<float,6> responseKey{};
     std::array<float,historySize> pitchInHistory{},pitchOutHistory{},wetHistory{};
     std::array<float,2> wetRms{},tapMs{};
     bool wetAvailable=false,sharedValid=false,grValid=false;
@@ -669,7 +859,7 @@ private:
     size_t driveHead=0,driveCount=0,compressorHistoryCount=0;
     std::array<float,128> wave{},inputWave{},mid{},side{},previousMid{},previousSide{};
     std::array<float,historySize> leftHistory{},rightHistory{};
-    float correlation=0.f,leftRms=0.f,rightRms=0.f,deessHz=7500.f,gateDb=-40.f,gateCloseDb=-44.f;
+    float correlation=0.f,leftRms=0.f,rightRms=0.f,deessHz=7500.f,gateDb=-40.f,gateCloseDb=-44.f,radioLowHz=800.f,radioHighHz=6800.f;
     int lastSlot=-1,lastType=-1;
     std::uint64_t lastSerial=0;
     unsigned lastRevision=0;

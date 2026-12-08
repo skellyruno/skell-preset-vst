@@ -2396,11 +2396,13 @@ void PresetBrowser::paint(juce::Graphics&g) {
     g.fillAll(Theme::bg);
     g.setGradientFill(juce::ColourGradient(Theme::panel,0.f,0.f,Theme::bg,0.f,(float)getHeight(),false));
     g.fillRoundedRectangle(getLocalBounds().toFloat(),8.f);
-    g.setColour(Theme::stroke);g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),8.f,1.0f);
+    Theme::workspaceFrame(g,getLocalBounds().toFloat(),8.f);
     g.setColour(Theme::white.withAlpha(.045f));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(2.f),6.f,.65f);
     if(!detailsOpen){
     const juce::Rectangle<float> searchFrame(18.f,46.f,(float)getWidth()-216.f,46.f);
-    g.setColour(Theme::plot);g.fillRoundedRectangle(searchFrame,9.f);g.setColour(search.hasKeyboardFocus(true)?Theme::green.withAlpha(.65f):Theme::stroke);g.drawRoundedRectangle(searchFrame.reduced(.5f),9.f,1.f);
+    g.setColour(Theme::bg);g.fillRoundedRectangle(searchFrame,9.f);
+    g.setGradientFill(juce::ColourGradient(Theme::plot,searchFrame.getTopLeft(),Theme::panelAlt.darker(.45f),searchFrame.getBottomLeft(),false));g.fillRoundedRectangle(searchFrame.reduced(1.5f),8.f);
+    g.setColour(search.hasKeyboardFocus(true)?Theme::green.withAlpha(.65f):Theme::stroke);g.drawRoundedRectangle(searchFrame.reduced(.5f),9.f,1.f);
     g.setColour(Theme::muted);g.drawEllipse(30.f,60.f,12.f,12.f,1.5f);g.drawLine(40.f,70.f,46.f,76.f,1.5f);
     }
     g.setColour(Theme::stroke.withAlpha(.65f));g.drawHorizontalLine(103,18.f,(float)getWidth()-18.f);

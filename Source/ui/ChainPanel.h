@@ -85,6 +85,7 @@ public:
     static constexpr int wetControlLeft=149,wetControlRight=181;
     static constexpr int powerControlLeft=182,powerControlRight=206;
     bool testRackControlsAndWet();
+    bool testSafeRemovalTarget();
     bool testSidechainDock();
     std::function<void(int)> onSidechainEdit;
     std::function<void(int)> onRoutingRequest;

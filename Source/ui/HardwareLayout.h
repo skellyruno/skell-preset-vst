@@ -11,7 +11,14 @@ inline bool dynamics(int type) noexcept {
     return type==2 || type==19 || type==27 || type==36 || type==43;
 }
 inline bool space(int type) noexcept {return type==6 || type==7 || type==9 || type==18 || type==24 || type==38;}
+// Full-width instruments with bottom control banks, distinct from the
+// four-corner stereo lens and the large single-control exciter.
+inline bool wideInstrument(int type) noexcept {
+    switch(type){case 13:case 14:case 15:case 22:case 23:case 25:case 33:case 37:case 39:case 41:case 46:case 59:return true;default:return false;}
+}
 inline juce::Rectangle<int> control(int type,int index) noexcept {
+    if(wideInstrument(type))return {38+index*216,368,182,135};
+    if(type==8)return {45,177,260,282};
     if(type==48)return {70+index*258,203,220,246};
     if(limiter(type))return {42+index*222,203,202,246};
     // Saturator: two large dials flanking a real transfer-curve screen.
@@ -45,11 +52,9 @@ inline juce::Rectangle<int> control(int type,int index) noexcept {
         const int position=type==40?(index==3?2:index):(index==2?1:index==3?2:index);
         return {85+position*258,183,224,274};
     }
-    // Phase captions must clear the upper controls' value boxes.
-    if(type==45 || type==46 || type==47 || type==49)return {36+(index%2)*654,164+(index/2)*190,180,152};
-    // Motion and character processors: a central feedback instrument sits
-    // between two pairs of large dials, rather than above a bottom control row.
-    return {36+(index%2)*654,164+(index/2)*177,180,172};
+    // Paired dial rows need clearance for the lower labels above the
+    // sliders: the upper value boxes must not cover those labels.
+    return {36+(index%2)*654,index<2?177:354,180,index<2?139:152};
 }
 inline bool visible(int type,int index) noexcept {
     return type<50 && type!=0 && type!=12 && !((limiter(type)||type==48) && index==3) &&

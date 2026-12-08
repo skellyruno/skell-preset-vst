@@ -11,6 +11,7 @@
 #include <functional>
 #include "Theme.h"
 #include "SkellLiveEffectPanel.h"
+#include "SkellDrawerDial.h"
 #include "FlPresetImportUI.h"
 
 // The actual DSP parameter value is always painted beside the dial by
@@ -348,6 +349,7 @@ private:
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,4> duckAttachments;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gateFloorAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> studioCompKneeAttachment;
+    SkellDrawerDial effectDialSkin; // outlives the sliders below
     std::array<SkellHoverPercentKnob,4> knobs;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> eqQAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,2> eqCutAttachments;

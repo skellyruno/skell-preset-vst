@@ -4,7 +4,7 @@ namespace skellpreset::stage {
 // Retained improved hand contours, independent of the restored performer pose.
 class PerformerHands {
     using P=juce::Point<float>;using Path=juce::Path;using C=juce::Colour;
-    const C ivory{0xffd7d3c8},shade{0xff78858d},ink{0xff182026};
+    const C ivory{0xffc6cfc5},shade{0xff81988e},ink{0xff202e2b};
     static Path contour(std::initializer_list<P> points){
         Path p;if(points.size()<3)return p;const auto* v=points.begin();const auto n=points.size();
         const auto before=[&](size_t i){return v[i]+(v[(i+n-1)%n]-v[i])*.18f;};

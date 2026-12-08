@@ -2,6 +2,7 @@
 #include "../host/NativeHostedEditorView.h"
 #include "Theme.h"
 #include "HardwareLayout.h"
+#include "SkellEffectIdentity.h"
 #include "PhysicalReadouts.h"
 #include "../chain/EffectRegistry.h"
 #include <Delay.h>
@@ -1195,8 +1196,10 @@ void SlotEditor::applyTheme() {
     Theme::selectFor(processor.state);
     for(std::size_t i=0;i<nativeDelayControls.size();++i){
         auto& c=nativeDelayControls[i];auto& label=nativeDelayLabels[i];
-        c.setColour(juce::Slider::trackColourId,Theme::green.withAlpha(.45f));
-        c.setColour(juce::Slider::thumbColourId,Theme::green);
+        const auto ink=skellpreset::identity::accent(skellpreset::identity::plate(processor.slotType(slot)).form);
+        c.setColour(juce::Slider::trackColourId,ink.withAlpha(.45f));
+        c.setColour(juce::Slider::thumbColourId,ink);
+        c.setColour(juce::Slider::rotarySliderFillColourId,ink);
         c.setColour(juce::Slider::textBoxTextColourId,Theme::white);
         c.setColour(juce::Slider::textBoxBackgroundColourId,Theme::panel);
         c.setColour(juce::Slider::textBoxOutlineColourId,Theme::stroke);
@@ -1687,7 +1690,7 @@ void SlotEditor::openModulePicker() {
     else {hideEmbeddedEditor();modulePicker.open(processor.slotType(slot));}
     syncEmptyActions();repaint();
 }
-SlotEditor::~SlotEditor(){processor.requestSlotVisual(-1);endGraphGesture();releaseEmbeddedEditor();}
+SlotEditor::~SlotEditor(){for(auto& control:knobs)control.setLookAndFeel(nullptr);for(auto& control:nativeDelayControls)control.setLookAndFeel(nullptr);processor.requestSlotVisual(-1);endGraphGesture();releaseEmbeddedEditor();}
 void SlotEditor::select(int newSlot) {
     endGraphGesture();
     eqNodeMenu.close();
@@ -2263,6 +2266,9 @@ void SlotEditor::layoutNativeDelayControls(int type){
     for(std::size_t k=0;k<nativeDelayControls.size();++k){
         const int x=58+static_cast<int>(k%2)*402,y=top+static_cast<int>(k/2)*spacing;
         nativeDelayLabels[k].setBounds(x,y,372,19);
+        auto& nativeControl=nativeDelayControls[k];
+        if(&nativeControl.getLookAndFeel()!=&effectDialSkin)nativeControl.setLookAndFeel(&effectDialSkin);
+        nativeControl.setColour(juce::Slider::rotarySliderFillColourId,skellpreset::identity::accent(skellpreset::identity::plate(type).form));
         nativeDelayControls[k].setBounds(x,y+20,372,type==52?34:28);
     }
 }
@@ -2275,14 +2281,16 @@ void SlotEditor::layoutParameterControls(int type){
         const auto style=rotary?juce::Slider::RotaryHorizontalVerticalDrag:
             juce::Slider::LinearHorizontal;
         if(control.getSliderStyle()!=style)control.setSliderStyle(style);
+        if(&control.getLookAndFeel()!=&effectDialSkin)control.setLookAndFeel(&effectDialSkin);
+        control.getProperties().set(SkellDrawerDial::metalProperty,skellpreset::identity::metalForType(type));
+        control.getProperties().set(SkellDrawerDial::profileProperty,skellpreset::identity::gripForType(type,k));
         const auto textPosition=paired?juce::Slider::TextBoxRight:juce::Slider::TextBoxBelow;
         if(control.getTextBoxPosition()!=textPosition ||
            control.getTextBoxWidth()!=(paired?112:132) || control.getTextBoxHeight()!=26)
             control.setTextBoxStyle(textPosition,false,paired?112:132,26);
         const auto ink=(type==SkellPresetAudioProcessor::Compressor || type==SkellPresetAudioProcessor::StudioCompressorFX)
             ?(k<2?Theme::amber:Theme::blue)
-            :skellpreset::face::space(type)?Theme::blue
-            :skellpreset::face::saturator(type)?Theme::pink:Theme::green;
+            :skellpreset::identity::accent(skellpreset::identity::plate(type).form);
         control.setColour(juce::Slider::rotarySliderFillColourId,ink);
         control.setBounds(parameterControlBounds(type,k,!limiterDetailsVisible));
     }
@@ -2398,6 +2406,7 @@ void SlotEditor::paint(juce::Graphics&g) {
         ?processor.state.state.getProperty("s"+juce::String(slot+1)+"_originalFLId").toString():juce::String{};
     Theme::fittedText(g,hostedName.isNotEmpty()?hostedName:processor.moduleDisplayName(type),
                       {21,26,500,36},25,Theme::white,true);
+    skellpreset::identity::nameplate(g,type);
     if(type==SkellPresetAudioProcessor::OriginalFLFX){
         if(originalEditor&&originalEditor->getProperties().getWithDefault("originalEditorAttached",false))return;
         Theme::panelBox(g,{35.f,112.f,836.f,288.f},8.f);
@@ -2409,14 +2418,14 @@ void SlotEditor::paint(juce::Graphics&g) {
         return;
     }
     if(skellpreset::nativeFl::isType(type)){
-        Theme::panelBox(g,{35.f,100.f,836.f,390.f},8.f);
+        skellpreset::identity::chassis(g,{35.f,100.f,836.f,390.f},skellpreset::identity::plate(type).form);
         Theme::text(g,processor.moduleDisplayName(type)+" CONTROLS",{58,106,770,26},17.f,Theme::green,true);
         if(!processor.nativeFlReady(slot))Theme::text(g,"Import matching FL settings to activate this effect",{58,220,770,40},16.f,Theme::muted);
         Theme::text(g,"Native settings saved with this effect",{58,460,770,20},12.f,Theme::muted);
         return;
     }
     if(type==SkellPresetAudioProcessor::NativeCompressorFX){
-        Theme::panelBox(g,{35.f,100.f,836.f,310.f},8.f);
+        skellpreset::identity::chassis(g,{35.f,100.f,836.f,310.f},skellpreset::identity::plate(type).form);
         Theme::text(g,"NATIVE COMPRESSOR / TRIAL",{58,133,780,30},18.f,Theme::green,true);
         Theme::fittedText(g,"Internal detector / fixed 64-sample latency",{58,156,780,20},12.f,Theme::muted);
         Theme::fittedText(g,"Raw FL units / Knee types 4-7 enable adaptive release",{58,380,780,20},12.f,Theme::muted);
@@ -2424,7 +2433,7 @@ void SlotEditor::paint(juce::Graphics&g) {
     }
     if(skellpreset::nativeDelay::isType(type)){
         const bool ready=processor.nativeDelayReady(slot);
-        Theme::panelBox(g,{35.f,100.f,836.f,ready&&type==52?310.f:365.f},8.f);
+        skellpreset::identity::chassis(g,{35.f,100.f,836.f,ready&&type==52?310.f:365.f},skellpreset::identity::plate(type).form);
         Theme::text(g,ready?(type==51?"DELAY CONTROLS":"NATIVE SKELLAY ENGINE"):"IMPORT REQUIRED / STATE UNAVAILABLE",{58,133,780,30},18.f,ready?Theme::green:Theme::amber,true);
         if(ready){
             Theme::fittedText(g,type==51?"Stereo delay":type==52?"Global controls / original bank routing retained":"Native controls / original routing retained",{58,156,780,20},12.f,Theme::muted);
@@ -2466,7 +2475,9 @@ void SlotEditor::paint(juce::Graphics&g) {
         Theme::fittedText(g,category,{528,10,294,18},10.8f,
                           familyAccent.withAlpha(.92f),true,
                           juce::Justification::centredRight);
-        g.setColour(familyAccent.withAlpha(.48f));g.fillRoundedRectangle(21.f,64.f,36.f,1.5f,.75f);
+        g.setColour(familyAccent.withAlpha(.70f));g.fillRoundedRectangle(21.f,63.f,44.f,2.f,1.f);
+        // Thin engraved family accent and a dark top divider. No new
+        // control or overlay on hosted windows or parameter hit targets.
     }
     if(skellpreset::face::hardware(type)){paintHardware(g,type);return;}
     const auto plot=juce::Rectangle<float>(33,151,835,206);
@@ -2480,12 +2491,14 @@ void SlotEditor::paint(juce::Graphics&g) {
     // frame: the call-to-action card is the whole surface.
     const bool boxedFace=type!=SkellPresetAudioProcessor::Empty;
     if(boxedFace) {
+        skellpreset::identity::chassis(g,plot.expanded(7.f,5.f),skellpreset::identity::plate(type).form);
         g.setGradientFill(juce::ColourGradient(
             Theme::plot,plot.getTopLeft(),
             echoFace?Theme::bg:Theme::panelAlt.darker(.44f),plot.getBottomRight(),false));
         g.fillRoundedRectangle(plot,6.f);
-        g.setColour(familyAccent.withAlpha(.31f));
-        g.drawRoundedRectangle(plot.reduced(.6f),6.f,1.1f);
+        g.setColour(Theme::bg.withAlpha(.90f));g.drawRoundedRectangle(plot,6.f,1.8f);
+        g.setColour(familyAccent.withAlpha(.25f));g.drawRoundedRectangle(plot.reduced(1.2f),5.f,.8f);
+        g.setColour(Theme::white.withAlpha(.075f));g.drawHorizontalLine((int)plot.getY()+3,plot.getX()+10.f,plot.getRight()-10.f);
     }
     // Distinct instrument families use the same precise clickable graph
     // bounds, but restrained different structural accents.
@@ -4810,6 +4823,13 @@ bool SlotEditor::testAllNativeEffectLayoutsForTest() {
         }
         for(size_t index=0;index<knobs.size();++index) {
             const bool expected=skellpreset::face::visible(type,(int)index);
+            const bool shouldUseDial=true; // all native rotary/linear controls use the same hardware skin
+            if((&knobs[index].getLookAndFeel()==&effectDialSkin)!=shouldUseDial){
+                std::fprintf(stderr,"Native UI dial skin mismatch: type=%d knob=%zu\n",type,index);clean=false;
+            }
+            if((int)knobs[index].getProperties().getWithDefault(SkellDrawerDial::profileProperty,-1)!=skellpreset::identity::gripForType(type,(int)index)){
+                std::fprintf(stderr,"Native UI grip mismatch: type=%d knob=%zu\n",type,index);clean=false;
+            }
             if(knobs[index].isVisible()!=expected) {
                 std::fprintf(stderr,"Native UI knob visibility: type=%d knob=%zu expected=%d actual=%d\n",
                              type,index,(int)expected,(int)knobs[index].isVisible());clean=false;
@@ -4858,7 +4878,12 @@ bool SlotEditor::testIntegratedEffectLayout() const {
             const auto r=knob.getBounds();
             if(r!=skellpreset::face::control(faceType,i) || !getLocalBounds().contains(r) ||
                knob.getTextBoxHeight()<26 || r.intersects(slotPower.getBounds()))return false;
-            for(int j=i+1;j<4;++j)if(skellpreset::face::visible(faceType,j) && r.intersects(knobs[(size_t)j].getBounds()))return false;
+            const juce::Rectangle<int> label(r.getX()-3,r.getY()-25,r.getWidth()+6,20);
+            if(!getLocalBounds().contains(label))return false;
+            for(int j=0;j<4;++j)if(j!=i && skellpreset::face::visible(faceType,j)) {
+                const auto other=knobs[(size_t)j].getBounds();
+                if(r.intersects(other) || label.intersects(other))return false;
+            }
         }
         return true;
     }

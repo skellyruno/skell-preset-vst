@@ -42,9 +42,11 @@ constexpr std::array<float, 4> scales {{.70f, .85f, 1.f, 1.25f}};
 } // namespace
 
 int main(int argc, char** argv) {
+    bool importedControlsOnly=false;
     bool quick4=true,extras=false,factorySlots=false,releaseAudit=false,motionAudit=false,polishAudit=false,flImportAudit=false,originalAudit=false,auxRackAudit=false,matchFeedbackAudit=false;
     juce::String argument="ui-screenshots",flFixtures;
     juce::String matchedPreset;
+    bool homePolishAudit=false,hologramAudit=false,sustainedUiAudit=false;
     bool themeSwitchAudit=false;
     for(int i=1;i<argc;++i) {
         if(juce::String(argv[i])=="--theme-switch-audit")themeSwitchAudit=true;
@@ -63,7 +65,11 @@ int main(int argc, char** argv) {
         if(juce::String(argv[i])=="--release-audit"){releaseAudit=true;quick4=false;}
         if(juce::String(argv[i])=="--quick4")quick4=true; // compatibility with older launchers
         if(juce::String(argv[i])=="--extras")extras=true;
+        if(juce::String(argv[i])=="--imported-controls-audit")importedControlsOnly=true;
         if(juce::String(argv[i])=="--polish-audit")polishAudit=true;
+        if(juce::String(argv[i])=="--home-polish-audit")homePolishAudit=true;
+        if(juce::String(argv[i])=="--hologram-audit")hologramAudit=true;
+        if(juce::String(argv[i])=="--sustained-ui-audit"){hologramAudit=true;sustainedUiAudit=true;}
         if(juce::String(argv[i])=="--aux-rack-audit")auxRackAudit=true;
         if(juce::String(argv[i])=="--fl-import-audit")flImportAudit=true;
         if(juce::String(argv[i])=="--original-fl-audit")originalAudit=true;
@@ -763,7 +769,7 @@ int main(int argc, char** argv) {
         // Feed deterministic dynamic multitone audio through the actual slot, then
         // capture its actual editor using measured telemetry (not an animation mock).
         if(!quick4){
-            const std::pair<const char*,int> visuals[]={{"compressor",SkellPresetAudioProcessor::Compressor},{"studio-compressor",SkellPresetAudioProcessor::StudioCompressorFX},{"eq",SkellPresetAudioProcessor::EQ},{"saturator",SkellPresetAudioProcessor::Saturator},{"reverb",SkellPresetAudioProcessor::Reverb}};
+            const std::pair<const char*,int> visuals[]={{"compressor",SkellPresetAudioProcessor::Compressor},{"studio-compressor",SkellPresetAudioProcessor::StudioCompressorFX},{"eq",SkellPresetAudioProcessor::EQ},{"saturator",SkellPresetAudioProcessor::Saturator},{"reverb",SkellPresetAudioProcessor::Reverb},{"radio",SkellPresetAudioProcessor::Radio},{"tremolo",SkellPresetAudioProcessor::Tremolo},{"chorus",SkellPresetAudioProcessor::VocalChorusFX},{"limiter",SkellPresetAudioProcessor::Limiter},{"gate",SkellPresetAudioProcessor::Gate},{"deesser",SkellPresetAudioProcessor::DeEsser},{"delay",SkellPresetAudioProcessor::Delay},{"retro-crush",SkellPresetAudioProcessor::RetroCrush},{"flanger",SkellPresetAudioProcessor::VocalFlangerFX},{"stereo-width",SkellPresetAudioProcessor::StereoWidth},{"ducked-echo",SkellPresetAudioProcessor::DuckingPingPongFX}};
             for(const auto& effect:visuals){
                 processor.clearRackToEmpty();processor.setSlotType(0,effect.second);processor.setSlotOn(0,true);
                 processor.setSlotParam(0,0,.25f);processor.setSlotParam(0,1,.72f);
@@ -934,24 +940,24 @@ int main(int argc, char** argv) {
         processor.setSlotType(0,SkellPresetAudioProcessor::Radio);
         editor.configureForScreenshot(0,1,false);
         editor.selectRackSlotForScreenshot(0,0);
+        // Feed real signal before checking the new radio console's compact
+        // output rail. The previous hard-coded crop targeted the retired orb.
+        processor.setSlotOn(0,true);processor.requestSlotVisual(0);
+        juce::AudioBuffer<float> radioProbe(2,512);juce::MidiBuffer radioMidi;
+        bool radioFresh=false;
+        for(int block=0;block<32;++block){
+            for(int n=0;n<512;++n){const float v=.3f*(float)std::sin((block*512+n)*2.*juce::MathConstants<double>::pi*900./48000.);radioProbe.setSample(0,n,v);radioProbe.setSample(1,n,v*.9f);}
+            processor.processBlock(radioProbe,radioMidi);radioFresh=editor.updateLiveVisualForScreenshot();
+        }
         const auto legendCheck=skellcore::ui::headless::capture(editor,818,482);
-        if(!legendCheck.image.isValid()||!skellcore::ui::headless::writePng(legendCheck.image,folder.getChildFile("radio-70.png")))++failures;
+        if(!radioFresh || !legendCheck.image.isValid()||!skellcore::ui::headless::writePng(legendCheck.image,folder.getChildFile("radio-70.png")))++failures;
         int neonTextPixels=0;
         if(legendCheck.image.isValid())
-            // The readout is below the instrument, at y=340 in this
-            // 818px capture. The old region sampled the live ring instead:
-            // it passed or failed according to the preceding audio level.
-            for(int y=332;y<350;++y)for(int x=450;x<550;++x){
+            for(int y=179;y<186;++y)for(int x=624;x<700;++x){
                 const auto colour=legendCheck.image.getPixelAt(x,y);
-                if(colour.getGreen()>120
-                    && colour.getGreen()>colour.getRed()*1.35f
-                    && colour.getGreen()>colour.getBlue()*1.20f)
-                    ++neonTextPixels;
+                if(colour.getGreen()>100 && colour.getGreen()>colour.getRed()*1.35f && colour.getGreen()>colour.getBlue()*1.20f)++neonTextPixels;
             }
-        if(neonTextPixels<25) {
-            std::fprintf(stderr,"Radio hardware output readout is missing at 70%% (pixels=%d)\n",neonTextPixels);
-            ++failures;
-        }
+        if(neonTextPixels<25){std::fprintf(stderr,"Radio measured output rail missing at 70%% (pixels=%d)\n",neonTextPixels);++failures;}
         if(!quick4)processor.loadFactoryPreset(0); // Full-matrix legacy baseline only.
         // Quick4 captures exactly the 4 current-source real editor scenes.
         // Full audits show only the two supported dark themes.
@@ -1212,6 +1218,16 @@ int main(int argc, char** argv) {
                     processor.clearRackToEmpty();check(processor.importPreset(editedFile).wasOk()&&processor.nativeDelayReady(0)&&processor.nativeDelayStateForUI(0)==D::encode(edited),"edited delay package recall");editedFile.deleteFile();
                 }
             }
+            {
+                // Synthetic raw compressor fixture: no owner or vendor preset bytes.
+                skell::state::Bytes raw(32,0);skell::state::put32(raw,0,2);skell::state::put32(raw,28,1);
+                constexpr int values[]{-180,40,0,110,1800,1};
+                for(size_t n=0;n<6;++n)skell::state::put32(raw,4+4*n,values[n]);
+                const auto imported=F::translate(F::Record{F::label(F::Effect::compressor),raw},F::Effect::unknown,F::installedSoundgoodizerBank);
+                processor.prepareToPlay(48000.,256);
+                check(imported.error.empty()&&processor.importFlStandalone(imported,"Compressor UI QA").wasOk()&&processor.slotType(0)==53,"native compressor fixture import");
+                editor.configureForScreenshot(0,1,false);editor.selectRackSlotForScreenshot(0,0);shot("native-compressor-import");
+            }
             if(flFixtures.isNotEmpty()){
                 int imported=0,rejected=0;
                 const auto directory=juce::File(flFixtures);
@@ -1273,6 +1289,147 @@ int main(int argc, char** argv) {
             }
             std::fprintf(stderr,"FL import native audit complete; total failures %d\n",failures);
         }
+        if(quick4 && hologramAudit) {
+            // Exercise actual attached sliders and processor telemetry, with a
+            // repeatable synthetic harmonic probe, not a mock waveform.
+            processor.prepareToPlay(48000.,512);
+            processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
+            editor.dismissGuidedTourForScreenshot();
+            editor.configureForScreenshot(0,1,false);editor.showHomeForScreenshot();
+            int captured=0;
+            const auto check=[&](bool ok,const char* label){if(!ok){std::fprintf(stderr,"Hologram FAIL: %s\n",label);++failures;}};
+            const auto shot=[&](const juce::String& name,int width=1168,int height=688){
+                const auto image=skellcore::ui::headless::capture(editor,width,height);
+                if(!image.image.isValid()||image.distinctColours<12||!skellcore::ui::headless::writePng(image.image,folder.getChildFile(name)))++failures;else ++captured;
+            };
+            const auto macro=[&](int n,float v){if(auto* p=processor.state.getParameter("rackSound"+juce::String(n)))p->setValueNotifyingHost(p->convertTo0to1(v));};
+            for(int i=1;i<=4;++i)macro(i,0.f);
+            juce::MidiBuffer midi;juce::AudioBuffer<float> probe(2,512);
+            int64_t sampleIndex=0;int frame=0;
+            double lastUpdateMs=0.,lastProbeMs=0.;
+            const auto feed=[&](float amp){
+                const auto begin=std::chrono::steady_clock::now();
+                for(int b=0;b<3;++b){for(int n=0;n<512;++n,++sampleIndex){
+                    const double t=(double)sampleIndex/48000.;
+                    const float x=amp*(float)(.54*std::sin(2.*3.141592653589793*180.*t)+.29*std::sin(2.*3.141592653589793*430.*t)+.17*std::sin(2.*3.141592653589793*1230.*t));
+                    probe.setSample(0,n,x);probe.setSample(1,n,x*.94f);
+                }processor.processBlock(probe,midi);}
+                const auto beforeUi=std::chrono::steady_clock::now();
+                editor.updateStageForScreenshot(frame++*32.);
+                const auto afterUi=std::chrono::steady_clock::now();
+                lastProbeMs=std::chrono::duration<double,std::milli>(beforeUi-begin).count();
+                lastUpdateMs=std::chrono::duration<double,std::milli>(afterUi-beforeUi).count();
+            };
+            for(int i=0;i<8;++i)feed(0.f);
+            shot("hologram-home-standby-100.png");
+            editor.configureForScreenshot(0,0,false);editor.showHomeForScreenshot();
+            shot("hologram-drawer-neutral-100.png");shot("hologram-drawer-neutral-70.png",818,482);shot("hologram-drawer-neutral-125.png",1460,860);
+            for(int i=0;i<32;++i)feed(.018f);
+            const auto quiet=editor.hologramMetricsForScreenshot();
+            shot("hologram-low-audio-100.png");
+            check(quiet[0]>.00001f&&quiet[1]>0.f,"quiet signal must use measured RMS");
+            feed(.85f);
+            const auto neutral=editor.hologramMetricsForScreenshot();
+            shot("hologram-active-neutral-100.png");
+            macro(2,1.f);macro(3,1.f);macro(4,1.f);
+            const auto linked=editor.hologramMetricsForScreenshot();
+            check(neutral[0]>quiet[0]*5.f&&neutral[1]>quiet[1]&&neutral[5]>.0001f,"real input RMS and real output waveform");
+            check(linked[0]==neutral[0]&&linked[1]==neutral[1]&&linked[5]==neutral[5],"macro mappings preserve measured snapshot");
+            check(linked[2]>neutral[2]&&linked[3]>neutral[3]&&linked[4]>neutral[4],"PUNCH pulse, GRIT jitter and SPACE haze independently linked");
+            shot("hologram-macros-attack-100.png");
+            macro(2,0.f);macro(3,0.f);macro(4,1.f);shot("hologram-grit-only-100.png");
+            macro(4,0.f);macro(3,1.f);shot("hologram-space-only-100.png");
+            macro(3,0.f);macro(2,1.f);shot("hologram-punch-only-100.png");
+            macro(3,.6f);macro(4,.65f);macro(1,.25f);
+            const size_t samples=sustainedUiAudit?600u:20u;
+            std::vector<double> ms(samples),updates(samples),paints(samples),probes(samples);std::uint64_t previous=0;int changes=0;
+            unsigned warmedCache=0;
+            for(size_t i=0;i<samples+4;++i){
+                const auto start=std::chrono::steady_clock::now();
+                feed(.72f);
+                const auto beforePaint=std::chrono::steady_clock::now();
+                const auto capture=skellcore::ui::headless::capture(editor,1168,688);
+                const auto end=std::chrono::steady_clock::now();
+                if(i==3)warmedCache=editor.stageCacheBuildsForScreenshot();
+                if(i>=4){const auto index=(size_t)(i-4);
+                    ms[index]=std::chrono::duration<double,std::milli>(end-start).count();
+                    updates[index]=lastUpdateMs;probes[index]=lastProbeMs;
+                    paints[index]=std::chrono::duration<double,std::milli>(end-beforePaint).count();
+                }
+                if(previous!=0&&previous!=capture.fingerprint)++changes;
+                previous=capture.fingerprint;
+                check(capture.image.isValid(),"animation capture");
+            }
+            const auto sustained=editor.hologramMetricsForScreenshot();
+            if(editor.stageCacheBuildsForScreenshot()!=warmedCache)
+                std::fprintf(stderr,"Stage cache builds: warmed %u, final %u\n",warmedCache,editor.stageCacheBuildsForScreenshot());
+            check(editor.stageCacheBuildsForScreenshot()==warmedCache,"no stage cache rebuild during steady animation");
+            check(sustained[2]<linked[2]*.55f&&changes>=18,"pulse decays and live pose/wave frames move");
+            shot("hologram-drawer-active-100.png");
+            editor.configureForScreenshot(0,1,false);editor.showHomeForScreenshot();
+            shot("hologram-home-active-100.png");shot("hologram-home-active-70.png",818,482);shot("hologram-home-active-125.png",1460,860);
+            for(int i=0;i<40;++i)feed(0.f);
+            const auto released=editor.hologramMetricsForScreenshot();
+            check(released[0]<.002f&&released[1]<.005f&&released[2]<.005f,"measured emitter and pulse release to silence");
+            shot("hologram-silent-release-100.png");
+            std::sort(ms.begin(),ms.end());std::sort(updates.begin(),updates.end());std::sort(paints.begin(),paints.end());std::sort(probes.begin(),probes.end());
+            const auto p50=[&](const auto& v){return (v[samples/2-1]+v[samples/2])*.5;};
+            const auto p95=[&](const auto& v){return v[(size_t)std::ceil(.95*samples)-1];};
+            std::fprintf(stderr,"Hologram sample count %zu, snapshot maximum %.2f ms, over 33.3 ms %zu/%zu\n",samples,paints.back(),(size_t)std::count_if(paints.begin(),paints.end(),[](double t){return t>1000./30.;}),samples);
+            std::fprintf(stderr,"Hologram timings (local build; compiler flags in build provenance), UI update p50 %.3f p95 %.3f ms; whole-editor snapshot p50 %.2f p95 %.2f ms; probe DSP p95 %.2f ms; cached stage unchanged\n",p50(updates),p95(updates),p50(paints),p95(paints),p95(probes));
+            std::fprintf(stderr,"Hologram local real UI: %d captures; quiet RMS %.6f level %.6f; attack RMS %.6f level %.6f output scope %.6f; pulse %.6f -> %.6f; GRIT jitter %.3f; SPACE haze %.3f; sustained pulse %.6f; silent level %.6f; %d moving frames; probe+update+snapshot p50 %.2f p95 %.2f ms\n",captured,quiet[0],quiet[1],neutral[0],neutral[1],neutral[5],neutral[2],linked[2],linked[3],linked[4],sustained[2],released[1],changes,p50(ms),p95(ms));
+            // Fixed measured snapshot to compare the TONE tint; no sample
+            // or envelope change may be used to manufacture the difference.
+            editor.configureForScreenshot(0,0,false);editor.showHomeForScreenshot();
+            for(int i=0;i<12;++i)feed(.48f);
+            macro(1,-1.f);shot("hologram-tone-warm-100.png");
+            const auto toneMeasured=editor.hologramMetricsForScreenshot();
+            macro(1,1.f);shot("hologram-tone-cool-100.png");
+            check(toneMeasured==editor.hologramMetricsForScreenshot(),"TONE preserves the same measured snapshot");
+            macro(1,0.f);
+            if(auto* mode=processor.state.getParameter("mode")){
+                const auto old=mode->getValue();
+                mode->setValueNotifyingHost(mode->convertTo0to1(3.f));
+                for(int i=0;i<20;++i)feed(.48f);
+                shot("hologram-bypass-100.png");
+                mode->setValueNotifyingHost(old);
+                for(int i=0;i<20;++i)feed(.48f);
+                shot("hologram-bypass-return-100.png");
+            }
+            std::fprintf(stderr,"Hologram premium total: %d focused captures (including TONE and bypass)\n",captured);
+            processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
+            editor.configureForScreenshot(0,1,false);editor.showHomeForScreenshot();
+            processor.releaseResources();
+        }
+        if(quick4 && homePolishAudit) {
+            processor.prepareToPlay(48000.,512);
+            processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
+            editor.dismissGuidedTourForScreenshot();
+            const auto shot=[&](const juce::String& file,int width,int height){
+                const auto image=skellcore::ui::headless::capture(editor,width,height);
+                if(!image.image.isValid()||image.distinctColours<12||!skellcore::ui::headless::writePng(image.image,folder.getChildFile(file)))++failures;
+            };
+            editor.configureForScreenshot(0,1,false);editor.showHomeForScreenshot();
+            shot("home-polish-closed-100.png",1168,688);
+            for(int scale:{70,100,125}){
+                editor.configureForScreenshot(0,0,false);
+                shot("home-polish-neutral-"+juce::String(scale)+".png",juce::roundToInt(1168.*scale/100.),juce::roundToInt(688.*scale/100.));
+            }
+            // Exercise the actual attached macro and measured audio meters.
+            for(int i:{1,3})if(auto* p=processor.state.getParameter("rackSound"+juce::String(i)))
+                p->setValueNotifyingHost(p->convertTo0to1(i==1?.25f:.5f));
+            juce::MidiBuffer midi;juce::AudioBuffer<float> probe(2,512);
+            for(int block=0;block<12;++block){
+                for(int n=0;n<512;++n){const float sample=.96f*std::sin((float)(2.*3.141592653589793*220.*(block*512+n)/48000.));probe.setSample(0,n,sample);probe.setSample(1,n,sample*.94f);}
+                processor.processBlock(probe,midi);editor.updateStageForScreenshot(block*512.*1000./48000.);
+            }
+            shot("home-polish-active-100.png",1168,688);
+            std::fprintf(stderr,"Home polish actual peak input=%f output=%f\n",processor.getInputPeak(),processor.getOutputPeak());
+            processor.loadFactoryPreset(skellpreset::alchemist::factoryIndex);
+            editor.configureForScreenshot(0,0,false);
+            if(editor.openRackContextMenuForScreenshot(0))shot("home-polish-context-100.png",1168,688);else ++failures;
+            editor.configureForScreenshot(0,1,false);editor.showHomeForScreenshot();
+        }
         if(quick4 && polishAudit) {
             // Real click on Match and Polish, with occupied-rack rejection.
             const auto shot=[&](const char* file,int w,int h){const auto v=skellcore::ui::headless::capture(editor,w,h);return v.image.isValid()&&v.distinctColours>12&&skellcore::ui::headless::writePng(v.image,folder.getChildFile(file));};
@@ -1318,8 +1475,10 @@ int main(int argc, char** argv) {
                 if(!frame.image.isValid()||!skellcore::ui::headless::writePng(frame.image,folder.getChildFile("sound-match-vocal-100.png")))++failures;
             }
         }
-        if(quick4 && extras) {
+        if(quick4 && (extras||importedControlsOnly)) {
             if(!auditImportedControls(processor,editor,folder)){std::fprintf(stderr,"Imported controls/drop workflow audit failed\n");++failures;}
+        }
+        if(quick4 && extras) {
             // Inspect the real palette changes at each supported audit scale.
             for(int theme:{Theme::Crimson,Theme::Chrome})for(int scale:{70,100,125})for(int mode:{0,1}){
                 editor.configureForScreenshot(theme,mode,false);

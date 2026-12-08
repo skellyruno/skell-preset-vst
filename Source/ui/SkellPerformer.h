@@ -3,21 +3,37 @@
 #include "Theme.h"
 #include "PerformerHands.h"
 #include <cmath>
+#include <array>
 #include <functional>
+#include <vector>
+#include "SkellHologramResponse.h"
 namespace skellpreset::stage {
 // Original stencil-style performer. Geometry is in the existing 345 x 372 stage
 // coordinate system. Pose, ink plates and interactive mic share that space.
 class Performer {
     using P=juce::Point<float>; using Path=juce::Path; using C=juce::Colour;
-    const C bone{0xffd3d1c8}, ink{0xff15191c}, edge{0xff8e969b};
+    const C bone{0xffc6cfc5}, ink{0xff202e2b}, edge{0xff81988e};
     static Path poly(std::initializer_list<P> points){Path p;if(points.size()<3)return p;const auto* v=points.begin();const size_t count=points.size();auto before=[&](size_t i){return v[i]+(v[(i+count-1)%count]-v[i])*.23f;};auto after=[&](size_t i){return v[i]+(v[(i+1)%count]-v[i])*.23f;};p.startNewSubPath(before(0));for(size_t i=0;i<count;++i){p.lineTo(before(i));p.quadraticTo(v[i],after(i));}p.closeSubPath();return p;}
     static void stroke(juce::Graphics& g,const Path& p,float w,C colour){g.setColour(colour);g.strokePath(p,juce::PathStrokeType(w,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
     void fill(juce::Graphics& g,const Path& p,C colour)const{
-        if(colour==bone){const auto b=p.getBounds();juce::ColourGradient material(bone.brighter(.16f),b.getX(),b.getY(),edge.darker(.29f),b.getRight(),b.getBottom(),false);material.addColour(.38,bone);g.setGradientFill(material);}
+        if(colour==bone){
+            // Cold moonlight on the upper surface and a restrained emerald
+            // footlight bounce from below; geometry and poses stay identical.
+            const auto b=p.getBounds();
+            juce::ColourGradient material(bone.brighter(.10f),b.getX(),b.getY(),
+                edge.interpolatedWith(C(0xff74b994),.24f),b.getRight(),b.getBottom(),false);
+            material.addColour(.38,bone);material.addColour(.72,bone.interpolatedWith(edge,.28f));
+            g.setGradientFill(material);
+        }
         else g.setColour(colour);
         g.fillPath(p);
     }
-    void plate(juce::Graphics& g,const Path& p)const{fill(g,p,bone);stroke(g,p,.72f,ink);}
+    void plate(juce::Graphics& g,const Path& p)const{
+        fill(g,p,bone);
+        stroke(g,p,.56f,ink.withAlpha(.62f));
+        // Baked into the existing CPU pose cache: no new per-frame blur.
+        stroke(g,p,.72f,C(0xff9dd4b3).withAlpha(.25f));
+    }
     void hole(juce::Graphics& g,std::initializer_list<P> points)const{fill(g,poly(points),ink);}
     // Broad, irregular bone silhouette with ink-cut marrow and flared ends.
     void longBone(juce::Graphics& g,P a,P b,float ra,float rb,float bow=0.f)const{
@@ -124,8 +140,8 @@ class Performer {
         g.setColour(C(0xffa4afb4));g.drawLine(238,60,241.8f,84,.65f);g.setColour(ink);g.fillEllipse(240.f,86.f,7.f,5.f);
     }
     void cableAndStand(juce::Graphics& g,float activity,float phase)const{
-        const float sway=4.f*activity*std::sin(phase*.6f);Path cable;cable.startNewSubPath(244,90);cable.cubicTo(307,112,323+sway,154,294+sway,200);cable.cubicTo(275,228,245,247,220,261);cable.cubicTo(194,277,194,311,202,332);stroke(g,cable,3.2f,ink);stroke(g,cable,1.6f,edge);
-        Path mount;mount.startNewSubPath(241,82);mount.lineTo(235,98);stroke(g,mount,4.f,ink);stroke(g,mount,2.f,edge);Path stand;stand.startNewSubPath(235,98);stand.lineTo(201,337);stroke(g,stand,4.f,ink);stroke(g,stand,2.2f,edge);g.setColour(ink);g.fillEllipse(177,336,49,12);g.setColour(edge);g.drawEllipse(177,336,49,12,1.4f);
+        const float sway=4.f*activity*std::sin(phase*.6f);Path cable;cable.startNewSubPath(244,90);cable.cubicTo(307,112,323+sway,154,294+sway,200);cable.cubicTo(275,228,245,247,220,261);cable.cubicTo(194,277,194,311,202,332);stroke(g,cable,3.2f,C(0xff2af4a0).withAlpha(.12f));stroke(g,cable,1.15f,C(0xff7be9b6).withAlpha(.53f));
+        Path mount;mount.startNewSubPath(241,82);mount.lineTo(235,98);stroke(g,mount,4.f,C(0xff2af4a0).withAlpha(.14f));stroke(g,mount,1.8f,C(0xff8ff7cf).withAlpha(.60f));Path stand;stand.startNewSubPath(235,98);stand.lineTo(201,337);stroke(g,stand,4.f,C(0xff2af4a0).withAlpha(.13f));stroke(g,stand,1.6f,C(0xff8ff7cf).withAlpha(.55f));g.setColour(C(0xff36c591).withAlpha(.14f));g.fillEllipse(177,336,49,12);g.setColour(C(0xff8ff7cf).withAlpha(.45f));g.drawEllipse(177,336,49,12,1.15f);
     }
     static void cache(juce::Image& image,juce::Rectangle<int> area,const std::function<void(juce::Graphics&)>& paint){
         if(image.isValid())return;
@@ -137,38 +153,124 @@ class Performer {
         // regenerated on the timer or audio thread. Preserve alpha/ink cuts.
         for(int y=0;y<image.getHeight();++y)for(int x=0;x<image.getWidth();++x){const auto c=image.getPixelAt(x,y);if(c.getAlpha()<240||c.getBrightness()<.35f)continue;const unsigned h=(unsigned)x*73856093u^(unsigned)y*19349663u;const float grain=((float)((h^(h>>13))&255u)/255.f-.5f)*.11f;image.setPixelAt(x,y,c.withMultipliedBrightness(1.f+grain));}
     }
-    static void blit(juce::Graphics& g,const juce::Image& image,float x,float y){g.setOpacity(1.f);g.drawImageTransformed(image,juce::AffineTransform::scale(.5f).translated(x,y));}
+    struct ProjectionLayer {juce::Image core,halo;std::array<juce::Image,4> composite;};
+    static constexpr int glowPad=14; // in the existing 2x CPU cache
+    static constexpr juce::uint32 projectionTint=0xff4bf5b0;
+    // Transform the approved anatomical plates into translucent projected
+    // light once. The original alpha, shading and negative-space cuts form
+    // the luminous contours, not a replacement skeleton or a new pose.
+    static ProjectionLayer project(const juce::Image& source){
+        const int w=source.getWidth()+2*glowPad,h=source.getHeight()+2*glowPad;
+        ProjectionLayer result{juce::Image(juce::Image::ARGB,w,h,true,juce::SoftwareImageType()),
+                               juce::Image(juce::Image::ARGB,w,h,true,juce::SoftwareImageType()),{}};
+        std::vector<float> mask((size_t)w*(size_t)h,0.f),horizontal(mask.size(),0.f),blurred(mask.size(),0.f);
+        const auto index=[w](int x,int y){return (size_t)y*(size_t)w+(size_t)x;};
+        for(int y=0;y<source.getHeight();++y)for(int x=0;x<source.getWidth();++x){
+            const auto c=source.getPixelAt(x,y);
+            const float l=juce::jlimit(0.f,1.f,(c.getBrightness()-.19f)/.68f);
+            mask[index(x+glowPad,y+glowPad)]=l*c.getFloatAlpha();
+        }
+        // Small separable blur, precomputed once for each shared pose layer.
+        // There is no runtime blur, allocation or per-pixel shader in paint().
+        constexpr int radius=7;
+        constexpr float norm=1.f/(2.f*radius+1.f);
+        for(int y=0;y<h;++y){float sum=0.f;for(int k=0;k<=radius;++k)sum+=mask[index(k,y)];
+            for(int x=0;x<w;++x){horizontal[index(x,y)]=sum*norm;
+                if(x-radius>=0)sum-=mask[index(x-radius,y)];
+                if(x+radius+1<w)sum+=mask[index(x+radius+1,y)];}}
+        for(int x=0;x<w;++x){float sum=0.f;for(int k=0;k<=radius;++k)sum+=horizontal[index(x,k)];
+            for(int y=0;y<h;++y){blurred[index(x,y)]=sum*norm;
+                if(y-radius>=0)sum-=horizontal[index(x,y-radius)];
+                if(y+radius+1<h)sum+=horizontal[index(x,y+radius+1)];}}
+        {
+        juce::Image::BitmapData core(result.core,juce::Image::BitmapData::writeOnly),halo(result.halo,juce::Image::BitmapData::writeOnly);
+        const auto dark=C(0xff103d30),body=C(0xff4adf9d),edgeLight=C(0xffd9fff1);
+        for(int y=1;y<h-1;++y)for(int x=1;x<w-1;++x){
+            const float m=mask[index(x,y)],glow=juce::jlimit(0.f,1.f,blurred[index(x,y)]);
+            if(glow>.001f)halo.setPixelColour(x,y,C(projectionTint).withAlpha(.48f*std::sqrt(glow)));
+            if(m<.006f)continue;
+            const float boundary=juce::jlimit(0.f,1.f,2.0f*(m-juce::jmin(juce::jmin(mask[index(x-1,y)],mask[index(x+1,y)]),juce::jmin(mask[index(x,y-1)],mask[index(x,y+1)]))));
+            // Thin brighter contours, semi-transparent bone interiors and
+            // a restrained projector scanline texture built into each layer.
+            const int line=(y-glowPad+600)%7;
+            const float stripe=(line==0?.77f:line==1?.93f:1.f)*(.96f+.04f*std::sin((float)y*.13f));
+            // Directional light follows the original shaded anatomy; a
+            // signed gradient gives the lit edge more weight than the far
+            // edge without drawing a second silhouette or inventing bones.
+            const float facing=juce::jlimit(0.f,1.f,.5f+1.7f*(mask[index(x+1,y)]-mask[index(x-1,y)])+.85f*(mask[index(x,y+1)]-mask[index(x,y-1)]));
+            const auto tint=dark.interpolatedWith(body,m*.92f).interpolatedWith(edgeLight,boundary*(.61f+.35f*facing));
+            const float alpha=juce::jlimit(0.f,1.f,(.27f+.43f*m+(.40f+.19f*facing)*boundary)*m*stripe);
+            core.setPixelColour(x,y,tint.withAlpha(alpha));
+        }
+        }
+        // Pre-composite four restrained halo ratios. Inter-frame lighting
+        // still varies continuously via measured overall opacity. This
+        // cuts the six articulated pose draws from 12 transforms to 6.
+        for(size_t i=0;i<result.composite.size();++i){
+            auto& image=result.composite[i];
+            image=juce::Image(juce::Image::ARGB,w,h,true,juce::SoftwareImageType());
+            juce::Graphics g(image);
+            g.setOpacity(.48f+.17f*(float)i);g.drawImageAt(result.halo,0,0);
+            g.setOpacity(1.f);g.drawImageAt(result.core,0,0);
+        }
+        return result;
+    }
+    static void blit(juce::Graphics& g,const ProjectionLayer& layer,float x,float y,float opacity,float haloStrength){
+        const auto transform=juce::AffineTransform::scale(.5f).translated(x-glowPad*.5f,y-glowPad*.5f);
+        if(opacity<=.001f)return;
+        const float ratio=haloStrength/opacity;
+        const auto index=(size_t)juce::jlimit(0,3,juce::roundToInt((ratio-.48f)/.17f));
+        g.setOpacity(opacity);g.drawImageTransformed(layer.composite[index],transform);
+        g.setOpacity(1.f);
+    }
+    static void scanBand(juce::Graphics& g,const ProjectionLayer& layer,float x,float y,float phase,float jitter){
+        if(jitter<=.001f)return;
+        // One bounded shifted band per body pose; no random shake of the
+        // stage, crowd or moon and no full-frame offscreen surface.
+        const float bandY=53.f+std::fmod(std::abs(phase)*22.f,292.f);
+        const float shift=jitter*std::sin(phase*7.3f+bandY*.12f);
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(juce::Rectangle<float>(x-8.f,bandY,layer.core.getWidth()*.5f+16.f,2.2f).getSmallestIntegerContainer());
+        g.setOpacity(.45f);g.drawImageTransformed(layer.core,juce::AffineTransform::scale(.5f).translated(x-glowPad*.5f+shift,y-glowPad*.5f));
+    }
 public:
     static bool hasCpuOnlyCacheForTest(){
         const auto& a=sharedLayers();
         const auto software=juce::SoftwareImageType().getTypeID();
-        for(const auto* image:{&a.body,&a.arm,&a.head,&a.jaw,&a.mic,&a.grip})
-            if(!image->isValid()||image->getPixelData()->createType()->getTypeID()!=software)return false;
+        for(const auto* layer:{&a.body,&a.arm,&a.head,&a.jaw,&a.mic,&a.grip})
+            for(const auto* image:{&layer->core,&layer->halo,&layer->composite[0],&layer->composite[1],&layer->composite[2],&layer->composite[3]})
+                if(!image->isValid()||image->getPixelData()->createType()->getTypeID()!=software)return false;
         return true;
     }
     static juce::AffineTransform bodyLean(float activity,float phase) noexcept {const float lean=(.012f*std::sin(phase*.41f)+.028f*std::sin(phase*.71f))*juce::jlimit(0.f,1.f,activity);return juce::AffineTransform::rotation(lean,151.f,365.f);}
     static juce::Rectangle<int> microphoneHitBounds(float x,float y,float scale,float activity,float phase) noexcept {return juce::Rectangle<float>(230,42,23,50).transformedBy(bodyLean(activity,phase).followedBy(juce::AffineTransform::scale(scale).translated(x,y))).expanded(5.f).toNearestInt();}
-    void draw(juce::Graphics& g,float x,float y,float scale,float activity,float phase,float vocal=-1.f)const{
-        const float react=juce::jlimit(0.f,1.f,activity),voice=juce::jlimit(0.f,1.f,vocal<0.f?react:vocal);juce::Graphics::ScopedSaveState state(g);g.addTransform(juce::AffineTransform::scale(scale).translated(x,y));
-        g.setGradientFill(juce::ColourGradient(ink.withAlpha(.85f),151,365,ink.withAlpha(0.f),151,377,false));g.fillEllipse(128,359,146,15);
-        g.setGradientFill(juce::ColourGradient(ink.withAlpha(.65f),246,343,ink.withAlpha(0.f),246,351,false));g.fillEllipse(225,339,45,10);
-        const auto& layers=sharedLayers();const auto& body=layers.body;const auto& arm=layers.arm;const auto& head=layers.head;const auto& jaw=layers.jaw;
-        g.addTransform(bodyLean(react,phase));cableAndStand(g,react,phase);blit(g,body,112,43);
-        {juce::Graphics::ScopedSaveState armPose(g);g.addTransform(juce::AffineTransform::rotation(.06f*react*std::sin(phase*.68f),145,68));blit(g,arm,10,5);}
-        {juce::Graphics::ScopedSaveState skullPose(g);g.addTransform(juce::AffineTransform::rotation(-.02f+.04f*react*std::sin(phase*.73f),193,53));blit(g,head,162,0);g.addTransform(juce::AffineTransform::rotation(.22f*std::sqrt(voice),193,46));blit(g,jaw,184,40);}
-        blit(g,layers.mic,229,41);g.setColour(Theme::green.withAlpha(.2f+.65f*react));g.fillEllipse(244.f,87.5f,1.8f,1.8f);blit(g,layers.grip,227,62);
+    void draw(juce::Graphics& g,float x,float y,float scale,float activity,float phase,float vocal=-1.f,
+              float rmsLevel=0.f,float pulse=0.f,float grit=0.f,float visibility=1.f)const{
+        const float react=HologramResponse::unit(activity),voice=HologramResponse::unit(vocal<0.f?react:vocal);
+        const float measured=HologramResponse::unit(rmsLevel),flash=HologramResponse::unit(pulse);
+        const float shimmer=.018f*std::sin(phase*3.1f);
+        const float opacity=juce::jlimit(.40f,1.f,.66f+.23f*measured+.17f*flash+shimmer)*HologramResponse::unit(visibility);
+        const float halo=juce::jlimit(.22f,1.f,.36f+.39f*measured+.24f*flash)*HologramResponse::unit(visibility);
+        juce::Graphics::ScopedSaveState state(g);g.addTransform(juce::AffineTransform::scale(scale).translated(x,y));
+        const auto& layers=sharedLayers();
+        g.addTransform(bodyLean(react,phase));cableAndStand(g,react,phase);
+        blit(g,layers.body,112,43,opacity,halo);scanBand(g,layers.body,112,43,phase,HologramResponse::jitter(grit)*visibility);
+        {juce::Graphics::ScopedSaveState armPose(g);g.addTransform(juce::AffineTransform::rotation(.06f*react*std::sin(phase*.68f),145,68));blit(g,layers.arm,10,5,opacity,halo);}
+        {juce::Graphics::ScopedSaveState skullPose(g);g.addTransform(juce::AffineTransform::rotation(-.02f+.04f*react*std::sin(phase*.73f),193,53));blit(g,layers.head,162,0,opacity,halo);g.addTransform(juce::AffineTransform::rotation(.22f*std::sqrt(voice),193,46));blit(g,layers.jaw,184,40,opacity,halo);}
+        blit(g,layers.mic,229,41,opacity,halo);g.setColour(C(projectionTint).withAlpha((.2f+.65f*react)*visibility));g.fillEllipse(244.f,87.5f,1.8f,1.8f);blit(g,layers.grip,227,62,opacity,halo);
     }
 private:
-    struct Layers {juce::Image body,arm,head,jaw,mic,grip;};
+    struct Layers {ProjectionLayer body,arm,head,jaw,mic,grip;};
     static const Layers& sharedLayers(){
         static const Layers layers=[] {
             const Performer artist;Layers a;
-            cache(a.body,{112,43,170,329},[&](auto& g){artist.bodyArt(g);});
-            cache(a.arm,{10,5,147,87},[&](auto& g){artist.armArt(g);});
-            cache(a.head,{162,0,78,62},[&](auto& g){artist.skullArt(g);});
-            cache(a.jaw,{184,40,48,42},[&](auto& g){artist.jawArt(g);});
-            cache(a.mic,{229,41,25,53},[&](auto& g){artist.microphoneArt(g);});
-            cache(a.grip,{227,62,26,34},[&](auto& g){PerformerHands{}.grip(g);});
+            const auto make=[&](juce::Rectangle<int> bounds,const std::function<void(juce::Graphics&)>& paint){juce::Image source;cache(source,bounds,paint);return project(source);};
+            a.body=make({112,43,170,329},[&](auto& g){artist.bodyArt(g);});
+            a.arm=make({10,5,147,87},[&](auto& g){artist.armArt(g);});
+            a.head=make({162,0,78,62},[&](auto& g){artist.skullArt(g);});
+            a.jaw=make({184,40,48,42},[&](auto& g){artist.jawArt(g);});
+            a.mic=make({229,41,25,53},[&](auto& g){artist.microphoneArt(g);});
+            a.grip=make({227,62,26,34},[&](auto& g){PerformerHands{}.grip(g);});
             return a;
         }();
         return layers;

@@ -3,6 +3,8 @@
 #include "Theme.h"
 #include "GraveyardScene.h"
 #include "SkellPerformer.h"
+#include "SkellHologramResponse.h"
+#include "SkellProjectionLight.h"
 #include "StageClock.h"
 #include "SkellStageBeam.h"
 #include "../PluginProcessor.h"
@@ -16,6 +18,8 @@
 class SkellIdleDeck final : public juce::Component {
 public:
     explicit SkellIdleDeck(SkellPresetAudioProcessor& p):processor(p) {
+        projectionMacros={{processor.state.getRawParameterValue("rackSound1"),processor.state.getRawParameterValue("rackSound2"),processor.state.getRawParameterValue("rackSound3"),processor.state.getRawParameterValue("rackSound4")}};
+        bypassMode=processor.state.getRawParameterValue("mode");
         setInterceptsMouseClicks(true,true);
         addAndMakeVisible(micMatch);
         micMatch.setTitle("Match from the stage microphone");
@@ -40,7 +44,7 @@ public:
     void setAudioFresh(bool fresh) {
         if(audioFresh==fresh)return;
         audioFresh=fresh;
-        if(!fresh){inputMeter={};outputMeter={};activityLevel=0.f;vocalActivity=0.f;cachedSignal.fill(0.f);stageBands.fill(0.f);lastAnalyzedScope=0;}
+        if(!fresh){inputMeter={};outputMeter={};activityLevel=0.f;vocalActivity=0.f;cachedSignal.fill(0.f);waveEnvelope.fill(0.f);stageBands.fill(0.f);projection.reset();lastAnalyzedScope=0;}
         if(isShowing())repaint();
     }
     struct MeterEnvelope {
@@ -63,7 +67,7 @@ public:
             meter.held=juce::jmax(meter.level,meter.held*.956f);
         }
     }
-    void setMeasuredPeaks(float input,float output) noexcept {
+    void setMeasuredPeaks(float input,float output,bool localCapture=false) noexcept {
         followPeak(inputMeter,input);
         followPeak(outputMeter,output);
         processor.getLiveWaveform(cachedSignal);
@@ -75,18 +79,42 @@ public:
             energy+=static_cast<double>(sample)*sample;
         }
         const float rms=static_cast<float>(std::sqrt(energy/static_cast<double>(cachedSignal.size())));
+        // Build one bounded, measured visual envelope per telemetry snapshot.
+        // Native bar rectangles avoid creating and stroking hundreds of paths.
+        for(size_t n=0;n<waveEnvelope.size();++n){
+            const float x=(float)n*(cachedSignal.size()-1)/(waveEnvelope.size()-1);
+            const auto i=std::min(cachedSignal.size()-2,(size_t)x);
+            const float f=x-(float)i;
+            const float a=std::abs(cachedSignal[i]),b=std::abs(cachedSignal[i+1]);
+            const float v=a+(b-a)*f;
+            const float measured=.65f*v+.35f*std::sqrt(v);
+            waveEnvelope[n]+=(measured-waveEnvelope[n])*(measured>waveEnvelope[n]?.85f:.62f);
+        }
         const float target=juce::jlimit(0.f,1.f,.38f*maximum+1.75f*rms+.30f*outputMeter.level);
         // Smooth the measured animation on the UI timer, not during paint.
         // Fast attack and gentler release avoid flickering between frames.
         activityLevel=followActivity(activityLevel,target);
         vocalActivity=followActivity(vocalActivity,juce::jlimit(0.f,1.f,inputMeter.level*3.f));
-
+        // Existing full-rate post-MIC/pre-rack mono capture is enabled by the
+        // editor. Measure its actual RMS on the message thread; a post-FX
+        // peak or a canned pulse is not a substitute for vocal energy.
+        if(localCapture||isShowing()){
+            std::array<float,skellpreset::visual::LiveSpectrumCapture::capacity> inputSamples{};
+            processor.getLiveSpectrumInput(inputSamples);
+            projection.update(inputSamples);
+        }else projection.reset();
     }
     void pauseAnimation() noexcept {stageClock.pause();}
     void tickAnimation(double nowMs,bool localCapture=false) {
         if(!localCapture && !isShowing()){stageClock.pause();return;}
         crowdPhase=static_cast<float>(stageClock.tick(nowMs,hasAudibleOutput()?activityLevel:0.f));
+        const bool bypassed=bypassMode && (int)bypassMode->load(std::memory_order_relaxed)==3;
+        projectionVisibility+=( (bypassed?.16f:1.f)-projectionVisibility)*.28f;
         updateSpectrum();
+        // Active projection stays at 30 Hz. A silent/settled standby can
+        // redraw every other UI tick; elapsed-time animation is preserved.
+        const bool settled=std::abs(projectionVisibility-(bypassed?.16f:1.f))<.015f;
+        if(!localCapture && !hasAudibleOutput() && projection.level<.001f && settled && (++standbyFrame&1u))return;
         updateMicMatchBounds();
         repaint();
     }
@@ -144,6 +172,18 @@ public:
             clipped.holdFrames==23;
     }
     bool isAudioFreshForTest() const noexcept {return audioFresh;}
+    std::array<float,6> hologramMetricsForTest() const noexcept {
+        float wave=0.f;
+        for(float v:cachedSignal)wave=juce::jmax(wave,std::abs(v));
+        return {{audioFresh?projection.rms:0.f,audioFresh?projection.level:0.f,
+            audioFresh?projection.pulse(macroValue(2)):0.f,
+            skellpreset::stage::HologramResponse::jitter(macroValue(4)),
+            skellpreset::stage::HologramResponse::hazeScale(macroValue(3)),audioFresh?wave:0.f}};
+    }
+    static float emitterOpacity(float rmsLevel,float pulse) noexcept {
+        return .18f+.61f*skellpreset::stage::HologramResponse::unit(rmsLevel)+
+            .15f*skellpreset::stage::HologramResponse::unit(pulse);
+    }
 
     static float meterFraction(float peak) noexcept {
         if(!std::isfinite(peak) || peak<=0.f)return 0.f;
@@ -151,7 +191,14 @@ public:
         return juce::jlimit(0.f,1.f,(db+60.f)/60.f);
     }
     static bool testTelemetryScaleForTest() noexcept {
-        return testMeterEnvelopeForTest() &&
+        using Light=skellpreset::stage::ProjectionLight;
+        return testMeterEnvelopeForTest() && skellpreset::stage::HologramResponse::test() && Light::testSharedMasks() &&
+            Light::feather(0.f,0.f)==1.f && Light::feather(1.f,0.f)==0.f &&
+            Light::feather(.25f,0.f)>Light::feather(.75f,0.f) &&
+            Light::columnAlpha(0.f,0.f)==0.f && Light::columnAlpha(0.f,1.f)==0.f &&
+            Light::columnAlpha(0.f,.5f)>Light::columnAlpha(.5f,.5f) &&
+            emitterOpacity(0.f,0.f)<emitterOpacity(.5f,0.f) &&
+            emitterOpacity(.5f,0.f)<emitterOpacity(.5f,.5f) &&
             lightingEnergy(false,1.f,1.f)==0.f &&
             lightingEnergy(true,0.f,0.f)==0.f &&
             lightingEnergy(true,.04f,0.f)>.19f &&
@@ -242,6 +289,105 @@ public:
         return skellpreset::stage::Backdrop::moonBounds(
             sceneryBounds(stage,(float)getWidth()),stageHorizon(stage)).toNearestInt();
     }
+    // Only the existing rack macro values are read; no parameter writes,
+    // attachments, serialized fields or new controls are involved.
+    float macroValue(int number) const noexcept {
+        const auto* v=projectionMacros[(size_t)juce::jlimit(0,3,number-1)];
+        return v?skellpreset::stage::HologramResponse::bipolar(v->load(std::memory_order_relaxed)):0.f;
+    }
+    juce::Colour projectionColour() const noexcept {
+        const float tone=macroValue(1);
+        const auto base=juce::Colour(0xff46efae);
+        return base.interpolatedWith(juce::Colour(tone>0.f?0xff7ef4df:0xff9de77b),.40f*std::abs(tone));
+    }
+    void drawHologramBackdrop(juce::Graphics& g,const StageLayout& stage,juce::Rectangle<float> bounds,
+                              float horizon,float centreX,float space,float rmsLevel,float pulse,float low,float high) {
+        juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(bounds.toNearestInt());
+        g.excludeClipRegion(skellpreset::stage::Backdrop::moonBounds(bounds,horizon).expanded(3.f).getSmallestIntegerContainer());
+        const float u=stage.scale,cy=stage.originY+145.f*u;
+        const auto tint=projectionColour();
+        // Small size buckets keep native alpha-mask blits cheap. Tint and
+        // intensity still follow the real signal continuously.
+        const int step=juce::jlimit(0,8,juce::roundToInt((space+1.f)*4.f));
+        const float radius=130.f*u*(.68f+.08f*step);
+        const float visible=projectionVisibility;
+        projectionHaze[(size_t)step].draw(g,{centreX-radius,cy-radius*1.02f,2.f*radius,2.04f*radius},tint,(.055f+.20f*rmsLevel+.05f*pulse)*visible);
+        const float feet=stage.originY+372.f*u;
+        projectionColumn.draw(g,{centreX-106.f*u,stage.originY+19.f*u,230.f*u,feet-stage.originY-19.f*u},tint,(.05f+.31f*rmsLevel+.08f*pulse)*visible,skellpreset::stage::ProjectionLight::column);
+        // Measured output waveform. Edge-faded rectangles are far cheaper
+        // than a pair of stroked, rounded multi-subpath curves.
+        if(audioFresh && visible>.01f){
+            const float left=bounds.getX()+18.f,right=bounds.getRight()-18.f;
+            const float amplitude=juce::jmin(39.f*u,bounds.getHeight()*.13f);
+            const float dx=(right-left)/(waveEnvelope.size()-1);
+            const float width=juce::jlimit(.65f,1.4f,dx*.36f);
+            for(size_t n=0;n<waveEnvelope.size();++n){
+                const float t=(float)n/(waveEnvelope.size()-1),x=left+t*(right-left);
+                const float fade=juce::jmin(1.f,juce::jmin(t,1.f-t)*6.f);
+                const float half=amplitude*waveEnvelope[n]*fade;
+                if(half<.2f)continue;
+                g.setColour(tint.withAlpha(.08f*fade*visible));
+                g.fillRect(x-width,cy-half,2.f*width,2.f*half);
+                g.setColour(tint.withAlpha((.10f+.17f*rmsLevel)*fade*visible));
+                g.fillRect(x-width*.5f,cy-half,width,2.f*half);
+            }
+        }
+        // Local particles with deterministic trajectories. High-band energy
+        // controls visibility; low-band energy broadens the emitter spill.
+        // Never spray across the moon or entire graveyard.
+        const float groundRadius=(100.f+36.f*low)*u;
+        const int groundStep=juce::jlimit(0,4,juce::roundToInt(low*4.f));
+        const float snapped=(100.f+9.f*groundStep)*u;
+        projectionGround[(size_t)groundStep].draw(g,{centreX+24.f*u-snapped,feet-22.f*u,2.f*snapped,42.f*u},tint,(.035f+.19f*rmsLevel+.08f*pulse)*visible);
+        for(int i=0;i<24;++i){
+            const float seed=(float)((i*73+19)%101)/101.f;
+            const float rise=std::fmod(seed+crowdPhase*(.023f+.012f*(i%4)),1.f);
+            const float angle=seed*6.2831853f+i*.47f;
+            const float spread=(.35f+.55f*rise)*groundRadius;
+            const float px=centreX+24.f*u+std::sin(angle+crowdPhase*.12f)*spread;
+            const float py=feet-(24.f+rise*290.f)*u;
+            const float a=(.022f+.16f*high+.055f*rmsLevel)*std::sin(rise*3.14159265f)*visible;
+            const float r=juce::jmax(.6f,(.65f+seed*.65f)*u);
+            g.setColour(tint.withAlpha(a));g.fillEllipse(px-r,py-r,2.f*r,2.f*r);
+        }
+    }
+    void drawHologramEmitter(juce::Graphics& g,float centreX,float feetY,float u,float rmsLevel,float pulse) {
+        const auto tint=projectionColour();
+        const float power=emitterOpacity(rmsLevel,pulse)*projectionVisibility,cx=centreX+26.f*u,cy=feetY-7.0f*u;
+        const auto top=juce::Rectangle<float>(cx-100.f*u,cy-9.f*u,200.f*u,18.f*u);
+        // Fits the original boards, above the crowd boundary. The moon,
+        // horizon, audience poses and deck geometry are unmodified.
+        const auto halo=top.expanded(23.f*u,13.f*u);
+        emitterHalo.draw(g,halo,tint,power*.40f);
+        // Visible stacked dark-metal base, seated on the original deck.
+        const auto foot=top.translated(0.f,5.4f*u).expanded(4.4f*u,2.f*u);
+        g.setColour(juce::Colour(0xff080e0c).withAlpha(.92f));g.fillEllipse(foot);
+        g.setColour(juce::Colour(0xff52675b).withAlpha(.59f));g.drawEllipse(foot,.8f*u);
+        // Low-profile physical housing with a recessed emitter glass. The
+        // sidewall and rim still read when silent, but light follows RMS.
+        auto housing=top.translated(0.f,4.6f*u).expanded(3.5f*u,1.7f*u);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff51675e),cx,housing.getY(),juce::Colour(0xff060b09),cx,housing.getBottom(),false));g.fillEllipse(housing);
+        g.setColour(juce::Colour(0xff647d70).withAlpha(.48f));g.drawEllipse(housing,juce::jmax(.55f,.75f*u));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff19352b),cx,top.getY(),juce::Colour(0xff080e0c),cx,top.getBottom(),false));g.fillEllipse(top);
+        const auto glass=top.reduced(7.f*u,3.f*u);
+        g.setGradientFill(juce::ColourGradient(tint.withAlpha(power*.52f),cx,cy,tint.withAlpha(power*.06f),cx+glass.getWidth()*.5f,cy,true));g.fillEllipse(glass);
+        g.setColour(tint.withAlpha(power*.20f));g.drawEllipse(top.expanded(1.6f*u),juce::jmax(1.f,3.7f*u));
+        g.setColour(tint.withAlpha(.07f+power*.76f));g.drawEllipse(top,juce::jmax(.8f,1.2f*u));
+        g.setColour(juce::Colour(0xffb2ffdc).withAlpha(.06f+power*.63f));g.drawEllipse(glass,juce::jmax(.6f,.85f*u));
+        // Dark machined outer ring and six tiny inset emitters, not a
+        // floating line. Each LED follows the real projection level.
+        g.setColour(juce::Colour(0xff71827b).withAlpha(.55f));
+        g.drawEllipse(top.reduced(2.5f*u,.9f*u),juce::jmax(.5f,.7f*u));
+        g.setColour(tint.withAlpha(.07f+.21f*power));
+        g.drawEllipse(glass.reduced(4.f*u,1.2f*u),juce::jmax(.55f,.85f*u));
+        for(int i=0;i<6;++i){
+            const float angle=.16f+(float)i*2.82f/5.f;
+            const float x=cx+std::cos(angle)*91.f*u,y=cy+std::sin(angle)*7.f*u;
+            g.setColour(tint.withAlpha(.09f+power*.59f));
+            g.fillRoundedRectangle(x-2.f*u,y-.55f*u,4.f*u,1.1f*u,.5f*u);
+        }
+    }
     void paint(juce::Graphics& g) override {
         Theme::selectFor(processor.state);
         const float width=(float)getWidth();
@@ -252,6 +398,9 @@ public:
         const bool live=hasAudibleOutput();
         const float activity=live?activityLevel:0.f;
         const float lightEnergy=lightingEnergy(audioFresh,activity,vocalActivity);
+        const float projectionLevel=audioFresh?projection.level:0.f;
+        const float projectionPulse=audioFresh?projection.pulse(macroValue(2)):0.f;
+        const float projectionGrit=macroValue(4),projectionSpace=macroValue(3);
         const auto accent=Theme::green;
         const auto porcelain=Theme::white;
         auto bandEnergy=[&](int first,int last){float sum=0.f;for(int i=first;i<last;++i)sum+=stageBands[(size_t)i];return sum/(last-first);};
@@ -272,28 +421,15 @@ public:
         const bool bypassed=mode && (int)mode->load()==3;
         backdrop.draw(g,stageBounds,horizon);
         backdrop.atmosphere(g,stageBounds,horizon,crowdPhase,lightEnergy);
-        // A layered eclipse behind the performer, distinct from the signal rail.
-        // Its radiance follows real output bands; no simulated frequency data.
-        if(stageBounds.getHeight()>220.f){
-            juce::Graphics::ScopedSaveState eclipse(g);g.reduceClipRegion(stageBounds.toNearestInt());
-            const float cx=centreX,cy=stage.originY+120.f*stage.scale,r=110.f*stage.scale;
-            g.setGradientFill(juce::ColourGradient(accent.withAlpha(.025f+.16f*lightEnergy),cx,cy,
-                Theme::bg.withAlpha(0.f),cx+r*1.8f,cy,true));
-            g.fillEllipse(cx-r*1.8f,cy-r*1.8f,r*3.6f,r*3.6f);
-            for(int ring=0;ring<2;++ring){
-                const float radius=r*(.80f+.15f*ring);
-                juce::Path arc;arc.addCentredArc(cx,cy,radius,radius,0.f,.22f+ring*.3f,5.9f-ring*.32f,true);
-                g.setColour((ring==1?Theme::blue:accent).withAlpha(.025f+.20f*lightEnergy*rigEnergy[(size_t)ring]));
-                g.strokePath(arc,juce::PathStrokeType(juce::jmax(.7f,1.3f*stage.scale)));
-            }
-        }
-        // Restrained moving key light leaves the static environment cached.
+        drawHologramBackdrop(g,stage,stageBounds,horizon,centreX,projectionSpace,projectionLevel,projectionPulse,rigEnergy[0],rigEnergy[2]);
+        // Cached local key light; eliminate overlapping large radial fills
+        // and the hard eclipse rings behind the holographic anatomy.
         {
-            juce::Graphics::ScopedSaveState keyLight(g);g.reduceClipRegion(stageBounds.toNearestInt());
-            const float lx=centreX-22.f*stage.scale,ly=feetY-238.f*stage.scale,radius=220.f*stage.scale;
-            juce::ColourGradient glow(Theme::white.withAlpha(.075f+.30f*lightEnergy),lx,ly,Theme::white.withAlpha(0.f),lx+radius,ly,true);
-            glow.addColour(.42,Theme::blue.withAlpha(.025f+.12f*lightEnergy));
-            g.setGradientFill(glow);g.fillEllipse(lx-radius,ly-radius,2.f*radius,2.f*radius);
+            juce::Graphics::ScopedSaveState light(g);
+            g.reduceClipRegion(stageBounds.toNearestInt());
+            g.excludeClipRegion(skellpreset::stage::Backdrop::moonBounds(stageBounds,horizon).expanded(3.f).getSmallestIntegerContainer());
+            const float u=stage.scale,lx=centreX-22.f*u,ly=feetY-238.f*u,r=176.f*u;
+            projectionKey.draw(g,{lx-r,ly-r,2.f*r,2.f*r},Theme::blue,.035f+.14f*lightEnergy);
         }
         // Keep the cemetery skyline unobstructed. No suspended speaker
         // cabinets or rectangular LED towers. Ground-level spectral lanterns
@@ -425,8 +561,9 @@ public:
         {
             juce::Graphics::ScopedSaveState performerLayer(g);
             g.reduceClipRegion(stageBounds.toNearestInt());
+            drawHologramEmitter(g,centreX,feetY,stage.scale,projectionLevel,projectionPulse);
             performer.draw(g,stage.originX,stage.originY,stage.scale,
-                           activity,crowdPhase,vocalActivity);
+                           activity,crowdPhase,vocalActivity,projectionLevel,projectionPulse,projectionGrit,projectionVisibility);
         }
 
         // A deep, cheering skeleton pit between the camera and the boards: we
@@ -498,7 +635,12 @@ public:
                         const float armW=juce::jmax(1.1f,hgt*.045f);
                         const float shoulderY=headY+ry*1.35f;
                         const float shoulderW=rx*(1.75f+.35f*figure.turn);
-                        if(x+ry*6.f<stageBounds.getX() || x-ry*6.f>stageBounds.getRight() || headY-ry*5.f>pitBottom)continue;
+                        // Prewarm the static anatomy for every figure at the current
+                        // geometry/theme. A swaying figure just beyond the edge can
+                        // enter the viewport several seconds later; allocating its
+                        // sprite then caused a measurable steady-animation spike.
+                        const bool offscreen=x+ry*6.f<stageBounds.getX() || x-ry*6.f>stageBounds.getRight() || headY-ry*5.f>pitBottom;
+                        if(offscreen && crowdSprites[(size_t)i].isValid())continue;
                         // Distant silhouettes do not need sub-pixel anatomy,
                         // multiple stroked paths or a rotated graphics context.
                         // Near rows retain the full articulated skeleton art.
@@ -835,6 +977,15 @@ private:
     float activityLevel=0.f,crowdPhase=0.f,vocalActivity=0.f;
     skellpreset::stage::StageClock stageClock;
     std::array<float,128> cachedSignal{};
+    std::array<float,160> waveEnvelope{};
+    std::array<skellpreset::stage::ProjectionLight,9> projectionHaze;
+    std::array<skellpreset::stage::ProjectionLight,5> projectionGround;
+    skellpreset::stage::ProjectionLight projectionColumn,projectionKey,emitterHalo;
+    unsigned standbyFrame=0;
+    float projectionVisibility=1.f;
+    std::atomic<float>* bypassMode=nullptr;
+    skellpreset::stage::HologramResponse projection;
+    std::array<std::atomic<float>*,4> projectionMacros{};
     skellpreset::visual::LiveSpectrumAnalyzer stageAnalyzer;
     std::array<float,skellpreset::visual::LiveSpectrumAnalyzer::bands> stageBands{};
     unsigned spectrumTick=0,lastAnalyzedScope=0;

@@ -259,7 +259,7 @@ void ChainPanel::paint(juce::Graphics& g) {
     }
     Theme::fittedText(g,"EFFECT RACK",{12,7,82,20},11.5f,Theme::white,true);
     Theme::text(g,dockingDrag?juce::String("RELEASE TO DOCK"):
-        juce::String(occupied)+" FX / "+juce::String(active)+" SLOTS",
+        juce::String(occupied)+" OF "+juce::String(active)+" USED",
         {12,27,82,14},9.f,dockingDrag?Theme::green:Theme::muted);
     for(int visual=0;visual<visibleRows && scrollOffset+visual<active;++visual) {
         const int row=scrollOffset+visual;
@@ -273,15 +273,15 @@ void ChainPanel::paint(juce::Graphics& g) {
         const bool missing=processor.missingHostedVST3(slot);
         const auto face=missing?Theme::panelAlt.interpolatedWith(Theme::red,.13f):Theme::panelAlt;
         g.setGradientFill(juce::ColourGradient(
-            face.brighter(focused?.13f:hovering?.085f:.045f),
+            face.brighter(focused?.105f:hovering?.085f:.065f),
             box.getTopLeft(),face.darker(row%2?.12f:.18f),
             box.getBottomRight(),false));
         g.fillRoundedRectangle(box,6.f);
         // A single machined edge and inset glint instead of thick neon
         // outlines around every rack row.
-        g.setColour(missing?Theme::red.withAlpha(.85f):focused?Theme::green.withAlpha(.79f):
-                    hovering?Theme::stroke.withAlpha(.72f):
-                             Theme::stroke.withAlpha(.31f));
+        g.setColour(missing?Theme::red.withAlpha(.85f):focused?Theme::stroke.brighter(.38f).withAlpha(.90f):
+                    hovering?Theme::stroke.withAlpha(.85f):
+                             Theme::stroke.withAlpha(.50f));
         g.drawRoundedRectangle(box.reduced(.65f),6.f,focused?1.2f:.85f);
         g.setColour(Theme::white.withAlpha(focused?.12f:.045f));
         g.drawLine(box.getX()+13.f,box.getY()+1.4f,
@@ -289,7 +289,7 @@ void ChainPanel::paint(juce::Graphics& g) {
         if(focused){
             g.setColour(Theme::green.withAlpha(.79f));
             g.fillRoundedRectangle(box.getX()+2.f,box.getY()+8.f,
-                                   2.5f,box.getHeight()-16.f,1.2f);
+                                   1.6f,box.getHeight()-16.f,.8f);
         }
         if(dragging && dragTo==row) {
             g.setColour(Theme::green);g.fillRoundedRectangle(10.f,(float)top-2.f,196.f,2.5f,1.f);
@@ -315,40 +315,23 @@ void ChainPanel::paint(juce::Graphics& g) {
             g.setColour(ink.withAlpha(linked?.93f:.53f));
             g.drawLine(5.f,(float)top+37.f,13.f,(float)top+37.f,1.2f);
             g.fillEllipse(15.f,(float)top+34.f,5.f,5.f);
-            // Cable endpoint is the indicator; leave room for direct remove.
+            // Cable endpoint is the only secondary row indicator.
         }
-        // Thin bone engraving on each module face; no generic FL clone art.
-        // Smaller artwork only: row, wet trim, power and removal hit
-        // targets keep their existing bounds and automation behavior.
-
-        // Always-visible direct removal target, separate from drag, wet and power.
-        g.setColour(hovering?Theme::red:Theme::muted.withAlpha(.70f));
-        const float crossY=(float)top+34.f;
-        g.drawLine(35.f,crossY-3.5f,43.f,crossY+3.5f,1.35f);
-        g.drawLine(43.f,crossY-3.5f,35.f,crossY+3.5f,1.35f);
-        // Narrow, hardware-like row: effect / FL-style wet trim / power dot.
-        // Wet is the existing 0..1 automatable APVTS slot parameter.
+        // Removal is deliberately context-menu / keyboard only. Do not
+        // leave an invisible destructive hit target under the drag handle.
+        // Shorten native rack labels only; original names, IDs and hosted
+        // vendor identities remain intact everywhere else.
         juce::String compact=processor.moduleDisplayName(type);
         if(type==SkellPresetAudioProcessor::ExternalVST3) {
             compact=processor.hostedVST3Name(slot);
             if(compact.isEmpty())compact="VST3 INSERT";
             if(missing)compact="MISSING / "+compact;
-        }
-        const auto labelColour=missing?Theme::red:type==0?Theme::muted.brighter(.20f):
-            (enabled?Theme::white:Theme::muted);
-        // Two short fitted lines keep long native and third-party product
-        // names legible in the hardware rack without colliding with wet.
-        const int wrapAt=compact.substring(0,14).lastIndexOfChar(' ');
-        if(compact.length()>12 && wrapAt>2 && wrapAt<compact.length()-2) {
-            Theme::fittedText(g,compact.substring(0,wrapAt),
-                              {52,top+3,97,16},12.3f,labelColour,selected==slot);
-            Theme::fittedText(g,compact.substring(wrapAt+1),
-                              {52,top+19,97,17},12.1f,labelColour,false);
         } else {
-            const float nameSize=compact.length()>10?11.5f:12.4f;
-            Theme::fittedText(g,compact,{52,top+7,97,23},nameSize,
-                              labelColour,selected==slot);
+            if(compact.startsWith("Skelly "))compact=compact.substring(7);
+            if(compact=="Compressor Classic")compact="Comp Classic";
         }
+        const auto labelColour=missing?Theme::red:(enabled?Theme::white:Theme::muted);
+        Theme::fittedText(g,compact,{52,top+6,97,26},12.f,labelColour,focused);
         const float cx=165.f, cy=(float)top+19.f;
         const float wet=slotWet(slot);
         // Empty physical slots have no audible wet blend. Don't show a
@@ -356,7 +339,10 @@ void ChainPanel::paint(juce::Graphics& g) {
         if(type!=SkellPresetAudioProcessor::Empty) {
         // Recessed FL-inspired wet dial, with bone-white marker and true arc.
         g.setColour(Theme::bg.withAlpha(.94f));
-        g.fillEllipse(cx-12.f,cy-12.f,24.f,24.f);
+        g.fillEllipse(cx-12.f,cy-11.f,24.f,24.f);
+        g.setGradientFill(juce::ColourGradient(Theme::stroke.brighter(.24f),cx-6.f,cy-11.f,Theme::bg,cx+6.f,cy+11.f,false));
+        g.fillEllipse(cx-11.6f,cy-11.6f,23.2f,23.2f);
+        g.setColour(Theme::bg);g.fillEllipse(cx-9.8f,cy-9.8f,19.6f,19.6f);
         g.setColour(Theme::stroke.withAlpha(.81f));
         g.drawEllipse(cx-11.1f,cy-11.1f,22.2f,22.2f,.9f);
         juce::Path baseArc,valueArc;
@@ -371,6 +357,9 @@ void ChainPanel::paint(juce::Graphics& g) {
             g.strokePath(valueArc,juce::PathStrokeType(2.45f));
         }
         const float angle=a0+(a1-a0)*wet;
+        g.setGradientFill(juce::ColourGradient(Theme::panelAlt.brighter(.42f),cx-4.f,cy-5.f,Theme::bg,cx+5.f,cy+6.f,false));
+        g.fillEllipse(cx-6.5f,cy-6.5f,13.f,13.f);
+        g.setColour(Theme::stroke.withAlpha(.75f));g.drawEllipse(cx-6.5f,cy-6.5f,13.f,13.f,.65f);
         g.setColour(enabled?Theme::white:Theme::muted);
         g.drawLine(cx+std::sin(angle)*3.5f,cy-std::cos(angle)*3.5f,
                    cx+std::sin(angle)*6.8f,cy-std::cos(angle)*6.8f,1.35f);
@@ -392,6 +381,7 @@ void ChainPanel::paint(juce::Graphics& g) {
         g.setColour(enabled?Theme::green.withAlpha(.90f):Theme::stroke.brighter(.3f));
         g.drawEllipse(px-6.2f,py-6.2f,12.4f,12.4f,1.25f);
         g.setColour(enabled?Theme::green.brighter(.22f):Theme::muted.withAlpha(.28f));
+        g.setGradientFill(juce::ColourGradient((enabled?Theme::green.brighter(.32f):Theme::muted.withAlpha(.27f)),px-1.6f,py-2.5f,(enabled?Theme::green.darker(.50f):Theme::bg),px+2.f,py+3.f,false));
         g.fillEllipse(px-3.55f,py-3.55f,7.1f,7.1f);
         // Rack face intentionally has no per-effect audio-level dashes.
         // Audio meters remain available in the dedicated main/scope views.
@@ -413,7 +403,7 @@ void ChainPanel::paint(juce::Graphics& g) {
     g.setColour(Theme::panelAlt.withAlpha(.78f));g.fillRoundedRectangle(add,6.f);
     g.setColour(Theme::stroke.withAlpha(.90f));g.drawRoundedRectangle(add,6.f,1.f);
     const int allocated=processor.activeSlotCount();
-    Theme::fittedText(g,allocated==16?juce::String("16/16 SLOTS ALLOCATED"):"+ ADD SLOT  ("+juce::String(allocated)+"/16)",
+    Theme::fittedText(g,allocated==16?juce::String("16/16 SLOTS ALLOCATED"):"+ ADD SLOT  /  "+juce::String(16-allocated)+" MORE",
         {18,addTop+5,180,23},11.6f,allocated==16?Theme::muted:Theme::green,true,juce::Justification::centred);
     // The dock fits the unused footer without shrinking the eight-row viewport.
     // Cable spine terminates in the real vocal-source link box; rack-side
@@ -437,8 +427,10 @@ void ChainPanel::paint(juce::Graphics& g) {
     int sends=0;for(int lane=1;lane<=SkellPresetAudioProcessor::auxRackCount;++lane)if(processor.auxRackEnabled(lane))++sends;
     Theme::text(g,(links||sends)?"SIDECHAIN":"ADD SIDECHAIN",{18,dockTop+3,116,17},11.f,Theme::white,true);
     const auto linkButton=juce::Rectangle<float>(137.f,(float)dockTop+3.f,62.f,19.f);
-    g.setColour(Theme::stroke.withAlpha(.58f));g.fillRoundedRectangle(linkButton,4.f);
-    Theme::text(g,(links||sends)?"EDIT  >":"ADD  >",{137,dockTop+3,62,19},10.f,Theme::green,true,juce::Justification::centred);
+    g.setColour(Theme::panelAlt.interpolatedWith(Theme::muted,.17f));g.fillRoundedRectangle(linkButton,4.f);
+    g.setColour(Theme::stroke.brighter(.35f));g.drawRoundedRectangle(linkButton.reduced(.4f),4.f,.8f);
+    Theme::text(g,(links||sends)?"EDIT  >":"ADD  >",{137,dockTop+3,62,19},10.5f,
+        Theme::white.interpolatedWith(Theme::green,.30f),true,juce::Justification::centred);
     Theme::fittedText(g,sends?juce::String(sends)+(sends==1?" SEND RACK":" SEND RACKS"):juce::String(links)+(links==1?" LINKED EFFECT":" LINKED EFFECTS"),{18,dockTop+23,181,18},10.f,(links||sends)?Theme::green:Theme::muted,true);
     // Reordering remains available through gestures and the context menu.
     // The visible FX movement/status strip is intentionally removed.
@@ -604,6 +596,28 @@ void ChainPanel::addModule() {
     if(onReplaceRequest)onReplaceRequest(slot);
     repaint();
 }
+bool ChainPanel::testSafeRemovalTarget() {
+    if(mainSlotCount()<1)return false;
+    const int id=mainSlotIdAt(0),type=processor.slotType(id),count=processor.activeSlotCount();
+    if(type==SkellPresetAudioProcessor::Empty)return false;
+    const int priorScroll=scrollOffset,priorSelected=selected;
+    scrollOffset=0;
+    dismissContext();
+    const juce::Point<float> point(39.f,(float)rowStart+34.f);
+    const auto now=juce::Time::getCurrentTime();
+    const auto source=juce::Desktop::getInstance().getMainMouseSource();
+    const auto event=[&](bool down){return juce::MouseEvent(source,point,
+        juce::ModifierKeys(down?juce::ModifierKeys::leftButtonModifier:0),
+        1.f,0.f,0.f,0.f,0.f,this,this,now,point,now,1,false);};
+    mouseDown(event(true));mouseUp(event(false));
+    const bool safe=processor.activeSlotCount()==count && mainSlotIdAt(0)==id && processor.slotType(id)==type;
+    // Test the existing removal action on the disposable fixture only.
+    popupFor(id,{});
+    const bool menu=contextOpen && contextActionEnabled(6);
+    dismissContext();
+    scrollOffset=priorScroll;selected=priorSelected;visualSnapshotValid=false;repaint();
+    return safe && menu;
+}
 void ChainPanel::mouseDown(const juce::MouseEvent& e) {
     if(contextOpen) {
         if(!e.mods.isLeftButtonDown() || e.mods.isPopupMenu())return;
@@ -660,7 +674,6 @@ void ChainPanel::mouseDown(const juce::MouseEvent& e) {
     }
     const auto slot=mainSlotIdAt(index);
     if(e.mods.isPopupMenu()){popupFor(slot,e.getScreenPosition());return;}
-    if(e.x>=28 && e.x<50 && (e.y-rowStart)%rowStep>=26 && e.getNumberOfClicks()==1){removeEffectAt(index);return;}
     if(e.x>=powerControlLeft && e.x<powerControlRight) {
         if(e.getNumberOfClicks()==1) {
             if(processor.slotType(slot)==SkellPresetAudioProcessor::Empty) {
@@ -743,7 +756,6 @@ void ChainPanel::mouseDoubleClick(const juce::MouseEvent& e) {
     const int row=rowAt(e.y);
     if(row<0 || e.x<10 || e.x>powerControlRight)return;
     const int slot=mainSlotIdAt(row);
-    if(e.x>=28 && e.x<50 && (e.y-rowStart)%rowStep>=26)return;
     if(e.x>=powerControlLeft)return; // power is a single-click switch
     if(e.x>=wetControlLeft) {
         if(processor.slotType(slot)==SkellPresetAudioProcessor::Empty)return;
@@ -799,9 +811,6 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     } else if(e.y>=5 && e.y<43 && e.x>=8 && e.x<=132)
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
-    else if(next>=0 && e.x>=28 && e.x<50 && (e.y-rowStart)%rowStep>=26 && processor.slotType(hoveredPhysical)!=SkellPresetAudioProcessor::Empty){
-        setTooltip("Remove effect (undo available for native rack)");setMouseCursor(juce::MouseCursor::PointingHandCursor);
-    }
     else if(next>=0 && e.x>=wetControlLeft && e.x<wetControlRight) {
         const int physical=mainSlotIdAt(next);
         if(processor.slotType(physical)==SkellPresetAudioProcessor::Empty) {
@@ -817,10 +826,10 @@ void ChainPanel::mouseMove(const juce::MouseEvent& e) {
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     } else if(next>=0) {
         const int physical=mainSlotIdAt(next);
-        const auto hosted=processor.slotType(physical)==SkellPresetAudioProcessor::ExternalVST3
-            ?processor.hostedVST3Name(physical):juce::String{};
-        setTooltip((hosted.isNotEmpty()?hosted+" / ":"")+
-            "Click to edit / wheel or drag: reorder / Shift+wheel: scroll");
+        const auto fullName=processor.slotType(physical)==SkellPresetAudioProcessor::ExternalVST3
+            ?processor.hostedVST3Name(physical):processor.moduleDisplayName(processor.slotType(physical));
+        setTooltip((fullName.isNotEmpty()?fullName+" / ":"")+
+            "Click to edit / drag: reorder / right-click: actions / Shift+wheel: scroll");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     } else if(add)setMouseCursor(juce::MouseCursor::PointingHandCursor);
     else setMouseCursor(juce::MouseCursor::NormalCursor);
