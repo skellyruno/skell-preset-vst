@@ -19,7 +19,9 @@ inline bool bells(const juce::var& value,std::array<skellcore::matched::Bell,8>&
 }
 inline std::optional<State> decode(int type,const juce::String& text){
     using namespace jsonDetail;if(type!=59||!bounded(text))return {};
-    const auto root=juce::JSON::parse(text);if(!root.isObject()||root.getProperty("schema",{}).toString()!="skell.native-vocal-style.v1")return {};
+    const auto root=juce::JSON::parse(text);if(!root.isObject())return {};
+    const auto schema=root.getProperty("schema",{}).toString();
+    if(schema!="skell.native-vocal-style.v1"&&schema!="skell.native-vocal-style.v2")return {};
     const auto r=root.getProperty("recipe",{}),d=r.getProperty("direct",{});if(!r.isObject()||!d.isObject())return {};
     State state;state.json=text.toStdString();auto& s=state.settings;auto& ds=s.direct;
     if(!optional(d,"highpass_hz",ds.highpassHz)||!field(d,"input_db",ds.inputDb)||!optional(d,"pre_comp_db",ds.preCompDb)||!field(d,"deess",ds.deess)||!field(d,"drive",ds.drive)||!bells(d.getProperty("bells",{}),ds.bells,ds.bellCount))return {};
@@ -38,6 +40,19 @@ inline std::optional<State> decode(int type,const juce::String& text){
         if(!field(model,"scale",b.scale)||!field(m,"strength",b.strength))return {};
         const auto weightsValue=model.getProperty("weights",{});const auto* weights=weightsValue.getArray();if(!weights||weights->size()!=b.edgeCount+1)return {};for(int k=0;k<=b.edgeCount;++k)if(!array(weights->getReference(k),b.weights[k]))return {};
     }
+    if(schema=="skell.native-vocal-style.v2"){
+        const auto f=r.getProperty("finish",{});if(!f.isObject())return {};auto& fs=s.finish;fs.enabled=true;
+        if(!array(f.getProperty("crossover",{}),fs.crossover)||!array(f.getProperty("mid_db",{}),fs.midDb)||!array(f.getProperty("side_db",{}),fs.sideDb)||!array(f.getProperty("slope",{}),fs.slope)||!array(f.getProperty("threshold",{}),fs.threshold)||!field(f,"attack_ms",fs.attackMs)||!field(f,"release_ms",fs.releaseMs))return {};
+        if(r.hasProperty("echo_transfer")){
+            const auto e=r.getProperty("echo_transfer",{});auto& es=s.sparseEcho;double rate=0;
+            if(!e.isObject()||!field(e,"sample_rate",rate)||rate!=std::floor(rate)||rate<32000||rate>192000)return {};
+            es.rate=int(rate);const auto lagsValue=e.getProperty("lags",{}),matrixValue=e.getProperty("matrix",{});const auto* lags=lagsValue.getArray();const auto* matrix=matrixValue.getArray();
+            if(!lags||lags->size()<1||lags->size()>6||!matrix||matrix->size()!=4*lags->size())return {};
+            es.count=std::size_t(lags->size());
+            for(std::size_t k=0;k<es.count;++k){double lag=0;if(!number(lags->getReference(int(k)),lag)||lag!=std::floor(lag)||lag<0||lag>2.2*rate)return {};es.lags[k]=int(lag);}
+            for(std::size_t k=0;k<4*es.count;++k)if(!array(matrix->getReference(int(k)),es.matrix[k]))return {};
+        }
+    }else if(r.hasProperty("finish")||r.hasProperty("echo_transfer"))return {};
     std::string error;if(!validate(state,error))return {};return state;
 }
 }
