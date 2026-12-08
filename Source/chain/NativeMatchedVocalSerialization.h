@@ -18,13 +18,37 @@ inline bool field(const juce::var& v,const char* key,double& out){return number(
 inline bool optional(const juce::var& v,const char* key,double& out){return !v.hasProperty(key)||field(v,key,out);}
 template<class T,std::size_t N>bool array(const juce::var& value,std::array<T,N>& out){const auto* a=value.getArray();if(!a||a->size()!=int(N))return false;for(std::size_t k=0;k<N;++k){double x;if(!number(a->getReference(int(k)),x))return false;if constexpr(std::is_integral_v<T>){if(x!=std::floor(x)||x<-100000||x>100000)return false;}out[k]=T(x);}return true;}
 inline bool bells(const juce::var& value,std::array<skellcore::matched::Bell,8>& out,int& count){const auto* a=value.getArray();if(!a||a->size()>8)return false;count=a->size();for(int k=0;k<count;++k){std::array<double,3> row{};if(!array(a->getReference(k),row))return false;out[k]={row[0],row[1],row[2]};}return true;}
+inline bool historicalFinish(const juce::var& f,skellcore::matched::HistoricalFinishSettings& fs){
+    if(!f.isObject())return false;
+    fs.enabled=true;const auto post=f.getProperty("post_enabled",{});if(!post.isBool())return false;fs.postEnabled=bool(post);
+    auto readEq=[](const juce::var& value,std::vector<float>& out){const auto* a=value.getArray();if(!a||a->size()>513)return false;out.resize(std::size_t(a->size()));for(int i=0;i<a->size();++i){double x=0;if(!number(a->getReference(i),x)||x<-8||x>8)return false;out[std::size_t(i)]=float(x);}return true;};
+    return readEq(f.getProperty("pre_eq",{}),fs.preEq)&&readEq(f.getProperty("post_eq",{}),fs.postEq)&&array(f.getProperty("weights",{}),fs.weights)&&field(f,"strength",fs.strength)&&field(f,"side_db",fs.sideDb)&&field(f,"clip",fs.clip)&&field(f,"output_db",fs.outputDb)&&field(f,"limit_db",fs.limitDb)&&field(f,"release_ms",fs.releaseMs);
+}
+inline bool cascadeNodes(const juce::var& v,std::vector<skellcore::matched::HistoricalNodeSettings>& nodes){
+    using namespace skellcore::matched;
+    const auto* a=v.getArray();if(!a||a->size()<1||a->size()>12)return false;
+    nodes.resize(std::size_t(a->size()));
+    auto vec=[](const juce::var& value,std::vector<double>& out){const auto* arr=value.getArray();if(!arr||arr->size()<2||arr->size()>8)return false;out.resize(std::size_t(arr->size()));for(int k=0;k<arr->size();++k)if(!number(arr->getReference(k),out[std::size_t(k)]))return false;return true;};
+    for(int i=0;i<a->size();++i){const auto j=a->getReference(i);auto& n=nodes[std::size_t(i)];double ia=0,ib=0;
+        if(!j.isObject()||!field(j,"a",ia)||ia!=std::floor(ia)||ia<0||ia>i||!optional(j,"b",ib)||ib!=std::floor(ib)||ib<0||ib>i||!field(j,"trim_db",n.trimDb)||!field(j,"limit_db",n.limitDb))return false;
+        n.a=int(ia);n.b=int(ib);const auto kind=j.getProperty("kind",{}).toString();
+        if(kind=="correction"){n.kind=HistoricalNodeKind::correction;if(!historicalFinish(j.getProperty("finish",{}),n.correction))return false;}
+        else if(kind=="curve"){n.kind=HistoricalNodeKind::curve;if(!field(j,"ms",n.ms)||!vec(j.getProperty("knots",{}),n.knots)||!vec(j.getProperty("values",{}),n.values)||!array(j.getProperty("eq",{}),n.eq)||!field(j,"side_db",n.sideDb)||!field(j,"threshold",n.threshold)||!field(j,"ratio",n.ratio))return false;}
+        else if(kind=="envelope"){n.kind=HistoricalNodeKind::envelope;if(!array(j.getProperty("weights",{}),n.weights)||!field(j,"strength",n.strength)||!field(j,"smooth_ms",n.smoothMs)||!array(j.getProperty("eq",{}),n.eq)||!field(j,"side_db",n.sideDb)||!field(j,"threshold",n.threshold)||!field(j,"slope",n.slope))return false;}
+        else if(kind=="blend"||kind=="preserve"){n.kind=kind=="blend"?HistoricalNodeKind::blend:HistoricalNodeKind::preserve;if(!field(j,"mix",n.mix)||!field(j,"guard",n.guard)||!field(j,"threshold",n.threshold)||!optional(j,"align_db",n.alignDb)||!optional(j,"expansion",n.expansion))return false;}
+        else if(kind=="gain")n.kind=HistoricalNodeKind::gain;else return false;
+    }
+    return true;
+}
+
 }
 inline std::optional<State> decode(int type,const juce::String& text){
     using namespace jsonDetail;if(type!=59||!bounded(text))return {};
     const auto root=juce::JSON::parse(text);if(!root.isObject())return {};
     const auto schema=root.getProperty("schema",{}).toString();
-    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"){
-        const auto r=root.getProperty("recipe",{});if(!r.isObject())return {};
+    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"||schema=="skell.native-vocal-cascade.v1"){
+        const bool cascade=schema=="skell.native-vocal-cascade.v1";
+        const auto whole=root.getProperty("recipe",{});const auto r=cascade?whole.getProperty("root",{}):whole;if(!r.isObject())return {};
         double k=0,lead=0,n=0,rate=0;
         if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>2||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
         auto model=std::make_shared<skellcore::matched::HistoricalModelSettings>();model->kind=int(k);model->lead=int(lead);
@@ -35,14 +59,12 @@ inline std::optional<State> decode(int type,const juce::String& text){
         juce::MemoryOutputStream buffer;if(!juce::Base64::convertFromBase64(buffer,str)||buffer.getDataSize()!=bytes||juce::Base64::toBase64(buffer.getData(),bytes)!=str)return {};
         const auto* data=static_cast<const unsigned char*>(buffer.getData());model->taps.resize(bytes/4);
         for(std::size_t i=0;i<model->taps.size();++i){std::uint32_t v=std::uint32_t(data[4*i])|(std::uint32_t(data[4*i+1])<<8)|(std::uint32_t(data[4*i+2])<<16)|(std::uint32_t(data[4*i+3])<<24);std::memcpy(&model->taps[i],&v,4);}
-        if(schema=="skell.native-vocal-model.v2"){
-            const auto f=r.getProperty("finish",{});if(!f.isObject())return {};
-            auto& fs=model->finish;fs.enabled=true;
-            const auto post=f.getProperty("post_enabled",{});if(!post.isBool())return {};fs.postEnabled=bool(post);
-            auto readEq=[](const juce::var& value,std::vector<float>& out){const auto* a=value.getArray();if(!a||a->size()>513)return false;out.resize(std::size_t(a->size()));for(int i=0;i<a->size();++i){double x=0;if(!number(a->getReference(i),x)||x<-8||x>8)return false;out[std::size_t(i)]=float(x);}return true;};
-            if(!readEq(f.getProperty("pre_eq",{}),fs.preEq)||!readEq(f.getProperty("post_eq",{}),fs.postEq)||!array(f.getProperty("weights",{}),fs.weights)||!field(f,"strength",fs.strength)||!field(f,"side_db",fs.sideDb)||!field(f,"clip",fs.clip)||!field(f,"output_db",fs.outputDb)||!field(f,"limit_db",fs.limitDb)||!field(f,"release_ms",fs.releaseMs))return {};
+        if(schema=="skell.native-vocal-model.v2"||cascade){
+            if(!historicalFinish(r.getProperty("finish",{}),model->finish))return {};
         }else if(r.hasProperty("finish"))return {};
-        State state;state.historical=std::move(model);state.json=text.toStdString();std::string error;if(!validate(state,error))return {};return state;
+        State state;
+        if(cascade){auto graph=std::make_shared<skellcore::matched::HistoricalCascadeSettings>();graph->root=std::move(*model);if(!cascadeNodes(whole.getProperty("nodes",{}),graph->nodes))return {};state.cascade=std::move(graph);}else state.historical=std::move(model);
+        state.json=text.toStdString();std::string error;if(!validate(state,error))return {};return state;
     }
     if(text.getNumBytesAsUTF8()>24000)return {};
     if(schema!="skell.native-vocal-style.v1"&&schema!="skell.native-vocal-style.v2"&&schema!="skell.native-vocal-style.v3")return {};
