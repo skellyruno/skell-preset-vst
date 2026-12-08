@@ -36,6 +36,12 @@ inline bool cascadeNodes(const juce::var& v,std::vector<skellcore::matched::Hist
         else if(kind=="curve"){n.kind=HistoricalNodeKind::curve;if(!field(j,"ms",n.ms)||!vec(j.getProperty("knots",{}),n.knots)||!vec(j.getProperty("values",{}),n.values)||!array(j.getProperty("eq",{}),n.eq)||!field(j,"side_db",n.sideDb)||!field(j,"threshold",n.threshold)||!field(j,"ratio",n.ratio))return false;}
         else if(kind=="envelope"){n.kind=HistoricalNodeKind::envelope;if(!array(j.getProperty("weights",{}),n.weights)||!field(j,"strength",n.strength)||!field(j,"smooth_ms",n.smoothMs)||!array(j.getProperty("eq",{}),n.eq)||!field(j,"side_db",n.sideDb)||!field(j,"threshold",n.threshold)||!field(j,"slope",n.slope))return false;}
         else if(kind=="blend"||kind=="preserve"){n.kind=kind=="blend"?HistoricalNodeKind::blend:HistoricalNodeKind::preserve;if(!field(j,"mix",n.mix)||!field(j,"guard",n.guard)||!field(j,"threshold",n.threshold)||!optional(j,"align_db",n.alignDb)||!optional(j,"expansion",n.expansion))return false;}
+        else if(kind=="band"){
+            n.kind=HistoricalNodeKind::band;auto& cfg=n.band;const auto ms=j.getProperty("mid_side",{});if(!ms.isBool())return false;cfg.midSide=bool(ms);
+            if(!field(j,"strength",cfg.strength)||!field(j,"smooth_ms",cfg.smoothMs)||!optional(j,"ms",cfg.ms)||!optional(j,"side_strength",cfg.sideStrength)||!optional(j,"side_db",cfg.sideDb)||!optional(j,"threshold",cfg.threshold)||!optional(j,"slope",cfg.slope))return false;
+            const auto co=j.getProperty("coefficients",{});const auto* arr=co.getArray();if(!arr||arr->size()!=(cfg.midSide?5:4))return false;
+            for(int z=0;z<arr->size();++z){if(cfg.midSide){const auto* ch=arr->getReference(z).getArray();if(!ch||ch->size()!=2)return false;for(int k=0;k<2;++k)if(!array(ch->getReference(k),cfg.stereo[std::size_t(z)][k]))return false;}else if(!array(arr->getReference(z),cfg.linked[std::size_t(z)]))return false;}
+        }
         else if(kind=="gain")n.kind=HistoricalNodeKind::gain;else return false;
     }
     return true;
@@ -50,7 +56,7 @@ inline std::optional<State> decode(int type,const juce::String& text){
         const bool cascade=schema=="skell.native-vocal-cascade.v1";
         const auto whole=root.getProperty("recipe",{});const auto r=cascade?whole.getProperty("root",{}):whole;if(!r.isObject())return {};
         double k=0,lead=0,n=0,rate=0;
-        if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>2||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
+        if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>(cascade?4:2)||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
         auto model=std::make_shared<skellcore::matched::HistoricalModelSettings>();model->kind=int(k);model->lead=int(lead);
         if(!field(r,"output_db",model->outputDb)||!field(r,"side_db",model->sideDb)||!field(r,"slope",model->slope)||!field(r,"threshold",model->threshold)||!optional(r,"limit_db",model->limitDb)||!optional(r,"release_ms",model->releaseMs))return {};
         const auto encoded=r.getProperty("coefficients_f32le",{});if(!encoded.isString())return {};
