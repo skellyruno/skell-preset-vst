@@ -100,9 +100,13 @@ inline std::optional<State> decode(int type,const juce::String& text){
     using namespace jsonDetail;if(type!=59||!bounded(text))return {};
     const auto root=juce::JSON::parse(text);if(!root.isObject())return {};
     const auto schema=root.getProperty("schema",{}).toString();
-    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"||schema=="skell.native-vocal-cascade.v1"||schema=="skell.native-vocal-cascade.v2"||schema=="skell.native-vocal-cascade.v3"||schema=="skell.native-vocal-cascade.v4"){
-        const bool tail=schema=="skell.native-vocal-cascade.v4";const bool spectral=tail||schema=="skell.native-vocal-cascade.v3";const bool wet=schema=="skell.native-vocal-cascade.v2";const bool cascade=spectral||wet||schema=="skell.native-vocal-cascade.v1";
-        const auto whole=root.getProperty("recipe",{});const auto r=cascade?whole.getProperty("root",{}):whole;if(!r.isObject())return {};
+    if(root.getProperty("recipe",{}).hasProperty("peak_projection_db")&&schema!="skell.native-vocal-cascade.v6")return {};
+    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"||schema=="skell.native-vocal-cascade.v1"||schema=="skell.native-vocal-cascade.v2"||schema=="skell.native-vocal-cascade.v3"||schema=="skell.native-vocal-cascade.v4"||schema=="skell.native-vocal-cascade.v6"){
+        const bool tail=schema=="skell.native-vocal-cascade.v4";const bool projected=schema=="skell.native-vocal-cascade.v6";const bool spectral=tail||projected||schema=="skell.native-vocal-cascade.v3";const bool wet=schema=="skell.native-vocal-cascade.v2";const bool cascade=spectral||wet||schema=="skell.native-vocal-cascade.v1";
+        const auto whole=root.getProperty("recipe",{});
+        // Reject unsupported wet/serial fields rather than silently degrading a v6 recipe.
+        if(projected){const auto* obj=whole.getDynamicObject();if(!obj)return {};const auto& props=obj->getProperties();for(int propIndex=0;propIndex<props.size();++propIndex){const auto key=props.getName(propIndex);if(key!=juce::Identifier("root")&&key!=juce::Identifier("nodes")&&key!=juce::Identifier("peak_projection_db"))return {};}}
+        const auto r=cascade?whole.getProperty("root",{}):whole;if(!r.isObject())return {};
         double k=0,lead=0,n=0,rate=0;
         if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>(cascade?4:2)||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
         auto model=std::make_shared<skellcore::matched::HistoricalModelSettings>();model->kind=int(k);model->lead=int(lead);
@@ -117,7 +121,9 @@ inline std::optional<State> decode(int type,const juce::String& text){
             if(!historicalFinish(r.getProperty("finish",{}),model->finish))return {};
         }else if(r.hasProperty("finish"))return {};
         State state;
-        if(cascade){auto graph=std::make_shared<skellcore::matched::HistoricalCascadeSettings>();graph->root=std::move(*model);if(wet?!historicalWet(whole.getProperty("wet",{}),graph->wet):whole.hasProperty("wet"))return {};const bool hasPost=whole.hasProperty("post_wet");
+        if(cascade){auto graph=std::make_shared<skellcore::matched::HistoricalCascadeSettings>();graph->root=std::move(*model);
+            if(projected&&(!field(whole,"peak_projection_db",graph->projectionDb)||!skellcore::matched::in(graph->projectionDb,-6.,-1.)))return {};
+            if(wet?!historicalWet(whole.getProperty("wet",{}),graph->wet):whole.hasProperty("wet"))return {};const bool hasPost=whole.hasProperty("post_wet");
             if(hasPost&&(!tail||!historicalWet(whole.getProperty("post_wet",{}),graph->postWet)||!graph->postWet.modulation||graph->postWet.echo.count!=0))return {};
             if(!cascadeNodes(whole.getProperty("nodes",{}),graph->nodes,spectral,tail))return {};
             if(tail&&!hasPost&&std::none_of(graph->nodes.begin(),graph->nodes.end(),[](const auto& n){

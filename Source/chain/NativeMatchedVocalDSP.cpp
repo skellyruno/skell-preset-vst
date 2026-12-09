@@ -1,6 +1,7 @@
 #include "NativeMatchedVocalDSP.h"
 #include "SkellFlangusAdapter.h"
 #include "FullReverbRef.h"
+#include <SkellCore/backends/vocal/PeakProjection4x.h>
 #include <type_traits>
 namespace skellpreset::nativeMatch {
 namespace {
@@ -28,15 +29,16 @@ struct Room {
 };
 template<class Model>struct Historical final:Engine {
     Model model;
+    std::unique_ptr<skellcore::matched::PeakProjection4x> peakProjection;
     double pole=.001;float inputGain=1,outputGain=1;
-    template<class Settings>bool init(double rate,const Settings& s){pole=-std::expm1(-1/(rate*.02));if constexpr(std::is_same_v<Model,skellcore::matched::HistoricalCascade>){if(s.wet.modulation)model.setModulation(std::make_unique<HistoricalMod>());if(s.postWet.modulation)model.setPostModulation(std::make_unique<HistoricalMod>());}return model.prepare(rate,s);}
+    template<class Settings>bool init(double rate,const Settings& s){pole=-std::expm1(-1/(rate*.02));if constexpr(std::is_same_v<Model,skellcore::matched::HistoricalCascade>){if(s.wet.modulation)model.setModulation(std::make_unique<HistoricalMod>());if(s.postWet.modulation)model.setPostModulation(std::make_unique<HistoricalMod>());if(s.projectionDb!=0.){peakProjection=std::make_unique<skellcore::matched::PeakProjection4x>();if(!peakProjection->prepare(s.projectionDb))return false;}}return model.prepare(rate,s);}
     int latency()const noexcept override{return model.latency();}
-    void reset()noexcept override{model.reset();inputGain=outputGain=1;}
+    void reset()noexcept override{model.reset();if(peakProjection)peakProjection->reset();inputGain=outputGain=1;}
     void process(float* l,float* r,int n,double,const float* p)noexcept override {
         if(!l||!r||l==r||n<0)return;
         auto unit=[&](int i){return p&&std::isfinite(p[i])?std::clamp(p[i],0.f,1.f):.5f;};
         const float input=float(std::pow(10.,(unit(0)-.5)*36/20)),output=float(std::pow(10.,(unit(4)-.5)*24/20));
-        for(int i=0;i<n;++i){inputGain+=float(pole*(input-inputGain));outputGain+=float(pole*(output-outputGain));l[i]*=inputGain;r[i]*=inputGain;model.process(l[i],r[i]);l[i]*=outputGain;r[i]*=outputGain;}
+        for(int i=0;i<n;++i){inputGain+=float(pole*(input-inputGain));outputGain+=float(pole*(output-outputGain));l[i]*=inputGain;r[i]*=inputGain;model.process(l[i],r[i]);l[i]*=outputGain;r[i]*=outputGain;if(peakProjection){const auto y=peakProjection->process(l[i],r[i]);l[i]=y[0];r[i]=y[1];}}
     }
 };
 struct Vocal final:Engine {
