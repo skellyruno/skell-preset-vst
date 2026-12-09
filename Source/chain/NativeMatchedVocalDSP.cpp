@@ -1,6 +1,7 @@
 #include "NativeMatchedVocalDSP.h"
 #include "SkellFlangusAdapter.h"
 #include "FullReverbRef.h"
+#include <type_traits>
 namespace skellpreset::nativeMatch {
 namespace {
 struct Mod {
@@ -8,6 +9,12 @@ struct Mod {
     bool prepare(double rate,const std::array<int,8>& p){return std::floor(rate)==rate&&adapter.prepare(int(rate),p,true);}
     void reset()noexcept{adapter.reset();}
     void process(float* l,float* r,int n)noexcept{adapter.process(l,r,n);}
+};
+struct HistoricalMod final:skellcore::matched::HistoricalWetModulation {
+    Mod mod;
+    bool prepare(int rate,const std::array<int,8>& p)override{return mod.prepare(rate,p);}
+    void reset()noexcept override{mod.reset();}
+    void process(float* l,float* r,int n)noexcept override{mod.process(l,r,n);}
 };
 struct Room {
     gl::fullrev::StudioReverb effect;gl::fullrev::StudioKnobs knobs;
@@ -22,7 +29,7 @@ struct Room {
 template<class Model>struct Historical final:Engine {
     Model model;
     double pole=.001;float inputGain=1,outputGain=1;
-    template<class Settings>bool init(double rate,const Settings& s){pole=-std::expm1(-1/(rate*.02));return model.prepare(rate,s);}
+    template<class Settings>bool init(double rate,const Settings& s){pole=-std::expm1(-1/(rate*.02));if constexpr(std::is_same_v<Model,skellcore::matched::HistoricalCascade>){if(s.wet.modulation)model.setModulation(std::make_unique<HistoricalMod>());}return model.prepare(rate,s);}
     int latency()const noexcept override{return model.latency();}
     void reset()noexcept override{model.reset();inputGain=outputGain=1;}
     void process(float* l,float* r,int n,double,const float* p)noexcept override {

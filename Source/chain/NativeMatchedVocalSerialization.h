@@ -24,6 +24,37 @@ inline bool historicalFinish(const juce::var& f,skellcore::matched::HistoricalFi
     auto readEq=[](const juce::var& value,std::vector<float>& out){const auto* a=value.getArray();if(!a||a->size()>513)return false;out.resize(std::size_t(a->size()));for(int i=0;i<a->size();++i){double x=0;if(!number(a->getReference(i),x)||x<-8||x>8)return false;out[std::size_t(i)]=float(x);}return true;};
     return readEq(f.getProperty("pre_eq",{}),fs.preEq)&&readEq(f.getProperty("post_eq",{}),fs.postEq)&&array(f.getProperty("weights",{}),fs.weights)&&field(f,"strength",fs.strength)&&field(f,"side_db",fs.sideDb)&&field(f,"clip",fs.clip)&&field(f,"output_db",fs.outputDb)&&field(f,"limit_db",fs.limitDb)&&field(f,"release_ms",fs.releaseMs);
 }
+inline bool historicalWet(const juce::var& v,skellcore::matched::HistoricalWetSettings& w){
+    if(!v.isObject())return false;
+    w.enabled=true;
+    if(!array(v.getProperty("dynamics",{}),w.dynamics)||!field(v,"trim_db",w.trimDb)||!field(v,"ceiling_db",w.ceilingDb)||!field(v,"side_db",w.sideDb)||!field(v,"serial_trim_db",w.serialTrimDb)||!field(v,"echo_trim_db",w.echoTrimDb))return false;
+    const auto eqValue=v.getProperty("eq",{});const auto* eq=eqValue.getArray();if(!eq||eq->size()>513)return false;
+    for(const auto& item:*eq){double x;if(!number(item,x)||x<-8||x>8)return false;w.eq.push_back(float(x));}
+    const auto legacy=v.getProperty("legacy",true);if(!legacy.isBool())return false;w.legacy=bool(legacy);
+    if(v.hasProperty("modulation")){
+        const auto m=v.getProperty("modulation",{});double frames=0;w.modulation=true;
+        if(v.hasProperty("serial")||!m.isObject()||!array(m.getProperty("raw",{}),w.raw)||!field(m,"preroll_frames",frames)||frames!=std::floor(frames)||frames<0||frames>8*44100||!field(m,"wet",w.wetMix))return false;
+        w.prerollFrames=int(frames);
+    }else{
+    const auto r=v.getProperty("serial",{});double n=0,lead=0;
+    if(!r.isObject()||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128)return false;
+    w.serial.kind=0;w.serial.lead=int(lead);
+    const std::size_t bytes=std::size_t(n)*16;const auto encoded=r.getProperty("coefficients_f32le",{});if(!encoded.isString())return false;
+    const auto str=encoded.toString();if(str.length()!=int(4*((bytes+2)/3)))return false;
+    juce::MemoryOutputStream buf;if(!juce::Base64::convertFromBase64(buf,str)||buf.getDataSize()!=bytes||juce::Base64::toBase64(buf.getData(),bytes)!=str)return false;
+    const auto* data=static_cast<const unsigned char*>(buf.getData());w.serial.taps.resize(bytes/4);
+    for(std::size_t i=0;i<w.serial.taps.size();++i){std::uint32_t bits=std::uint32_t(data[4*i])|(std::uint32_t(data[4*i+1])<<8)|(std::uint32_t(data[4*i+2])<<16)|(std::uint32_t(data[4*i+3])<<24);std::memcpy(&w.serial.taps[i],&bits,4);}
+    }
+    if(v.hasProperty("echo")){
+        const auto e=v.getProperty("echo",{});double rate=0;
+        if(!e.isObject()||!field(e,"rate",rate)||rate!=std::floor(rate)||rate<32000||rate>192000)return false;
+        w.echo.rate=int(rate);const auto l=e.getProperty("lags",{}),m=e.getProperty("matrix",{});const auto* lags=l.getArray();const auto* matrix=m.getArray();
+        if(!lags||lags->size()<1||lags->size()>6||!matrix||matrix->size()!=4*lags->size())return false;
+        w.echo.count=std::size_t(lags->size());for(std::size_t k=0;k<w.echo.count;++k){double lag;if(!number(lags->getReference(int(k)),lag)||lag!=std::floor(lag)||lag<0||lag>2.2*rate)return false;w.echo.lags[k]=int(lag);}
+        for(std::size_t k=0;k<4*w.echo.count;++k)if(!array(matrix->getReference(int(k)),w.echo.matrix[k]))return false;
+    }
+    return skellcore::matched::validHistoricalWet(w);
+}
 inline bool cascadeNodes(const juce::var& v,std::vector<skellcore::matched::HistoricalNodeSettings>& nodes){
     using namespace skellcore::matched;
     const auto* a=v.getArray();if(!a||a->size()<1||a->size()>12)return false;
@@ -52,8 +83,8 @@ inline std::optional<State> decode(int type,const juce::String& text){
     using namespace jsonDetail;if(type!=59||!bounded(text))return {};
     const auto root=juce::JSON::parse(text);if(!root.isObject())return {};
     const auto schema=root.getProperty("schema",{}).toString();
-    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"||schema=="skell.native-vocal-cascade.v1"){
-        const bool cascade=schema=="skell.native-vocal-cascade.v1";
+    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"||schema=="skell.native-vocal-cascade.v1"||schema=="skell.native-vocal-cascade.v2"){
+        const bool wet=schema=="skell.native-vocal-cascade.v2";const bool cascade=wet||schema=="skell.native-vocal-cascade.v1";
         const auto whole=root.getProperty("recipe",{});const auto r=cascade?whole.getProperty("root",{}):whole;if(!r.isObject())return {};
         double k=0,lead=0,n=0,rate=0;
         if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>(cascade?4:2)||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
@@ -69,7 +100,7 @@ inline std::optional<State> decode(int type,const juce::String& text){
             if(!historicalFinish(r.getProperty("finish",{}),model->finish))return {};
         }else if(r.hasProperty("finish"))return {};
         State state;
-        if(cascade){auto graph=std::make_shared<skellcore::matched::HistoricalCascadeSettings>();graph->root=std::move(*model);if(!cascadeNodes(whole.getProperty("nodes",{}),graph->nodes))return {};state.cascade=std::move(graph);}else state.historical=std::move(model);
+        if(cascade){auto graph=std::make_shared<skellcore::matched::HistoricalCascadeSettings>();graph->root=std::move(*model);if(wet?!historicalWet(whole.getProperty("wet",{}),graph->wet):whole.hasProperty("wet"))return {};if(!cascadeNodes(whole.getProperty("nodes",{}),graph->nodes))return {};state.cascade=std::move(graph);}else state.historical=std::move(model);
         state.json=text.toStdString();std::string error;if(!validate(state,error))return {};return state;
     }
     if(text.getNumBytesAsUTF8()>24000)return {};

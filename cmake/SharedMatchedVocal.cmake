@@ -4,7 +4,7 @@ set(SKELL_MATCH_CORE_SOURCE_DIR "" CACHE PATH "Local SkellCore matched vocal sou
 if(NOT SKELL_MATCH_CORE_SOURCE_DIR)
     FetchContent_Declare(SkellMatchedVocalCore
         GIT_REPOSITORY https://github.com/skellyruno/skellcore-vst-template.git
-        GIT_TAG f8a51cb8dc007bf61241580b0799561e6cc9a9ce
+        GIT_TAG 47c30081d8fe9b79fb13c368dfb4cefa5141efe7
         SOURCE_SUBDIR _matched_vocal_headers_only)
     FetchContent_MakeAvailable(SkellMatchedVocalCore)
     set(SKELL_MATCH_CORE_SOURCE_DIR "${skellmatchedvocalcore_SOURCE_DIR}")
