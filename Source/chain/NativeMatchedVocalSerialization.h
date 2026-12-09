@@ -87,7 +87,7 @@ inline bool cascadeNodes(const juce::var& v,std::vector<skellcore::matched::Hist
             const auto* lags=la.getArray();const auto* mat=co.getArray();
             if(!lags||!mat||lags->size()<1||lags->size()>6||mat->size()!=lags->size()*4)return false;
             n.echo.count=std::size_t(lags->size());
-            for(int k=0;k<lags->size();++k){double v;if(!number(lags->getReference(k),v)||v!=std::floor(v)||v<0||v>97020)return false;n.echo.lags[std::size_t(k)]=int(v);}
+            for(int k=0;k<lags->size();++k){double lag;if(!number(lags->getReference(k),lag)||lag!=std::floor(lag)||lag<0||lag>97020)return false;n.echo.lags[std::size_t(k)]=int(lag);}
             for(int k=0;k<mat->size();++k)if(!array(mat->getReference(k),n.echo.matrix[std::size_t(k)]))return false;
         }
         else if(kind=="gain")n.kind=HistoricalNodeKind::gain;else return false;

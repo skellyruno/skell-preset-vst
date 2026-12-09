@@ -3347,14 +3347,24 @@ static int matchedVocalStateSmoke(const juce::File& file){
     if(skellpreset::package::read(file,doc).failed()||doc.slots[0].slotId!=0||doc.slots[0].type!=59||!doc.slots[0].enabled)return 1;
     const auto recipe=skellpreset::nativeMatch::decode(59,doc.slots[0].nativeMatchState);
     if(!recipe)return 1;
-    // The shared residual saturation adds delay only when drive is nonzero.
-    const int expectedLatency=recipe->historical?recipe->historical->lead:(recipe->settings.direct.drive>0.?20:0);
+    // Compare host PDC to the prepared native graph, not a direct-only
+    // guess. A cascade may also carry root and serial wet latency.
+    std::string referenceError;
+    const auto reference=skellpreset::nativeMatch::prepare(*recipe,44100,256,referenceError);
+    if(!reference){
+        std::fprintf(stderr,"Could not prepare the shared reference engine: %s\n",referenceError.c_str());
+        return 1;
+    }
+    const int expectedLatency=reference->latency();
     auto a=std::make_unique<SkellPresetAudioProcessor>();
     if(a->importPreset(file).failed())return 1;
     juce::MemoryBlock saved;a->getStateInformation(saved);
     auto b=std::make_unique<SkellPresetAudioProcessor>();b->setStateInformation(saved.getData(),int(saved.getSize()));
     auto c=std::make_unique<SkellPresetAudioProcessor>();c->setStateInformation(saved.getData(),int(saved.getSize()));c->setNonRealtime(true);
     a->prepareToPlay(44100,256);b->prepareToPlay(44100,256);c->prepareToPlay(44100,256);
+    std::printf("State diagnostics: bytes=%zu expected=%d live=%d/%d recall=%d/%d offline=%d/%d\n",
+        saved.getSize(),expectedLatency,int(a->slotType(0)),a->getLatencySamples(),
+        int(b->slotType(0)),b->getLatencySamples(),int(c->slotType(0)),c->getLatencySamples());
     if(a->slotType(0)!=59||b->slotType(0)!=59||c->slotType(0)!=59||a->getLatencySamples()!=expectedLatency||b->getLatencySamples()!=expectedLatency||c->getLatencySamples()!=expectedLatency)return 2;
     juce::AudioBuffer<float> x(2,256),y(2,256),z(2,256);juce::MidiBuffer midi;double energy=0;float delta=0;
     for(int block=0;block<100;++block){for(int i=0;i<256;++i){const float v=float(.08*std::sin((block*256+i)*.071));x.setSample(0,i,v);x.setSample(1,i,v*.8f);}y.makeCopyOf(x);z.makeCopyOf(x);a->processBlock(x,midi);b->processBlock(y,midi);c->processBlock(z,midi);
