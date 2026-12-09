@@ -55,7 +55,7 @@ inline bool historicalWet(const juce::var& v,skellcore::matched::HistoricalWetSe
     }
     return skellcore::matched::validHistoricalWet(w);
 }
-inline bool cascadeNodes(const juce::var& v,std::vector<skellcore::matched::HistoricalNodeSettings>& nodes,bool allowSpectral){
+inline bool cascadeNodes(const juce::var& v,std::vector<skellcore::matched::HistoricalNodeSettings>& nodes,bool allowSpectral,bool allowTail=false){
     using namespace skellcore::matched;
     const auto* a=v.getArray();if(!a||a->size()<1||a->size()>12)return false;
     nodes.resize(std::size_t(a->size()));
@@ -80,6 +80,16 @@ inline bool cascadeNodes(const juce::var& v,std::vector<skellcore::matched::Hist
             const auto co=j.getProperty("coefficients",{});const auto* channels=co.getArray();if(!channels||channels->size()!=2)return false;
             for(int ch=0;ch<2;++ch){const auto* bands=channels->getReference(ch).getArray();if(!bands||bands->size()!=11)return false;for(int b=0;b<11;++b)if(!array(bands->getReference(b),cfg.coefficients[std::size_t(ch)][std::size_t(b)]))return false;}
         }
+        else if(kind=="echo_tail"){
+            if(!allowTail||!optional(j,"duck",n.duck)||!optional(j,"duck_threshold",n.duckThreshold)||!optional(j,"duck_release",n.duckRelease))return false;
+            n.kind=HistoricalNodeKind::echoTail;
+            const auto la=j.getProperty("lags",{}),co=j.getProperty("matrix",{});
+            const auto* lags=la.getArray();const auto* mat=co.getArray();
+            if(!lags||!mat||lags->size()<1||lags->size()>6||mat->size()!=lags->size()*4)return false;
+            n.echo.count=std::size_t(lags->size());
+            for(int k=0;k<lags->size();++k){double v;if(!number(lags->getReference(k),v)||v!=std::floor(v)||v<0||v>97020)return false;n.echo.lags[std::size_t(k)]=int(v);}
+            for(int k=0;k<mat->size();++k)if(!array(mat->getReference(k),n.echo.matrix[std::size_t(k)]))return false;
+        }
         else if(kind=="gain")n.kind=HistoricalNodeKind::gain;else return false;
     }
     return true;
@@ -90,8 +100,8 @@ inline std::optional<State> decode(int type,const juce::String& text){
     using namespace jsonDetail;if(type!=59||!bounded(text))return {};
     const auto root=juce::JSON::parse(text);if(!root.isObject())return {};
     const auto schema=root.getProperty("schema",{}).toString();
-    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"||schema=="skell.native-vocal-cascade.v1"||schema=="skell.native-vocal-cascade.v2"||schema=="skell.native-vocal-cascade.v3"){
-        const bool spectral=schema=="skell.native-vocal-cascade.v3";const bool wet=schema=="skell.native-vocal-cascade.v2";const bool cascade=spectral||wet||schema=="skell.native-vocal-cascade.v1";
+    if(schema=="skell.native-vocal-model.v1"||schema=="skell.native-vocal-model.v2"||schema=="skell.native-vocal-cascade.v1"||schema=="skell.native-vocal-cascade.v2"||schema=="skell.native-vocal-cascade.v3"||schema=="skell.native-vocal-cascade.v4"){
+        const bool tail=schema=="skell.native-vocal-cascade.v4";const bool spectral=tail||schema=="skell.native-vocal-cascade.v3";const bool wet=schema=="skell.native-vocal-cascade.v2";const bool cascade=spectral||wet||schema=="skell.native-vocal-cascade.v1";
         const auto whole=root.getProperty("recipe",{});const auto r=cascade?whole.getProperty("root",{}):whole;if(!r.isObject())return {};
         double k=0,lead=0,n=0,rate=0;
         if(!field(r,"kind",k)||k!=std::floor(k)||k<0||k>(cascade?4:2)||!field(r,"lead",lead)||lead!=std::floor(lead)||lead<0||lead>128||!field(r,"taps",n)||n!=std::floor(n)||n<1||n>16512||!field(r,"rate",rate)||rate!=44100)return {};
@@ -107,7 +117,13 @@ inline std::optional<State> decode(int type,const juce::String& text){
             if(!historicalFinish(r.getProperty("finish",{}),model->finish))return {};
         }else if(r.hasProperty("finish"))return {};
         State state;
-        if(cascade){auto graph=std::make_shared<skellcore::matched::HistoricalCascadeSettings>();graph->root=std::move(*model);if(wet?!historicalWet(whole.getProperty("wet",{}),graph->wet):whole.hasProperty("wet"))return {};if(!cascadeNodes(whole.getProperty("nodes",{}),graph->nodes,spectral))return {};state.cascade=std::move(graph);}else state.historical=std::move(model);
+        if(cascade){auto graph=std::make_shared<skellcore::matched::HistoricalCascadeSettings>();graph->root=std::move(*model);if(wet?!historicalWet(whole.getProperty("wet",{}),graph->wet):whole.hasProperty("wet"))return {};const bool hasPost=whole.hasProperty("post_wet");
+            if(hasPost&&(!tail||!historicalWet(whole.getProperty("post_wet",{}),graph->postWet)||!graph->postWet.modulation||graph->postWet.echo.count!=0))return {};
+            if(!cascadeNodes(whole.getProperty("nodes",{}),graph->nodes,spectral,tail))return {};
+            if(tail&&!hasPost&&std::none_of(graph->nodes.begin(),graph->nodes.end(),[](const auto& n){
+                return n.kind==skellcore::matched::HistoricalNodeKind::echoTail;
+            }))return {};
+            state.cascade=std::move(graph);}else state.historical=std::move(model);
         state.json=text.toStdString();std::string error;if(!validate(state,error))return {};return state;
     }
     if(text.getNumBytesAsUTF8()>24000)return {};
