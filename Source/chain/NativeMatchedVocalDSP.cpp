@@ -15,6 +15,7 @@ struct HistoricalMod final:skellcore::matched::HistoricalWetModulation {
     Mod mod;
     bool prepare(int rate,const std::array<int,8>& p)override{return mod.prepare(rate,p);}
     void reset()noexcept override{mod.reset();}
+    void resetWithSilentPreroll(int frames)noexcept override{mod.adapter.resetWithSilentPreroll(static_cast<std::uint32_t>(frames));}
     void process(float* l,float* r,int n)noexcept override{mod.process(l,r,n);}
 };
 struct Room {

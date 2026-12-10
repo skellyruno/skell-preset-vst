@@ -4,7 +4,7 @@ if(NOT SKELL_FLANGUS_SOURCE_DIR)
     include(FetchContent)
     FetchContent_Declare(SkellNativeFlangusSource
         GIT_REPOSITORY https://github.com/skellyruno/skell-flang-vst.git
-        GIT_TAG a5e5d9e3ba411c28229824bfd19e3e9362f2cf61
+        GIT_TAG 760dcc357a767ee7055fe9269233d3a21d119c49
         GIT_SHALLOW FALSE
         SOURCE_SUBDIR _native_flangus_source_only)
     FetchContent_MakeAvailable(SkellNativeFlangusSource)
@@ -18,9 +18,9 @@ function(skell_verify_flangus file expected)
         message(FATAL_ERROR "Native Flangus source identity mismatch: ${file}")
     endif()
 endfunction()
-skell_verify_flangus(Flangus.cpp ddc4c62c73778316fec062288391487cbf96b6b490df94342d75dba97c892359)
-skell_verify_flangus(SkellFlangusAdapter.h 080c20c7a54bd443a70735fc01f4f08b8bf4617a9ba4bcf48808f9e079aeed8d)
-skell_verify_flangus(core/FlangusFastDist.h f307be8fb18320e2ad5751f42b5edcfe6f88f9cf68fde27f0444946b6e189874)
+skell_verify_flangus(Flangus.cpp 357d1d5e2759cb70d9f579c67daf3c1bdfa06240a009689efca47d992f1c3ec3)
+skell_verify_flangus(SkellFlangusAdapter.h 561043b89ed5c28ad97997581ff19f8199d2960939a74f4b2cd450b924548097)
+skell_verify_flangus(core/FlangusFastDist.h bf12eec5fba1bb8f4f9d7bfa2117b109d088937c50bcc108220e4b2b50fcb6b0)
 set(_skell_flangus_cpp "${SKELL_FLANGUS_SOURCE_DIR}/Flangus.cpp")
 if(MSVC)
     # Preserve the verified DSP; translate only its compiler-specific annotation.
