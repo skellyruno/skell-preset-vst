@@ -1,0 +1,14 @@
+{
+  "schema": "skell.shared-match-pin.v1",
+  "core_commit": "36047bb64e2a51402832b55a587ef4efea6498d8",
+  "git_blobs": {
+    "__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "instant_style.py": "3d24b257ee327968f58734b4977fb4f5b0b78e2e",
+    "instant_search.py": "068d0e1d260d603d183f0dbfe8eb78dd1eca76fc",
+    "chain_diagnosis.py": "0c0e1bb611f98cfeac03efec0934f515026149a2",
+    "handoff.py": "f4fc67cb32f20cbd670b5295d591b7f6cd531f58",
+    "native_quality.py": "7dd86beb008ebd8f44964b8bae1a4ff510ada00b",
+    "native_echo.py": "4af06c882ac8e7503ac2b6f655146b47d7e08fff",
+    "native_stereo.py": "8db872304e031c90f1104b1aa85d7d1fc4ea18db"
+  }
+}

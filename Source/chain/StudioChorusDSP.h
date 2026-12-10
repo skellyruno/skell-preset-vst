@@ -9,6 +9,7 @@
 // current 4 normalized parameters onto the Studio chorus settings.
 // Distributing the combined code requires GPL-3.0-or-later compliance.
 // No allocations, table creation, locks or trigonometry in process().
+#include "PreparedBuffer.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,6 +21,7 @@ class Chorus final {
 public:
     static constexpr int parameterCount=12;
     static constexpr std::size_t lineSize=4096;
+    static constexpr std::size_t rawLineSize=8192;
     using Values=std::array<int,parameterCount>;
     static constexpr Values defaults{
         512,2250,341,1500,2500,3500,23,0,0,0,2500,0
@@ -28,17 +30,22 @@ public:
         1024,5000,1024,5000,5000,5000,1024,1024,1024,100,5000,1024
     };
 
-    void prepare(double sampleRate) noexcept {
+    void prepare(double sampleRate) {
         rate_=(std::uint32_t)std::clamp(std::isfinite(sampleRate)?
             sampleRate:48000.,8000.,192000.);
+        // A full raw delay + modulation is at most 35 ms. At <=96 kHz
+        // that fits the 4096-sample ring with interpolation margin. At higher
+        // rates reserve 8192, so switching mode in the callback never allocates.
+        const std::size_t count=rate_<=96000u?lineSize:rawLineSize;
+        for(auto& side:line_)skellpreset::dsp::prepareZeroed(side,count);
         (void)tables(); // Initialize LFO lookup outside process(), once.
-        applied_=defaults;
+        extended_=false;activeMask_=mask;applied_=defaults;
         configure();
         seed_=0;
         reset();
     }
     void reset() noexcept {
-        for(auto& side:line_)side.fill(0.f);
+        for(auto& side:line_)std::fill(side.begin(),side.end(),0.f);
         low_.fill(0.f);
         previous_.fill(0.f);
         write_=0;
@@ -56,6 +63,27 @@ public:
         }
     }
     const Values& raw() const noexcept {return applied_;}
+    // Legacy mode retains the historical 4096-sample ring exactly. Imported
+    // raw settings can request 30ms base + modulation at 192kHz.
+    void setExtended(bool enabled) noexcept {
+        if(extended_==enabled)return;
+        extended_=enabled;activeMask_=extended_&&rate_>96000u?8191u:mask;reset();
+    }
+    std::size_t reservedSamples() const noexcept {return line_[0].capacity()+line_[1].capacity();}
+    static Values rawFromNormalized(const std::array<float,16>& p) noexcept {
+        Values v{};for(std::size_t i=0;i<v.size();++i)
+            v[i]=static_cast<int>(std::lround(std::clamp(std::isfinite(p[i])?p[i]:0.f,0.f,1.f)*maxima[i]));
+        return v;
+    }
+    // Worker-only seek on a freshly prepared, silent engine. Equivalent to
+    // processing this many zero frames at the configured controls, without
+    // replaying an arbitrarily long silent prefix. Unsigned wrap is the LFO
+    // accumulator's normal behavior. Never use to skip non-silent history.
+    void advanceInitialSilence(std::uint64_t frames) noexcept {
+        for(std::size_t k=0;k<phase_.size();++k)
+            phase_[k]+=static_cast<std::uint32_t>(frames*work_.step[k]);
+        const auto ring=ringMask();write_=(write_+static_cast<std::size_t>(frames&ring))&ring;
+    }
     // Preset's existing four automated controls: rate Hz, depth ms,
     // voice richness, stereo width. Map to the three Studio LFOs.
     // The global slot wet knob remains the output dry/wet control.
@@ -91,6 +119,7 @@ public:
             if(!std::isfinite(x)||std::abs(x)<1.e-20f)return 0.f;
             return std::clamp(x,-8.f,8.f);
         };
+        if(line_[0].empty())return {safe(left),safe(right)};
         const std::array<float,2> x{(float)((double)safe(left)*.7),
                                      (float)((double)safe(right)*.7)};
         std::array<std::array<std::uint32_t,3>,2> offsets{};
@@ -120,7 +149,7 @@ public:
             output[i]=safe(y);
             if(std::abs(low_[i])<1.e-11f)low_[i]=0.f;
         }
-        write_=(write_+1)&mask;
+        write_=(write_+1)&ringMask();
         return output;
     }
 private:
@@ -136,7 +165,10 @@ private:
     Values applied_=defaults;
     std::array<std::uint32_t,3> phase_{};
     std::array<float,2> low_{},previous_{};
-    std::array<std::array<float,lineSize>,2> line_{};
+    std::array<std::vector<float>,2> line_{};
+    bool extended_=false;
+    std::uint32_t activeMask_=mask;
+    std::uint32_t ringMask() const noexcept {return activeMask_;}
     std::size_t write_=0;
     static const std::array<std::array<std::uint32_t,lineSize>,4>&
     tables() noexcept {
@@ -166,11 +198,12 @@ private:
         return std::clamp((float)((double)raw/(double)maxima[(size_t)index]),
                           0.f,1.f);
     }
-    static float read(const std::array<float,lineSize>& line,
-                      std::uint32_t sample) noexcept {
-        const auto j=(size_t)((sample>>12)&mask);
+    float read(const std::vector<float>& line,
+                      std::uint32_t sample) const noexcept {
+        const auto ring=ringMask();
+        const auto j=(size_t)((sample>>12)&ring);
         const auto frac=sample&mask;
-        const float a=line[j],d=line[(j+1)&mask]-a;
+        const float a=line[j],d=line[(j+1)&ring]-a;
         return (float)((double)a+(double)d*(double)frac*(1./4096.));
     }
     void configure() noexcept {
