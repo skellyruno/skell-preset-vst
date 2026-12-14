@@ -1,0 +1,7 @@
+# R1.2 private Sound Match integration
+
+R1.2 research checkpoint has 28 distinct native research packages plus preserved versions. Twenty exact archived pairs were audited; eight unpaired packages unchanged. All selected packages are schema 2. Do not publish fitted payloads or overwrite any approved/factory preset. Ten calibrated float candidates exceed estimated 0 dBTP and are audition-only.
+
+New append-only staging helper validates distinct research IDs, file hashes, payload size, decoder hash and exact base catalog Git blob. Use only with private build-time SKELL_ARTIST_BANK_FILE and recovered Sound Match native_package_io decoder. Manifest pinned to generation 121 and blob 4db47a0237cc3230cddedf72a71a7ca495b2d2f6. Seven local tests passed using the recovered decoder on PYTHONPATH. All 28 actual packages staged against a representative one-entry base without changing its existing row. Full 39-entry bank assembly, native ArtistBank.sync, Windows build and FL Studio remain unverified. No private payload committed.
+
+Live Match and research share DSP and package format, not the complete optimizer. LiveMatchOptimizer.h reference target overrides the earlier 4 dB cap at line 356; final training gain currently uses active RMS and peak limit, and reference acceptance allows 2 dB RMS error. Integrated LU calibration and quiet/active gate guards need integration into C++ Live Match with native regression coverage. No C++ optimizer change in this commit.
