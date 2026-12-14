@@ -1,6 +1,7 @@
 #pragma once
 #include "LiveVocalMatch.h"
 #include "../shared/intelligence/MatchStressGate.h"
+#include "../shared/intelligence/MatchSeedTournament.h"
 #include <memory>
 #include "MatchEchoEvidence.h"
 #include "MatchMotionEvidence.h"
@@ -382,11 +383,30 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
     auto validate=[&](const Recipe& r){return measure(a,hold,&r,cancel,rh!=nullptr);};
     o.initial=o.final=evaluate(o.recipe);
     const auto starter=o.recipe;const auto starterHold=validate(starter);o.holdoutInitial=o.holdoutFinal=referenceLoss(starterHold,t2,rh);
+#if defined(SKELL_LIVE_MATCH_EXPERIMENTAL_SEED_TOURNAMENT)
+    // Opt-in until exact-head native quality and performance are validated.
+    // Keep the existing score, budget and qualification gates unchanged.
+    std::optional<Recipe> seedAlternate;
+#endif
     if(rt){
         // Feature-conditioned native seeds: a near-neutral seed protects
         // references that mostly differ in level; dry tone is a second seed.
         Recipe neutral;neutral.ratio=1.f;neutral.threshold=-9.f;neutral.output=0.f;
+#if defined(SKELL_LIVE_MATCH_EXPERIMENTAL_SEED_TOURNAMENT)
+        std::array<Recipe,3> seedRecipes{{starter,neutral,fit(dry)}};
+        std::array<skellcore::soundmatch::SeedRank,3> seedRanks{};
+        seedRanks[0]={o.initial,0,0};
+        for(unsigned i=1;i<seedRecipes.size();++i){
+            auto& seed=seedRecipes[i];const float score=evaluate(seed);
+            unsigned id=i;for(unsigned j=0;j<i;++j)if(trialKey(seed)==trialKey(seedRecipes[j])){id=seedRanks[j].id;break;}
+            seedRanks[i]={score,i,id};
+            if(score+.015f<o.final){o.recipe=seed;o.final=score;++o.accepted;}
+        }
+        const auto survivors=skellcore::soundmatch::selectSeedSurvivors(seedRanks);
+        if(survivors.runner>=0)seedAlternate=seedRecipes[std::size_t(survivors.runner)];
+#else
         for(auto seed:{neutral,fit(dry)}){const float score=evaluate(seed);if(score+.015f<o.final){o.recipe=seed;o.final=score;++o.accepted;}}
+#endif
     }
     // The previous fixed gate remains the default for ordinary Match. Only
     // verified paired reference input can propose a different gate. Full
@@ -441,7 +461,13 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
         // using the same existing rack kernels and normalized controls.
         auto complexity=[](const Recipe& r){return .12f*((r.mod.wet>0)+(r.delay.wet>0)+(r.room.wet>0));};
         auto offer=[&](Recipe r){if(o.tested>=baseReferenceBudget|| (cancel&&cancel->load(std::memory_order_relaxed)))return;const float score=evaluate(r);if(score+complexity(r)+.015f<o.final+complexity(o.recipe)){o.recipe=r;o.final=score;++o.accepted;}};
-        const auto tone=o.recipe;auto dryTone=fit(dry);dryTone.gatePolicy=tone.gatePolicy;
+        const auto tone=o.recipe;auto dryTone=fit(dry);
+#if defined(SKELL_LIVE_MATCH_EXPERIMENTAL_SEED_TOURNAMENT)
+        // Reuse an already measured alternate in the existing alternative
+        // modulation budget. Ordinary Match and the default build are unchanged.
+        if(seedAlternate&&trialKey(*seedAlternate)!=trialKey(tone))dryTone=*seedAlternate;
+#endif
+        dryTone.gatePolicy=tone.gatePolicy;
         for(int type:{1,2})for(float wet:{.30f,.65f,.90f})for(float rate:{.12f,.42f}){auto r=tone;r.modulation=type;r.mod={wet,{{rate,.65f,.5f,1.f}}};offer(r);auto alternative=dryTone;alternative.modulation=type;alternative.mod=r.mod;offer(alternative);}
         const auto modulationWinner=o.recipe;
         for(float time:{.04f,.22f,.50f})for(float wet:{.18f,.42f,.65f}){auto r=tone;r.delay={wet,{{time,.35f,.45f,.5f}}};offer(r);if(modulationWinner.mod.wet>0){r.modulation=modulationWinner.modulation;r.mod=modulationWinner.mod;offer(r);}}
