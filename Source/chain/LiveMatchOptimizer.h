@@ -64,9 +64,12 @@ public:
         // different legacy de-esser merely because of parameter snapping.
         if(requested.selectiveDeess>0.f)recipe.deess=false;
         recipe.selectiveDeess=rackValue(recipe.selectiveDeess);
+        auto& gp=recipe.gatePolicy;
+        gp.threshold=rackValue(gp.threshold,-80.f,-10.f);gp.depth=rackValue(gp.depth);
+        gp.holdMs=rackValue(gp.holdMs,0.f,250.f);gp.releaseMs=rackValue(gp.releaseMs,20.f,1000.f);
         const auto& r=recipe;
         EqControls c(r);for(auto& v:c.p)v=rackValue(v);for(auto& v:c.q)v=rackValue(v);eq.prepare(rate);eq.set(c.p,c.q,c.kind,c.on);
-        gate.prepare(rate);gate.threshold=-65.f;gate.release=160.f;gate.holdMs=55.f;gate.attackMs=4.f;gate.hysteresisDb=3.f;
+        gate.prepare(rate);gate.threshold=r.gatePolicy.threshold;gate.release=r.gatePolicy.releaseMs;gate.holdMs=r.gatePolicy.holdMs;gate.attackMs=4.f;gate.hysteresisDb=3.f;
         auto cp=compControls(r);for(auto& v:cp)v=rackValue(v);comp.set(-48.f+cp[0]*42.f,1.f+cp[1]*11.f,2.f+cp[2]*98.f,20.f+cp[3]*480.f,(cp[4]-.5f)*24.f);comp.prepare(rate);
         if(r.selectiveDeess>0.f){selective.prepare(rate);selective.set({{.5f,.5f,0.f,r.selectiveDeess}});}
         deess.prepare(rate);const auto& ds=r.deessControls;deess.set(3500.f+ds[0]*8000.f,-53.f+ds[1]*39.f,2.f+ds[2]*20.f,35.f+ds[3]*245.f);
@@ -86,7 +89,7 @@ public:
         out=dsp::dbToGain(rackOutputDb(r.output));
     }
     std::array<float,2> processCore(float l,float r) noexcept {
-        const float g=1.f+.55f*(gate.processGain(std::max(std::abs(l),std::abs(r)))-1.f);
+        const float g=recipe.gatePolicy.enabled?1.f+recipe.gatePolicy.depth*(gate.processGain(std::max(std::abs(l),std::abs(r)))-1.f):1.f;
         auto v=eq.process(l*g,r*g);
         const float c=comp.gain(std::max(std::abs(v[0]),std::abs(v[1])));v[0]*=c;v[1]*=c;
         if(recipe.selectiveDeess>0.f)v=selective.process(v[0],v[1]);
@@ -139,18 +142,19 @@ struct SourceMeasureScope {
 // One bounded worker-local intermediate render, never shared across sessions.
 // Include warm-up samples and exact upstream parameters, not object padding.
 struct PrefixCache {
-    std::array<float,34> key{};
+    std::array<float,39> key{};
     std::vector<std::array<float,2>> pcm;
     size_t begin=0,end=0;
     bool valid=false;
     const Audio* source=nullptr;
     double rate=0.;
     int hits=0;
-    static std::array<float,34> controls(const Recipe& r) noexcept {
-        std::array<float,34> k{};size_t n=0;
+    static std::array<float,39> controls(const Recipe& r) noexcept {
+        std::array<float,39> k{};size_t n=0;
         for(float v:{r.low,r.high,r.threshold,r.ratio,r.makeup,float(r.deess),r.selectiveDeess,r.attackMs,r.releaseMs,r.highpassHz,r.bodyDb,r.presenceDb})k[n++]=v;
         for(float v:r.contourDb)k[n++]=v;
         for(float v:r.deessControls)k[n++]=v;
+        for(float v:r.gatePolicy.key())k[n++]=v;
         for(const auto* e:{&r.rider,&r.saturation,&r.harshness}){k[n++]=e->wet;for(float v:e->p)k[n++]=v;}
         return k;
     }
@@ -188,7 +192,7 @@ inline Profile measure(const Audio& a,Segment s,const Recipe* r,const std::atomi
     std::optional<NativeCandidate> chain;
     if(r)chain.emplace(a.rate,*r,start);
     // A cache belongs to a single immutable training clip. Holdout never uses it.
-    const auto key=r?PrefixCache::controls(*r):std::array<float,34>{};
+    const auto key=r?PrefixCache::controls(*r):std::array<float,39>{};
     const bool reuse=prefix&&r&&prefix->valid&&prefix->source==&a&&prefix->rate==a.rate&&prefix->begin==start&&prefix->end==s.end&&prefix->key==key;
     if(prefix&&r){if(reuse)++prefix->hits;else{prefix->valid=false;prefix->pcm.resize(s.end-start);}}
     for(size_t i=start;i<s.end;++i){
@@ -306,11 +310,12 @@ struct Optimization {
 inline constexpr int plainBudget=25,baseReferenceBudget=132,stereoReferenceBudget=168,echoReferenceBudget=180,bandReferenceBudget=198,motionReferenceBudget=206,orderReferenceBudget=209,referenceBudget=221;
 // Explicit values, not object bytes (padding and inactive state are not hashes).
 // Reference-mode output is recalibrated, so callers zero it before keying.
-inline std::array<float,67> trialKey(const Recipe& r) noexcept {
-    std::array<float,67> k{};size_t i=0;
+inline std::array<float,72> trialKey(const Recipe& r) noexcept {
+    std::array<float,72> k{};size_t i=0;
     for(float v:{r.low,r.high,r.threshold,r.ratio,r.makeup,float(r.deess),r.selectiveDeess,r.output,float(r.modulation),r.attackMs,r.releaseMs,r.highpassHz,float(r.delayBeforeMod),r.bodyDb,r.presenceDb})k[i++]=v;
     for(float v:r.contourDb)k[i++]=v;
     for(float v:r.deessControls)k[i++]=v;
+    for(float v:r.gatePolicy.key())k[i++]=v;
     for(const auto* e:{&r.mod,&r.delay,&r.room,&r.rider,&r.harshness,&r.saturation,&r.doubler,&r.width,&r.leveler}){k[i++]=e->wet;for(float v:e->p)k[i++]=v;}
     return k;
 }
@@ -358,12 +363,12 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
     o.recipe=fit(dry,ref);
     std::vector<float> rendered;
     PrefixCache prefix;
-    struct Trial {std::array<float,67> key;float score,output;};
+    struct Trial {std::array<float,72> key;float score,output;};
     std::vector<Trial> trials;bool cacheActive=rt&&reuseIdentical;
     if(cacheActive)trials.reserve(baseReferenceBudget);
     auto evaluate=[&](Recipe& r){++o.tested;if(progress)progress->store(o.tested,std::memory_order_relaxed);
         if(cancel&&cancel->load(std::memory_order_relaxed))return 1.e6f;
-        std::array<float,67> key{};
+        std::array<float,72> key{};
         if(cacheActive){r.output=0;key=trialKey(r);for(const auto& trial:trials)if(trial.key==key){r.output=trial.output;++o.cacheHits;return trial.score;}}
         ++o.renderedCandidates;
         // Calibration needs only level, activity and peak. The detailed pass
@@ -382,6 +387,34 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
         // references that mostly differ in level; dry tone is a second seed.
         Recipe neutral;neutral.ratio=1.f;neutral.threshold=-9.f;neutral.output=0.f;
         for(auto seed:{neutral,fit(dry)}){const float score=evaluate(seed);if(score+.015f<o.final){o.recipe=seed;o.final=score;++o.accepted;}}
+    }
+    // The previous fixed gate remains the default for ordinary Match. Only
+    // verified paired reference input can propose a different gate. Full
+    // earlier-prefix statistics prevent a loud short phrase from hiding
+    // missing quiet sections. Later material is never used to set the gate.
+    if(rt&&referenceAudio&&pairedEcho.paired&&a.rate==referenceAudio->rate&&a.frames()==referenceAudio->frames()){
+        const Segment earlier{0,a.frames()/2};
+        const auto fullTarget=measure(*referenceAudio,earlier,nullptr,cancel,true);
+        auto incumbent=measure(a,earlier,&o.recipe,cancel,true);
+        if(usableSegment(fullTarget)&&usableSegment(incumbent)){
+            auto target=targetFor(d1,&fullTarget);target.level=fullTarget.rmsDb;
+            auto fullLoss=referenceLoss(incumbent,target,&fullTarget);
+            const auto base=o.recipe;
+            const auto proposals=skellcore::soundmatch::pairedGateProposals(a.stereo.data(),referenceAudio->stereo.data(),earlier.end,a.rate);
+            for(const auto& gate:proposals){
+                if(cancel&&cancel->load(std::memory_order_relaxed))return {};
+                auto candidate=base;candidate.gatePolicy=gate;
+                const auto score=evaluate(candidate);
+                if(score+.015f>=o.final)continue;
+                const auto measured=measure(a,earlier,&candidate,cancel,true);
+                const auto error=referenceLoss(measured,target,&fullTarget);
+                if(error+.025f<fullLoss&&
+                    std::abs(measured.activeContrast-fullTarget.activeContrast)<=std::abs(incumbent.activeContrast-fullTarget.activeContrast)+.1f&&
+                    std::abs(measured.quietDb-fullTarget.quietDb)<=std::abs(incumbent.quietDb-fullTarget.quietDb)+.1f){
+                    o.recipe=candidate;o.final=score;++o.accepted;fullLoss=error;incumbent=measured;
+                }
+            }
+        }
     }
     // Only train selects parameters. Holdout is evaluated once, after search.
     // Two coordinate passes; bounded finite candidate count.
@@ -408,7 +441,7 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
         // using the same existing rack kernels and normalized controls.
         auto complexity=[](const Recipe& r){return .12f*((r.mod.wet>0)+(r.delay.wet>0)+(r.room.wet>0));};
         auto offer=[&](Recipe r){if(o.tested>=baseReferenceBudget|| (cancel&&cancel->load(std::memory_order_relaxed)))return;const float score=evaluate(r);if(score+complexity(r)+.015f<o.final+complexity(o.recipe)){o.recipe=r;o.final=score;++o.accepted;}};
-        const auto tone=o.recipe;const auto dryTone=fit(dry);
+        const auto tone=o.recipe;auto dryTone=fit(dry);dryTone.gatePolicy=tone.gatePolicy;
         for(int type:{1,2})for(float wet:{.30f,.65f,.90f})for(float rate:{.12f,.42f}){auto r=tone;r.modulation=type;r.mod={wet,{{rate,.65f,.5f,1.f}}};offer(r);auto alternative=dryTone;alternative.modulation=type;alternative.mod=r.mod;offer(alternative);}
         const auto modulationWinner=o.recipe;
         for(float time:{.04f,.22f,.50f})for(float wet:{.18f,.42f,.65f}){auto r=tone;r.delay={wet,{{time,.35f,.45f,.5f}}};offer(r);if(modulationWinner.mod.wet>0){r.modulation=modulationWinner.modulation;r.mod=modulationWinner.mod;offer(r);}}
@@ -430,7 +463,7 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
         const bool stereoMismatch=std::abs(originalTrain.correlation-rt->correlation)>.35f||std::abs(std::max(-60.f,originalTrain.sideDb)-std::max(-60.f,rt->sideDb))>6.f;
         if(stereoMismatch){
             auto offerStereo=[&](Recipe candidate){if(o.tested>=stereoReferenceBudget||(cancel&&cancel->load(std::memory_order_relaxed)))return;const float score=evaluate(candidate);if(score+.025f<o.final){o.recipe=candidate;o.final=score;++o.accepted;}};
-            const auto core=fit(dry,ref);
+            auto core=fit(dry,ref);core.gatePolicy=original.gatePolicy;
             // Decorrelated native taps, not pitch-shifted doubling.
             for(float wet:{.55f,.90f,1.f})for(float depth:{.15f,.65f})for(float motion:{.18f,.65f}){
                 auto candidate=core;candidate.doubler={wet,{{.85f,depth,motion,.85f}}};offerStereo(candidate);
@@ -518,7 +551,7 @@ inline Optimization optimize(const Audio& a,const Profile& dry,const Profile* re
                 }
             // Test a second tone seed: the first fit may have compensated for
             // missing stereo processing with EQ or compressor settings.
-            const auto drySeed=fit(dry);
+            auto drySeed=fit(dry);drySeed.gatePolicy=o.recipe.gatePolicy;
             for(float amount:{.5f,.7f,.9f})for(float pan:{.35f,.5f,.65f}){
                 auto candidate=drySeed;candidate.width={1.f,{{amount,1.f,pan,1.f}}};offerBand(candidate);
             }

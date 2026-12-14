@@ -7,6 +7,7 @@
 #include <memory>
 #include <new>
 #include <vector>
+#include "../shared/intelligence/MatchGatePolicy.h"
 
 namespace skellpreset::liveMatch {
 // Streaming bounded statistics only. No recording, allocation, network or
@@ -112,6 +113,7 @@ struct Recipe {float low=0,high=0,threshold=-24,ratio=2,makeup=0;bool deess=fals
     // Optional selective stage uses the existing Match Polish slot, never changes legacy DeEsser.
     float selectiveDeess=0.f;
     EffectChoice leveler; // opt-in final recording stage
+    skellcore::soundmatch::MatchGatePolicy gatePolicy{};
 };
 struct Audio {double rate=48000.;std::vector<float> stereo;size_t frames() const noexcept {return stereo.size()/2;}};
 inline bool comparable(const Profile& dry,const Profile& ref) noexcept {

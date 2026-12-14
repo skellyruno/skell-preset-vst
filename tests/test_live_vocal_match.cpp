@@ -6,6 +6,12 @@
 #include <vector>
 using namespace skellpreset::liveMatch;
 int main(){
+    {
+        Recipe legacy,alternative;alternative.gatePolicy.enabled=false;
+        if(trialKey(legacy)==trialKey(alternative)||PrefixCache::controls(legacy)==PrefixCache::controls(alternative))return 65;
+        alternative=legacy;alternative.gatePolicy.threshold=-55.f;
+        if(trialKey(legacy)==trialKey(alternative)||PrefixCache::controls(legacy)==PrefixCache::controls(alternative))return 66;
+    }
     for(double rate:{44100.,48000.,96000.,192000.}){
         Capture c;Profile p;bool done=false;c.start();
         std::vector<float> b(257,0.f);

@@ -3171,7 +3171,9 @@ juce::Result SkellPresetAudioProcessor::applyLiveMatch(const skellpreset::liveMa
     doc.name=reference?"Match / Reference Vocal":"Match / My Vocal";doc.bank="My Presets";
     doc.mode=(int)state.getRawParameterValue("mode")->load();
     if(doc.mode==3)return juce::Result::fail("Turn on the rack before applying Match.");
-    doc.micGateOn=true;doc.micGateThreshold=-65.f;doc.micGateDepth=.55f;
+    if(!r.gatePolicy.valid())return juce::Result::fail("Invalid Match gate controls.");
+    doc.micGateOn=r.gatePolicy.enabled;doc.micGateThreshold=rackValue(r.gatePolicy.threshold,-80.f,-10.f);
+    doc.micGateDepth=rackValue(r.gatePolicy.depth);doc.micGateHold=rackValue(r.gatePolicy.holdMs,0.f,250.f);doc.micGateRelease=rackValue(r.gatePolicy.releaseMs,20.f,1000.f);
     auto& eq=doc.slots[0];eq.type=StudioEQFX;eq.enabled=true;eq.studioEqOn.fill(false);
     const EqControls settings(r);eq.params=settings.p;eq.eqQ=settings.q;eq.studioEqKind=settings.kind;eq.studioEqOn=settings.on;
     auto& comp=doc.slots[1];comp.type=Compressor;comp.enabled=true;
