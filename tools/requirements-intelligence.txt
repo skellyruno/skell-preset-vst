@@ -1,0 +1,6 @@
+# Offline developer analysis only; never bundled with the audio plugin.
+numpy==2.3.5
+scipy==1.16.3
+soundfile==0.13.1
+cffi==2.0.0
+pycparser==2.23

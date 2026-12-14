@@ -9,3 +9,14 @@
 *.obj
 *.tlog
 *.lastbuildstate
+/dependencies/
+__pycache__/
+/evidence/
+/*.log
+
+/assets/
+
+# Private stereo checkpoint intake (never committed)
+_r6checkpoint/
+_r7checkpoint/
+SKELLY_*_PRIVATE_*.zip

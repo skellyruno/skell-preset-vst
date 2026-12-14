@@ -22,9 +22,8 @@ public:
     }
     void prepare(double rate) noexcept {
         sr=std::isfinite(rate)?std::clamp(rate,8000.,192000.):48000.;
-        constexpr double windowPi=3.141592653589793238462643383279;
-        for(int k=0;k<fftSize;++k)
-            window[(size_t)k]=.5f-.5f*std::cos((float)(2*windowPi*k/fftSize));
+        (void)tables(); // immutable transform tables, initialized outside processing
+
         blendStep=1.f-std::exp(-1.f/(.025f*(float)sr));
         reset();
     }
@@ -51,26 +50,55 @@ public:
 private:
     using Complex=std::complex<float>;
     static constexpr float pi=3.14159265358979323846f;
-    static void fft(std::array<Complex,fftSize>& v,bool inverse) noexcept {
-        for(int i=1,j=0;i<fftSize;++i) {
-            int bit=fftSize>>1;
-            for(;j&bit;bit>>=1)j^=bit;
-            j^=bit;
-            if(i<j)std::swap(v[(size_t)i],v[(size_t)j]);
+    // Shared, immutable tables. Generate each twist with exactly the old
+    // per-stage recurrence, including its binary32 rounding; no change to
+    // butterfly ordering or arithmetic. Avoid thousands of complex products
+    // in each burst of spectral processing. Both directions are independent.
+    struct TransformTables {
+        std::array<float,fftSize> window{};
+        std::array<unsigned,fftSize> reversal{};
+        std::array<std::array<Complex,fftSize-1>,2> twists{};
+        TransformTables() noexcept {
+            constexpr double windowPi=3.141592653589793238462643383279;
+            for(int k=0;k<fftSize;++k)
+                window[(size_t)k]=.5f-.5f*std::cos((float)(2*windowPi*k/fftSize));
+            for(int i=1,j=0;i<fftSize;++i) {
+                int bit=fftSize>>1;
+                for(;j&bit;bit>>=1)j^=bit;
+                j^=bit;reversal[(size_t)i]=(unsigned)j;
+            }
+            for(int direction=0;direction<2;++direction)
+                for(int len=2;len<=fftSize;len<<=1) {
+                    const float phase=(direction?2.f:-2.f)*pi/len;
+                    const Complex step(std::cos(phase),std::sin(phase));
+                    Complex twist(1.f,0.f);
+                    const size_t base=(size_t)(len/2-1);
+                    for(int j=0;j<len/2;++j){
+                        twists[(size_t)direction][base+(size_t)j]=twist;
+                        twist*=step;
+                    }
+                }
         }
+    };
+    static const TransformTables& tables() noexcept {
+        static const TransformTables value{};return value;
+    }
+    static void fft(std::array<Complex,fftSize>& v,bool inverse) noexcept {
+        const auto& t=tables();
+        for(int i=1;i<fftSize;++i) {
+            const auto j=t.reversal[(size_t)i];
+            if((unsigned)i<j)std::swap(v[(size_t)i],v[j]);
+        }
+        const auto& twists=t.twists[inverse?1u:0u];
         for(int len=2;len<=fftSize;len<<=1) {
-            const float phase=(inverse?2.f:-2.f)*pi/len;
-            const Complex step(std::cos(phase),std::sin(phase));
-            for(int off=0;off<fftSize;off+=len) {
-                Complex twist(1.f,0.f);
+            const auto* stage=twists.data()+(len/2-1);
+            for(int off=0;off<fftSize;off+=len)
                 for(int j=0;j<len/2;++j) {
                     const auto u=v[(size_t)(off+j)];
-                    const auto t=v[(size_t)(off+j+len/2)]*twist;
-                    v[(size_t)(off+j)]=u+t;
-                    v[(size_t)(off+j+len/2)]=u-t;
-                    twist*=step;
+                    const auto t0=v[(size_t)(off+j+len/2)]*stage[j];
+                    v[(size_t)(off+j)]=u+t0;
+                    v[(size_t)(off+j+len/2)]=u-t0;
                 }
-            }
         }
     }
     void processFrame(float pitchRatio,float formantRatio) noexcept {
@@ -78,6 +106,7 @@ private:
         formantRatio=std::isfinite(formantRatio)?std::clamp(formantRatio,.5f,2.f):1.f;
         const float freqPerBin=(float)sr/fftSize;
         const float expected=2.f*pi*hop/fftSize;
+        const auto& window=tables().window;
         for(int k=0;k<fftSize;++k)
             spectrum[(size_t)k]=Complex(inFifo[(size_t)k]*window[(size_t)k],0.f);
         fft(spectrum,false);
@@ -147,19 +176,22 @@ private:
         for(int k=0;k<fftSize;++k)
             outAccum[(size_t)k]+=window[(size_t)k]*spectrum[(size_t)k].real()*scale;
         for(int k=0;k<hop;++k)outFifo[(size_t)k]=outAccum[(size_t)k];
-        for(int k=0;k<2*fftSize-hop;++k)
+        // Only indices [0,fftSize) ever receive overlap-add contributions.
+        // The original second half was permanently zero; preserve the exact
+        // shift and zero fill of the reachable overlap state.
+        for(int k=0;k<fftSize-hop;++k)
             outAccum[(size_t)k]=outAccum[(size_t)(k+hop)];
-        for(int k=2*fftSize-hop;k<2*fftSize;++k)outAccum[(size_t)k]=0.f;
+        for(int k=fftSize-hop;k<fftSize;++k)outAccum[(size_t)k]=0.f;
         for(int k=0;k<fftSize-hop;++k)inFifo[(size_t)k]=inFifo[(size_t)(k+hop)];
     }
     double sr=48000.;
     int rover=latency;
-    std::array<float,fftSize> window{},inFifo{};
+    std::array<float,fftSize> inFifo{};
     std::array<float,latency> dryDelay{};
     int dryWrite=0;
     float blend=0.f,blendStep=.001f;
     std::array<float,hop> outFifo{};
-    std::array<float,fftSize*2> outAccum{};
+    std::array<float,fftSize> outAccum{};
     std::array<float,bins> lastPhase{},sumPhase{},anaMagnitude{},anaFrequency{},
                            envelope{},synMagnitude{},synFrequency{};
     std::array<Complex,fftSize> spectrum{};

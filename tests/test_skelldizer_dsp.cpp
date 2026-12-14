@@ -69,5 +69,18 @@ int main() {
             for(float z:y)assert(std::isfinite(z)&&std::abs(z)<1.f);
         }
     }
+    // The packed and scalar recurrences must preserve the same transfer
+    // at every rate, during parameter motion, high-level inputs and resets.
+    for(double sr:{32000.,44100.,48000.,88200.,96000.,192000.}){
+        Skelldizer packed,scalar;packed.prepare(sr);scalar.prepare(sr);
+        for(int n=0;n<150000;++n){
+            if(n%271==0){const float a=(n%769)/768.f,b=(n%97)/96.f,c=(n%53)/52.f,d=(n%2)?1.f:0.f;
+                packed.set(a,b,c,d);scalar.set(a,b,c,d);}
+            if(n%17011==0){packed.reset();scalar.reset();}
+            const float l=n%1009==0?std::numeric_limits<float>::quiet_NaN():.8f*std::sin(n*.013f);
+            const float r=n%701==0?std::numeric_limits<float>::max():.6f*std::cos(n*.045f);
+            assert(packed.process(l,r)==scalar.processScalar(l,r));
+        }
+    }
     return 0;
 }

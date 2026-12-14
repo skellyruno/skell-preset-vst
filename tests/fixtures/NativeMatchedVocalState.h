@@ -1,0 +1,3 @@
+#pragma once
+#include <juce_core/juce_core.h>
+inline juce::String nativeMatchedVocalFixture(){return R"JSON({"schema":"skell.native-vocal-style.v1","recipe":{"direct":{"highpass_hz":80,"input_db":0,"bells":[],"compressor":[3,90,-24,0.3],"deess":0.2,"drive":0.2},"flangus":[3,420,530,17,90,-18,76,80],"room_controls":[200,80,8,45,90,8,80,100,500,-30,0,70,100,400,20],"send_sos":[[1,0,0,1,0,0],[1,0,0,1,0,0]],"delay_s":0.12,"feedback":0.25,"offset_ms":13,"delay_mod":0.01,"send_high_hz":5100,"duck_depth":0.5,"duck_release_ms":180,"motion_mix":0.1,"echo_mix":0.15,"room_mix":0.2,"wet_width":1.2,"output_db":-6}})JSON";}

@@ -1,0 +1,6 @@
+# Vocal intelligence analysis (offline, experimental)
+```sh
+python tools/intelligence_vocal_analysis.py dry.wav --reference reference.wav
+python tools/intelligence_vocal_analysis.py dry.wav --instrumental beat.wav --confirmed-aligned
+```
+Uses real 40 ms Hann-windowed stereo FFT frames (20 ms hop), active-level gating, band energy, active dynamics, crest, high-band sibilance proxy, side energy and signed stereo correlation. Input capped at the first 30 seconds. Reference profile comparisons are descriptive, not measured sonic parity. The calibrated threshold suggestion is a starting point, not an estimated compressor fit. Instrumental overlap requires an explicit aligned same-length pair and measures simultaneous band-energy overlap; it does not identify individual beat instruments or prove perceptual masking. No files are uploaded. The beat path has synthetic test coverage only; no matched instrumental session verified. The recovered owner's dry vocal and reference were measured locally; reference has samples above full scale and must not be promoted automatically. Native live capture and direct voice-triggered reference rendering remain separate release gates. Eight portable Python tests passed. No private audio or source paths committed.

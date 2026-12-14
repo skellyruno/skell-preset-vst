@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "pray_main",
+      "artist_id": "luh_pray",
+      "artist": "Luh Pray",
+      "title": "Pray Main",
+      "reference": "Pray",
+      "profiles": [
+        "https://open.spotify.com/artist/20kisNDdeFaWa0kbnV7jWy",
+        "https://luhpray.com/"
+      ],
+      "artwork_candidate": "https://i.scdn.co/image/ab6761610000e5ebc2f521fd51556b6680f63b50",
+      "artwork_status": "source_verified_permission_pending",
+      "artwork_kind": "artist-profile"
+    },
+    {
+      "id": "adynify_main",
+      "artist_id": "adynify",
+      "artist": "Adynify",
+      "title": "Adynify Main",
+      "reference": "Adynify",
+      "profiles": [
+        "https://open.spotify.com/artist/5F60KEOnbDgy4kcTSaB7GS",
+        "https://music.apple.com/us/artist/adynify/1800019840",
+        "https://li.sten.to/adynify"
+      ],
+      "artwork_candidate": "https://i.scdn.co/image/ab6761610000e5eb43649408c2d2ec40398c14ef",
+      "artwork_status": "source_verified_permission_pending",
+      "artwork_kind": "artist-profile"
+    },
+    {
+      "id": "thugger_main",
+      "artist_id": "young_thug",
+      "artist": "Young Thug",
+      "title": "Thugger Main",
+      "reference": "YoungThug",
+      "profiles": [
+        "https://open.spotify.com/artist/50co4Is1HCEo8bhOyUWKpn"
+      ],
+      "artwork_candidate": "https://i.scdn.co/image/ab6761610000e5eb9f2fb33940aac624dc5d100d",
+      "artwork_status": "source_verified_permission_pending",
+      "artwork_kind": "artist-profile"
+    },
+    {
+      "id": "babystaydown_main",
+      "artist_id": "babystaydown",
+      "artist": "Babystaydown",
+      "title": "BabyStayDown Main",
+      "reference": "StayDown",
+      "profiles": [
+        "https://open.spotify.com/artist/5PCKnKcX0xLD95yqtKjuYH",
+        "https://music.apple.com/us/album/lil-yae/6772583492"
+      ],
+      "artwork_candidate": "https://i.scdn.co/image/ab67616d0000b273b7fb2de0ee674f96a2685286",
+      "artwork_status": "source_verified_permission_pending",
+      "artwork_kind": "profile-artwork"
+    }
+  ]
+}

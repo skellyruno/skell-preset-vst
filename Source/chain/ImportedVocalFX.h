@@ -1,4 +1,5 @@
 #pragma once
+#include "PreparedBuffer.h"
 // Skell Preset vocal-chain extensions: JUCE-independent, allocation-free in process().
 // Authored for the Skell rack after reviewing the user-provided FLAMEEWRLD Studio
 // Vocal Chain (VocalRiderAndPreamp / DuckingStereoDelay) and MIT Auralis Voice
@@ -74,7 +75,7 @@ public:
         sr=std::isfinite(sampleRate)?std::clamp(sampleRate,8000.,192000.):48000.;
         // Long enough for quarter notes at 40 BPM; allocated only in prepare().
         const int count=(int)(sr*1.52)+8;
-        memory.assign((size_t)count,{0.f,0.f});
+        prepareZeroed(memory,(size_t)count);
         attack=std::exp(-1.f/(.005f*(float)sr));
         release=std::exp(-1.f/(.170f*(float)sr));
         reset();
@@ -164,7 +165,7 @@ class VocalVibrato {
 public:
     void prepare(double sampleRate) {
         sr=std::isfinite(sampleRate)?std::clamp(sampleRate,8000.,192000.):48000.;
-        memory.assign((size_t)(sr*.024)+8,{0.f,0.f});
+        prepareZeroed(memory,(size_t)(sr*.024)+8);
         reset();
     }
     void reset() noexcept {

@@ -1,0 +1,9 @@
+{
+  "Source/PluginProcessor.cpp": "7af570d893c0730652f9a31f124ddad1071575ae",
+  "Source/PluginProcessor.h": "eeb745c221fefc197fd967cdd9586f676b726b22",
+  "Source/chain/EffectRegistry.h": "cfd6737b7959ff0da5366f2914487177e16cc96e",
+  "Source/chain/PresetPackage.cpp": "6dbb4a5de2644a6001a2d2d7fbe32ec1e2637d5e",
+  "Source/chain/PresetPackage.h": "7709695b3f8f93f04f038e61593657f5d07a9b90",
+  "Source/chain/BasicDSP.h": "1551c976081c2a3d753303af59a4a4c0090301d5",
+  "Source/chain/RackSoundControls.h": "652304bf8845b8f2fb4b93d2e0514ada0f0e9b8e"
+}

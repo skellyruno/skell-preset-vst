@@ -1,0 +1,2 @@
+# Quick4 verifies the canonical root CMake blob on Windows and Linux.
+/CMakeLists.txt text eol=lf

@@ -34,6 +34,7 @@ static std::vector<float> render(double sr,float hz,
     return out;
 }
 int main(){
+    static_assert(sizeof(SpectralPitchFormant)<75000,"Spectral pitch history reservation grew");
     static_assert(SpectralPitchFormant::latencySamples==768,"Unexpected phase vocoder PDC");
     {
         SpectralPitchFormant identity;
@@ -45,7 +46,7 @@ int main(){
             assert(std::abs(y[1]-(i==768?-.35f:0.f))<1e-7f);
         }
     }
-    for(double sr:{8000.,44100.,48000.,96000.}){
+    for(double sr:{8000.,44100.,48000.,96000.,192000.}){
         auto neutral=render(sr,310.f,.5f,.5f);
         assert(std::abs(frequency(neutral,sr)-310.f)<35.f);
         float peak=0.f;
